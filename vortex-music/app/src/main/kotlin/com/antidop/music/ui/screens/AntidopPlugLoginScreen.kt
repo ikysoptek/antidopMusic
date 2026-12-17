@@ -674,7 +674,7 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
                             isShortCircuit = false
                             AntidopAuthSfx.tick()
                         },
-                        placeholder = { Text("Minimal 6 karakter", color = textSecondary.copy(alpha = 0.6f)) },
+                        placeholder = { Text("Minimal 4 karakter", color = textSecondary.copy(alpha = 0.6f)) },
                         leadingIcon = {
                             Icon(Icons.Rounded.Lock, contentDescription = null, tint = textSecondary, modifier = Modifier.size(18.dp))
                         },

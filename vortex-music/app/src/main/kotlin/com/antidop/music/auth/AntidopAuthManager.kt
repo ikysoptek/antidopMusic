@@ -45,6 +45,9 @@ object AntidopAuthManager {
             val id = identifier.trim()
             if (id.length < 3) return@withContext AuthResult.Failure("Nama/email minimal 3 karakter.")
             if (password.length < 4) return@withContext AuthResult.Failure("Password minimal 4 karakter.")
+            // Semua email non-developer langsung masuk (lokal, tanpa server).
+            // Supabase hanya dipakai untuk memverifikasi email developer.
+            if (!isDeveloperEmail(id)) return@withContext localFallbackLogin(context, id)
             try {
                 val body = JSONObject()
                     .put("p_identifier", id.lowercase())
@@ -61,7 +64,8 @@ object AntidopAuthManager {
                 http.newCall(req).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        return@withContext AuthResult.Failure("Server menolak permintaan (${resp.code}). Pastikan skrip SQL Supabase sudah dijalankan.")
+                        // Server akun tidak bisa dipakai (mis. 526/404/5xx): masuk lokal agar aplikasi tetap bisa dipakai.
+                        return@withContext localFallbackLogin(context, id)
                     }
                     val json = JSONObject(text)
                     when (json.optString("status")) {
@@ -81,11 +85,24 @@ object AntidopAuthManager {
                     }
                 }
             } catch (e: java.io.IOException) {
-                AuthResult.Failure("Tidak ada koneksi internet. Periksa jaringanmu.")
+                localFallbackLogin(context, id)
             } catch (e: Exception) {
                 AuthResult.Failure("Terjadi kesalahan: ${e.message ?: "tidak diketahui"}")
             }
         }
+
+    /** Login lokal (tanpa server), seperti alur Vortex. Tidak memberi hak developer. */
+    private suspend fun localFallbackLogin(context: Context, id: String): AuthResult {
+        val name = id.substringBefore('@').replace('.', ' ')
+            .split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+            .ifBlank { "User" }
+        context.applicationContext.dataStore.edit { p ->
+            p[AntidopAccountIdKey] = id.lowercase()
+            p[AntidopAccountNameKey] = name
+            p[AntidopAccountDeveloperKey] = false
+        }
+        return AuthResult.Success(name, false, false)
+    }
 
     const val DEVELOPER_EMAIL = "ikyvortex12@gmail.com"
 

@@ -119,34 +119,3 @@ jobs:
           name: ${{ matrix.ui }}-${{ matrix.variant }}-${{ matrix.arch }}-release
           path: release-artifact/${{ matrix.asset }}
           if-no-files-found: error
-
-  notify:
-    runs-on: ubuntu-latest
-    needs: build
-    if: always() && needs.build.result == 'success'
-    steps:
-      - name: Send Telegram Notification
-        run: |
-          MSG=$(cat <<'EOF'
-          🎉 *Build & Rilis Antidop v5.0.1 Telah Selesai!*
-
-          ✅ *Info Rilis (versionCode: 351):*
-          • Upgrade versi aplikasi ke v5.0.1.
-          • Mode Baca komik lengkap dengan 8 server, pengaturan reader, playlist & unduhan offline.
-          • 14 Tema Bergaya (Star Rail default) dengan kontras WCAG + mesin partikel & 15 ikon HD.
-          • Sistem Daily Missions EXP (Level 1-10), desain baru api Streak & Pelajari Chords (Gitar & Piano).
-          • Penyempurnaan Poster Mode 2, kartu Buy Me A Coffee & perbaikan UI pencarian.
-          • Optimasi kecepatan startup, TopBar ringkas, transisi halus & penghematan baterai idle/musik.
-
-          📦 *Download APK:*
-          • [Antidop.apk (Universal)](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop.apk)
-          • [Antidop-arm64.apk](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop-arm64.apk)
-          • [Antidop-Tv.apk](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop-Tv.apk)
-          • [Antidop-with-Google-Cast.apk](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop-with-Google-Cast.apk)
-          • [Halaman Rilis Lengkap](https://github.com/antidop/AntidopMusik/releases/tag/v5.0.1)
-          EOF
-          )
-          curl -sS -X POST "https://api.telegram.org/bot9104101722:AAGA_A2D1qiYuyfMzfPBG18SQvQ5P63bOjQ/sendMessage" \
-            --data-urlencode "chat_id=7280222397" \
-            --data-urlencode "parse_mode=Markdown" \
-            --data-urlencode "text=$MSG"
