@@ -1,0 +1,152 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  JAVA_VERSION: '21'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: foss, ui: Mobile, arch: universal, task: FossMobileUniversal, output: fossMobileUniversal, asset: Antidop.apk }
+          - { variant: standalone, ui: Mobile, arch: arm64, task: StandaloneMobileArm64, output: standaloneMobileArm64, asset: Antidop-arm64.apk }
+          - { variant: standalone, ui: Mobile, arch: armeabi, task: StandaloneMobileArmeabi, output: standaloneMobileArmeabi, asset: Antidop-armeabi.apk }
+          - { variant: standalone, ui: Mobile, arch: x86, task: StandaloneMobileX86, output: standaloneMobileX86, asset: Antidop-x86.apk }
+          - { variant: standalone, ui: Mobile, arch: x86_64, task: StandaloneMobileX86_64, output: standaloneMobileX86_64, asset: Antidop-x86_64.apk }
+          - { variant: gms, ui: Mobile, arch: universal, task: GmsMobileUniversal, output: gmsMobileUniversal, asset: Antidop-with-Google-Cast.apk }
+          - { variant: foss, ui: Tv, arch: universal, task: FossTvUniversal, output: fossTvUniversal, asset: Antidop-Tv.apk }
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Decode keystores
+        env:
+          DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+          RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+        run: |
+          mkdir -p app/keystore
+          if [ -n "$DEBUG_KEYSTORE" ]; then
+            echo "$DEBUG_KEYSTORE" | base64 -d > app/keystore/debug.keystore
+          elif [ ! -f app/keystore/debug.keystore ]; then
+            keytool -genkey -v -keystore app/keystore/debug.keystore -alias antidopdebug -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=AntidopDebug, OU=Dev, O=Antidop, L=Jakarta, S=Jakarta, C=ID"
+          fi
+          if [ -n "$RELEASE_KEYSTORE" ]; then
+            echo "$RELEASE_KEYSTORE" | base64 -d > app/keystore/release.keystore
+          elif [ ! -f app/keystore/release.keystore ]; then
+            keytool -genkey -v -keystore app/keystore/release.keystore -alias antidop -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Antidop, OU=Dev, O=Antidop, L=Jakarta, S=Jakarta, C=ID"
+          fi
+
+      - name: Create local.properties
+        run: |
+          cat > local.properties << EOF
+          sdk.dir=$ANDROID_HOME
+    
+          # LastFM API Keys
+          LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}
+     
+          # Paths are resolved relative to the app module
+          debug.storeFile=keystore/debug.keystore
+          debug.storePassword=${{ secrets.DEBUG_STORE_PASSWORD || 'android' }}
+          debug.keyAlias=${{ secrets.DEBUG_KEY_ALIAS || 'antidopdebug' }}
+          debug.keyPassword=${{ secrets.DEBUG_KEY_PASSWORD || 'android' }}
+     
+          # Release keystore
+          release.storeFile=keystore/release.keystore
+          release.storePassword=${{ secrets.RELEASE_STORE_PASSWORD || 'android' }}
+          release.keyAlias=${{ secrets.RELEASE_KEY_ALIAS || 'antidop' }}
+          release.keyPassword=${{ secrets.RELEASE_KEY_PASSWORD || 'android' }}
+     
+          # Persistent Debug keystore
+          debug.persistent.storeFile=keystore/debug.keystore
+          debug.persistent.storePassword=${{ secrets.DEBUG_STORE_PASSWORD || 'android' }}
+          debug.persistent.keyAlias=${{ secrets.DEBUG_KEY_ALIAS || 'antidopdebug' }}
+          debug.persistent.keyPassword=${{ secrets.DEBUG_KEY_PASSWORD || 'android' }}
+          EOF
+
+      - name: Build ${{ matrix.variant }} ${{ matrix.ui }} ${{ matrix.arch }} release APK
+        run: |
+          sed -i 's|tinypinyin = "2.0.3"|tinypinyin = "2.0.1"|g' gradle/libs.versions.toml
+          ./gradlew assemble${{ matrix.task }}Release --no-daemon --no-configuration-cache
+
+      - name: Name APK for release
+        run: |
+          mkdir -p release-artifact
+          apk="$(find app/build/outputs/apk/${{ matrix.output }}/release -maxdepth 1 -name '*.apk' -type f | head -n1)"
+          test -n "$apk"
+          cp "$apk" "release-artifact/${{ matrix.asset }}"
+
+      - name: Create or update GitHub Release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          version_name="$(grep -E 'versionName = "[^"]+"' app/build.gradle.kts | head -n1 | cut -d'"' -f2)"
+          tag_name="v${version_name}"
+          gh release upload "$tag_name" "release-artifact/${{ matrix.asset }}" --clobber || \
+          gh release create "$tag_name" "release-artifact/${{ matrix.asset }}" --title "Antidop $tag_name" --notes "### Antidop $tag_name (Antidop)" || true
+
+          gh release upload "$tag_name" "release-artifact/${{ matrix.asset }}" --clobber --repo antidop/update-AntidopMusik || \
+          gh release create "$tag_name" "release-artifact/${{ matrix.asset }}" --title "Antidop $tag_name" --notes "### Antidop $tag_name (Antidop)" --repo antidop/update-AntidopMusik || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: ${{ matrix.ui }}-${{ matrix.variant }}-${{ matrix.arch }}-release
+          path: release-artifact/${{ matrix.asset }}
+          if-no-files-found: error
+
+  notify:
+    runs-on: ubuntu-latest
+    needs: build
+    if: always() && needs.build.result == 'success'
+    steps:
+      - name: Send Telegram Notification
+        run: |
+          MSG=$(cat <<'EOF'
+          🎉 *Build & Rilis Antidop v5.0.1 Telah Selesai!*
+
+          ✅ *Info Rilis (versionCode: 351):*
+          • Upgrade versi aplikasi ke v5.0.1.
+          • Mode Baca komik lengkap dengan 8 server, pengaturan reader, playlist & unduhan offline.
+          • 14 Tema Bergaya (Star Rail default) dengan kontras WCAG + mesin partikel & 15 ikon HD.
+          • Sistem Daily Missions EXP (Level 1-10), desain baru api Streak & Pelajari Chords (Gitar & Piano).
+          • Penyempurnaan Poster Mode 2, kartu Buy Me A Coffee & perbaikan UI pencarian.
+          • Optimasi kecepatan startup, TopBar ringkas, transisi halus & penghematan baterai idle/musik.
+
+          📦 *Download APK:*
+          • [Antidop.apk (Universal)](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop.apk)
+          • [Antidop-arm64.apk](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop-arm64.apk)
+          • [Antidop-Tv.apk](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop-Tv.apk)
+          • [Antidop-with-Google-Cast.apk](https://github.com/antidop/AntidopMusik/releases/download/v5.0.1/Antidop-with-Google-Cast.apk)
+          • [Halaman Rilis Lengkap](https://github.com/antidop/AntidopMusik/releases/tag/v5.0.1)
+          EOF
+          )
+          curl -sS -X POST "https://api.telegram.org/bot9104101722:AAGA_A2D1qiYuyfMzfPBG18SQvQ5P63bOjQ/sendMessage" \
+            --data-urlencode "chat_id=7280222397" \
+            --data-urlencode "parse_mode=Markdown" \
+            --data-urlencode "text=$MSG"

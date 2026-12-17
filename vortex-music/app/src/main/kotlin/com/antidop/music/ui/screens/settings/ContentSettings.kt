@@ -1,0 +1,995 @@
+/**
+ * Antidop Musik Project (C) 2026
+ */
+
+package com.antidop.music.ui.screens.settings
+
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.navigation.NavController
+import com.antidop.music.LocalPlayerAwareWindowInsets
+import com.antidop.music.R
+import com.antidop.music.constants.AppLanguageKey
+import com.antidop.music.constants.ContentCountryKey
+import com.antidop.music.constants.ContentLanguageKey
+import com.antidop.music.constants.CountryCodeToName
+import com.antidop.music.constants.EnableBetterLyricsKey
+import com.antidop.music.constants.EnableKugouKey
+import com.antidop.music.constants.EnableLrcLibKey
+import com.antidop.music.constants.EnableRushLyricsKey
+import com.antidop.music.constants.EnablePaxsenixKey
+import com.antidop.music.constants.EnableMusixmatchKey
+import com.antidop.music.constants.EnableSimpMusicKey
+import com.antidop.music.constants.HideExplicitKey
+import com.antidop.music.constants.LyricsProviderOrderKey
+import com.antidop.music.constants.HideVideoSongsKey
+import com.antidop.music.constants.LanguageCodeToName
+import com.antidop.music.constants.PreferredLyricsProvider
+import com.antidop.music.constants.PreferredLyricsProviderKey
+import com.antidop.music.constants.ProxyEnabledKey
+import com.antidop.music.constants.ProxyPasswordKey
+import com.antidop.music.constants.ProxyTypeKey
+import com.antidop.music.constants.ProxyUrlKey
+import com.antidop.music.constants.ProxyUsernameKey
+import com.antidop.music.constants.QuickPicks
+import com.antidop.music.constants.QuickPicksKey
+import com.antidop.music.constants.SYSTEM_DEFAULT
+import com.antidop.music.constants.ShowArtistDescriptionKey
+import com.antidop.music.constants.ShowArtistSubscriberCountKey
+import com.antidop.music.constants.ShowMonthlyListenersKey
+import com.antidop.music.constants.ShowWrappedCardKey
+import com.antidop.music.constants.TopSize
+import com.antidop.music.ui.component.EnumDialog
+import com.antidop.music.ui.component.IconButton
+import com.antidop.music.ui.component.Material3SettingsGroup
+import com.antidop.music.ui.component.Material3SettingsItem
+import com.antidop.music.ui.component.DraggableLyricsProviderItem
+import com.antidop.music.ui.component.DraggableLyricsProviderList
+import com.antidop.music.lyrics.LyricsProviderRegistry
+import com.antidop.music.ui.utils.backToMain
+import com.antidop.music.utils.AppLocaleManager
+import com.antidop.music.utils.rememberEnumPreference
+import com.antidop.music.utils.rememberPreference
+import java.net.Proxy
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContentSettings(
+    navController: NavController,
+    scrollBehavior: TopAppBarScrollBehavior,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val (appLanguage, onAppLanguageChange) = rememberPreference(key = AppLanguageKey, defaultValue = SYSTEM_DEFAULT)
+
+    val (contentLanguage, onContentLanguageChange) = rememberPreference(key = ContentLanguageKey, defaultValue = SYSTEM_DEFAULT)
+    val (contentCountry, onContentCountryChange) = rememberPreference(key = ContentCountryKey, defaultValue = SYSTEM_DEFAULT)
+    val (hideExplicit, onHideExplicitChange) = rememberPreference(key = HideExplicitKey, defaultValue = false)
+    val (hideVideoSongs, onHideVideoSongsChange) = rememberPreference(key = HideVideoSongsKey, defaultValue = false)
+    val (showArtistDescription, onShowArtistDescriptionChange) = rememberPreference(key = ShowArtistDescriptionKey, defaultValue = true)
+    val (showArtistSubscriberCount, onShowArtistSubscriberCountChange) = rememberPreference(key = ShowArtistSubscriberCountKey, defaultValue = true)
+    val (showMonthlyListeners, onShowMonthlyListenersChange) = rememberPreference(key = ShowMonthlyListenersKey, defaultValue = true)
+    val (proxyEnabled, onProxyEnabledChange) = rememberPreference(key = ProxyEnabledKey, defaultValue = false)
+    val (proxyType, onProxyTypeChange) = rememberEnumPreference(key = ProxyTypeKey, defaultValue = Proxy.Type.HTTP)
+    val (proxyUrl, onProxyUrlChange) = rememberPreference(key = ProxyUrlKey, defaultValue = "host:port")
+    val (proxyUsername, onProxyUsernameChange) = rememberPreference(key = ProxyUsernameKey, defaultValue = "username")
+    val (proxyPassword, onProxyPasswordChange) = rememberPreference(key = ProxyPasswordKey, defaultValue = "password")
+    val (enableKugou, onEnableKugouChange) = rememberPreference(key = EnableKugouKey, defaultValue = true)
+    val (enableLrclib, onEnableLrclibChange) = rememberPreference(key = EnableLrcLibKey, defaultValue = true)
+    val (enableBetterLyrics, onEnableBetterLyricsChange) = rememberPreference(key = EnableBetterLyricsKey, defaultValue = true)
+    val (enableSimpMusic, onEnableSimpMusicChange) = rememberPreference(key = EnableSimpMusicKey, defaultValue = true)
+    val (enableRushLyrics, onEnableRushLyricsChange) = rememberPreference(key = EnableRushLyricsKey, defaultValue = true)
+    val (enablePaxsenix, onEnablePaxsenixChange) = rememberPreference(key = EnablePaxsenixKey, defaultValue = true)
+    val (enableMusixmatch, onEnableMusixmatchChange) = rememberPreference(key = EnableMusixmatchKey, defaultValue = true)
+    val (lyricsProviderOrder, onLyricsProviderOrderChange) = rememberPreference(
+        key = LyricsProviderOrderKey,
+        defaultValue = LyricsProviderRegistry.serializeProviderOrder(LyricsProviderRegistry.getDefaultProviderOrder())
+    )
+    val (preferredProvider, onPreferredProviderChange) =
+        rememberEnumPreference(
+            key = PreferredLyricsProviderKey,
+            defaultValue = PreferredLyricsProvider.SIMPMUSIC,
+        )
+    val (lengthTop, onLengthTopChange) = rememberPreference(key = TopSize, defaultValue = "50")
+    val (quickPicks, onQuickPicksChange) = rememberEnumPreference(key = QuickPicksKey, defaultValue = QuickPicks.QUICK_PICKS)
+    val (showWrappedCard, onShowWrappedCardChange) = rememberPreference(key = ShowWrappedCardKey, defaultValue = false)
+
+    // Auto-switch preferred provider if current one is disabled
+    LaunchedEffect(enableLrclib, enableKugou, enableBetterLyrics, enableSimpMusic, enableRushLyrics, enablePaxsenix, enableMusixmatch, preferredProvider) {
+        val isPreferredProviderEnabled = when (preferredProvider) {
+            PreferredLyricsProvider.LRCLIB -> enableLrclib
+            PreferredLyricsProvider.KUGOU -> enableKugou
+            PreferredLyricsProvider.BETTER_LYRICS -> enableBetterLyrics
+            PreferredLyricsProvider.SIMPMUSIC -> enableSimpMusic
+            PreferredLyricsProvider.RUSH_LYRICS -> enableRushLyrics
+            PreferredLyricsProvider.PAXSENIX -> enablePaxsenix
+            PreferredLyricsProvider.MUSIXMATCH -> enableMusixmatch
+        }
+        
+        if (!isPreferredProviderEnabled) {
+            val firstEnabledProvider = PreferredLyricsProvider.entries.firstOrNull { provider ->
+                when (provider) {
+                    PreferredLyricsProvider.LRCLIB -> enableLrclib
+                    PreferredLyricsProvider.KUGOU -> enableKugou
+                    PreferredLyricsProvider.BETTER_LYRICS -> enableBetterLyrics
+                    PreferredLyricsProvider.SIMPMUSIC -> enableSimpMusic
+                    PreferredLyricsProvider.RUSH_LYRICS -> enableRushLyrics
+                    PreferredLyricsProvider.PAXSENIX -> enablePaxsenix
+                    PreferredLyricsProvider.MUSIXMATCH -> enableMusixmatch
+                }
+            }
+            firstEnabledProvider?.let { onPreferredProviderChange(it) }
+        }
+    }
+
+    // Calculate enabled providers count for UI logic
+    val enabledProvidersCount = listOf(enableLrclib, enableKugou, enableBetterLyrics, enableSimpMusic, enableRushLyrics, enablePaxsenix, enableMusixmatch).count { it }
+
+    var showProxyConfigurationDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showProxyConfigurationDialog) {
+        var expandedDropdown by remember { mutableStateOf(false) }
+
+        var tempProxyUrl by rememberSaveable { mutableStateOf(proxyUrl) }
+        var tempProxyUsername by rememberSaveable { mutableStateOf(proxyUsername) }
+        var tempProxyPassword by rememberSaveable { mutableStateOf(proxyPassword) }
+        var authEnabled by rememberSaveable { mutableStateOf(proxyUsername.isNotBlank() || proxyPassword.isNotBlank()) }
+
+        AlertDialog(
+            onDismissRequest = { showProxyConfigurationDialog = false },
+            title = {
+                Text(stringResource(R.string.config_proxy))
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ExposedDropdownMenuBox(
+                        expanded = expandedDropdown,
+                        onExpandedChange = { expandedDropdown = !expandedDropdown },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = proxyType.name,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(stringResource(R.string.proxy_type)) },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDropdown)
+                            },
+                            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                            modifier = Modifier
+                                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expandedDropdown,
+                            onDismissRequest = { expandedDropdown = false }
+                        ) {
+                            listOf(Proxy.Type.HTTP, Proxy.Type.SOCKS).forEach { type ->
+                                DropdownMenuItem(
+                                    text = { Text(type.name) },
+                                    onClick = {
+                                        onProxyTypeChange(type)
+                                        expandedDropdown = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = tempProxyUrl,
+                        onValueChange = { tempProxyUrl = it },
+                        label = { Text(stringResource(R.string.proxy_url)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(stringResource(R.string.enable_authentication))
+                        Switch(
+                            checked = authEnabled,
+                            onCheckedChange = {
+                                authEnabled = it
+                                if (!it) {
+                                    tempProxyUsername = ""
+                                    tempProxyPassword = ""
+                                }
+                            }
+                        )
+                    }
+
+                    AnimatedVisibility(visible = authEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = tempProxyUsername,
+                                onValueChange = { tempProxyUsername = it },
+                                label = { Text(stringResource(R.string.proxy_username)) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = tempProxyPassword,
+                                onValueChange = { tempProxyPassword = it },
+                                label = { Text(stringResource(R.string.proxy_password)) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onProxyUrlChange(tempProxyUrl)
+                        onProxyUsernameChange(if (authEnabled) tempProxyUsername else "")
+                        onProxyPasswordChange(if (authEnabled) tempProxyPassword else "")
+                        showProxyConfigurationDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showProxyConfigurationDialog = false
+                }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    var showAppLanguageDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showAppLanguageDialog) {
+        com.antidop.music.ui.component.AppLanguageDialog(
+            currentLanguage = com.antidop.music.utils.AppLanguage.fromCode(
+                com.antidop.music.utils.AppLocaleManager.resolveEffectiveLanguageCode(appLanguage)
+            ),
+            onDismiss = { showAppLanguageDialog = false },
+            onSelect = { selected ->
+                showAppLanguageDialog = false
+                com.antidop.music.utils.AppLanguageManager.changeLanguage(
+                    context = context,
+                    language = selected,
+                    onPersistDataStore = onAppLanguageChange,
+                )
+            }
+        )
+    }
+
+    var showContentLanguageDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showContentLanguageDialog) {
+        EnumDialog(
+            onDismiss = { showContentLanguageDialog = false },
+            onSelect = {
+                onContentLanguageChange(it)
+                val effectiveHl = it.takeIf { v -> v != SYSTEM_DEFAULT }
+                    ?: com.antidop.music.utils.AppLocaleManager.getEffectiveLanguageCode(context)
+                com.antidop.innertube.YouTube.locale = com.antidop.innertube.models.YouTubeLocale(
+                    gl = com.antidop.innertube.YouTube.locale.gl,
+                    hl = effectiveHl,
+                )
+                showContentLanguageDialog = false
+            },
+            title = stringResource(R.string.content_language),
+            current = contentLanguage,
+            values = (listOf(SYSTEM_DEFAULT) + LanguageCodeToName.keys.toList()),
+            valueText = {
+                LanguageCodeToName.getOrElse(it) { stringResource(R.string.system_default) }
+            }
+        )
+    }
+
+    var showContentCountryDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showContentCountryDialog) {
+        EnumDialog(
+            onDismiss = { showContentCountryDialog = false },
+            onSelect = {
+                onContentCountryChange(it)
+                val effectiveGl = it.takeIf { v -> v != SYSTEM_DEFAULT }
+                    ?: if (com.antidop.music.utils.AppLocaleManager.isIndonesianActive(context)) "ID" else "US"
+                com.antidop.innertube.YouTube.locale = com.antidop.innertube.models.YouTubeLocale(
+                    gl = effectiveGl,
+                    hl = com.antidop.innertube.YouTube.locale.hl,
+                )
+                showContentCountryDialog = false
+            },
+            title = stringResource(R.string.content_country),
+            current = contentCountry,
+            values = (listOf(SYSTEM_DEFAULT) + CountryCodeToName.keys.toList()),
+            valueText = {
+                CountryCodeToName.getOrElse(it) { stringResource(R.string.system_default) }
+            }
+        )
+    }
+
+    var showPreferredProviderDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    var showProviderPriorityDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showPreferredProviderDialog) {
+        EnumDialog(
+            onDismiss = { showPreferredProviderDialog = false },
+            onSelect = {
+                onPreferredProviderChange(it)
+                showPreferredProviderDialog = false
+            },
+            title = stringResource(R.string.set_first_lyrics_provider),
+            current = preferredProvider,
+            values = PreferredLyricsProvider.entries.toList().filter { provider ->
+                when (provider) {
+                    PreferredLyricsProvider.LRCLIB -> enableLrclib
+                    PreferredLyricsProvider.KUGOU -> enableKugou
+                    PreferredLyricsProvider.BETTER_LYRICS -> enableBetterLyrics
+                    PreferredLyricsProvider.SIMPMUSIC -> enableSimpMusic
+                    PreferredLyricsProvider.RUSH_LYRICS -> enableRushLyrics
+                    PreferredLyricsProvider.PAXSENIX -> enablePaxsenix
+                    PreferredLyricsProvider.MUSIXMATCH -> enableMusixmatch
+                }
+            },
+            valueText = {
+                when (it) {
+                    PreferredLyricsProvider.LRCLIB -> "LrcLib"
+                    PreferredLyricsProvider.KUGOU -> "KuGou"
+                    PreferredLyricsProvider.BETTER_LYRICS -> "Better Lyrics"
+                    PreferredLyricsProvider.SIMPMUSIC -> "SimpMusic"
+                    PreferredLyricsProvider.RUSH_LYRICS -> "RushLyrics"
+                    PreferredLyricsProvider.PAXSENIX -> "Paxsenix"
+                    PreferredLyricsProvider.MUSIXMATCH -> "Musixmatch"
+                }
+            }
+        )
+    }
+
+    if (showProviderPriorityDialog) {
+        val currentOrder = LyricsProviderRegistry.deserializeProviderOrder(lyricsProviderOrder)
+        val enabledProviders = setOf(
+            "LrcLib".takeIf { enableLrclib },
+            "KuGou".takeIf { enableKugou },
+            "BetterLyrics".takeIf { enableBetterLyrics },
+            "SimpMusic".takeIf { enableSimpMusic },
+            "RushLyrics".takeIf { enableRushLyrics },
+            "Paxsenix".takeIf { enablePaxsenix },
+            "Musixmatch".takeIf { enableMusixmatch },
+        ).filterNotNull().toSet()
+        val lyricsIcon = painterResource(R.drawable.lyrics)
+        val draggableItems = remember { mutableStateListOf<DraggableLyricsProviderItem>() }
+
+        LaunchedEffect(currentOrder, enableLrclib, enableKugou, enableBetterLyrics, enableSimpMusic, enableRushLyrics, enablePaxsenix, enableMusixmatch) {
+            val orderedEnabledProviders = currentOrder.filter { it in enabledProviders }
+            val orderedDisabledProviders = currentOrder.filter { it !in enabledProviders }
+            draggableItems.clear()
+            draggableItems.addAll(
+                orderedEnabledProviders.mapNotNull { providerName ->
+                    LyricsProviderRegistry.getProviderByName(providerName) ?: return@mapNotNull null
+                    DraggableLyricsProviderItem(
+                        id = providerName,
+                        name = providerName,
+                        icon = lyricsIcon,
+                    )
+                }
+            )
+        }
+
+        AlertDialog(
+            onDismissRequest = { showProviderPriorityDialog = false },
+            title = { Text(stringResource(R.string.lyrics_provider_priority)) },
+            text = {
+                Column {
+                    Text(
+                        stringResource(R.string.lyrics_provider_priority_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    DraggableLyricsProviderList(
+                        items = draggableItems,
+                        onItemsReordered = { reorderedItems ->
+                            val enabledOrder = reorderedItems.map { it.id }
+                            val disabledOrder = currentOrder.filter { it !in enabledProviders }
+                            onLyricsProviderOrderChange(
+                                LyricsProviderRegistry.serializeProviderOrder(enabledOrder + disabledOrder)
+                            )
+                        },
+                        modifier = Modifier.height(300.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProviderPriorityDialog = false }) {
+                    Text(stringResource(R.string.confirm))
+                }
+            }
+        )
+    }
+
+    var showQuickPicksDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showQuickPicksDialog) {
+        EnumDialog(
+            onDismiss = { showQuickPicksDialog = false },
+            onSelect = {
+                onQuickPicksChange(it)
+                showQuickPicksDialog = false
+            },
+            title = stringResource(R.string.set_quick_picks),
+            current = quickPicks,
+            values = QuickPicks.values().toList(),
+            valueText = {
+                when (it) {
+                    QuickPicks.QUICK_PICKS -> stringResource(R.string.quick_picks)
+                    QuickPicks.LAST_LISTEN -> stringResource(R.string.last_song_listened)
+                }
+            }
+        )
+    }
+
+    var showTopLengthDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showTopLengthDialog) {
+        var tempLength by rememberSaveable { mutableFloatStateOf(lengthTop.toFloat()) }
+
+        AlertDialog(
+            onDismissRequest = { showTopLengthDialog = false },
+            title = { Text(stringResource(R.string.top_length)) },
+            text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(tempLength.toInt().toString())
+                    Slider(
+                        value = tempLength,
+                        onValueChange = { tempLength = it },
+                        valueRange = 1f..100f,
+                        steps = 98
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onLengthTopChange(tempLength.toInt().toString())
+                        showTopLengthDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            }
+        )
+    }
+
+    Column(
+        Modifier
+            .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        Material3SettingsGroup(
+            title = stringResource(R.string.general),
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.language),
+                    title = { Text(stringResource(R.string.app_language)) },
+                    description = {
+                        Text(com.antidop.music.ui.component.appLanguageDisplayName(appLanguage))
+                    },
+                    onClick = { showAppLanguageDialog = true }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.translate),
+                    title = { Text(stringResource(R.string.content_language)) },
+                    description = {
+                        Text(
+                            LanguageCodeToName.getOrElse(contentLanguage) { stringResource(R.string.system_default) }
+                        )
+                    },
+                    onClick = { showContentLanguageDialog = true }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.location_on),
+                    title = { Text(stringResource(R.string.content_country)) },
+                    description = {
+                        Text(
+                            CountryCodeToName.getOrElse(contentCountry) { stringResource(R.string.system_default) }
+                        )
+                    },
+                    onClick = { showContentCountryDialog = true }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.explicit),
+                    title = { Text(stringResource(R.string.hide_explicit)) },
+                    trailingContent = {
+                        Switch(
+                            checked = hideExplicit,
+                            onCheckedChange = onHideExplicitChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (hideExplicit) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onHideExplicitChange(!hideExplicit) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.slow_motion_video),
+                    title = { Text(stringResource(R.string.hide_video_songs)) },
+                    trailingContent = {
+                        Switch(
+                            checked = hideVideoSongs,
+                            onCheckedChange = onHideVideoSongsChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (hideVideoSongs) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onHideVideoSongsChange(!hideVideoSongs) }
+                )
+            )
+        )
+
+        Spacer(modifier = Modifier.height(27.dp))
+
+        Material3SettingsGroup(
+            title = stringResource(R.string.artist_page_settings),
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.info),
+                    title = { Text(stringResource(R.string.show_artist_description)) },
+                    trailingContent = {
+                        Switch(
+                            checked = showArtistDescription,
+                            onCheckedChange = onShowArtistDescriptionChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (showArtistDescription) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onShowArtistDescriptionChange(!showArtistDescription) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.person),
+                    title = { Text(stringResource(R.string.show_artist_subscriber_count)) },
+                    trailingContent = {
+                        Switch(
+                            checked = showArtistSubscriberCount,
+                            onCheckedChange = onShowArtistSubscriberCountChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (showArtistSubscriberCount) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onShowArtistSubscriberCountChange(!showArtistSubscriberCount) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.person),
+                    title = { Text(stringResource(R.string.show_artist_monthly_listeners)) },
+                    trailingContent = {
+                        Switch(
+                            checked = showMonthlyListeners,
+                            onCheckedChange = onShowMonthlyListenersChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (showMonthlyListeners) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onShowMonthlyListenersChange(!showMonthlyListeners) }
+                )
+            )
+        )
+
+        Spacer(modifier = Modifier.height(27.dp))
+
+
+        Material3SettingsGroup(
+            title = stringResource(R.string.proxy),
+            items = buildList {
+                add(
+                    Material3SettingsItem(
+                        icon = painterResource(R.drawable.wifi_proxy),
+                        title = { Text(stringResource(R.string.enable_proxy)) },
+                        trailingContent = {
+                            Switch(
+                                checked = proxyEnabled,
+                                onCheckedChange = onProxyEnabledChange,
+                                thumbContent = {
+                                    Icon(
+                                        painter = painterResource(
+                                            id = if (proxyEnabled) R.drawable.check else R.drawable.close
+                                        ),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                                    )
+                                }
+                            )
+                        },
+                        onClick = { onProxyEnabledChange(!proxyEnabled) }
+                    )
+                )
+                if (proxyEnabled) {
+                    add(
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.settings),
+                            title = { Text(stringResource(R.string.config_proxy)) },
+                            onClick = { showProxyConfigurationDialog = true }
+                        )
+                    )
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(27.dp))
+
+        Material3SettingsGroup(
+            title = stringResource(R.string.lyrics),
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.enable_lrclib)) },
+                    trailingContent = {
+                        Switch(
+                            checked = enableLrclib,
+                            onCheckedChange = onEnableLrclibChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableLrclib) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableLrclibChange(!enableLrclib) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.enable_kugou)) },
+                    trailingContent = {
+                        Switch(
+                            checked = enableKugou,
+                            onCheckedChange = onEnableKugouChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableKugou) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableKugouChange(!enableKugou) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.enable_better_lyrics)) },
+                    description = { Text(stringResource(R.string.enable_better_lyrics_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = enableBetterLyrics,
+                            onCheckedChange = onEnableBetterLyricsChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableBetterLyrics) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableBetterLyricsChange(!enableBetterLyrics) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.enable_simpmusic)) },
+                    description = { Text(stringResource(R.string.enable_simpmusic_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = enableSimpMusic,
+                            onCheckedChange = onEnableSimpMusicChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableSimpMusic) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableSimpMusicChange(!enableSimpMusic) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.enable_rush_lyrics)) },
+                    description = { Text(stringResource(R.string.enable_rush_lyrics_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = enableRushLyrics,
+                            onCheckedChange = onEnableRushLyricsChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableRushLyrics) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableRushLyricsChange(!enableRushLyrics) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(AppLocaleManager.localized("Enable Paxsenix", "Aktifkan Paxsenix")) },
+                    description = {
+                        Text(
+                            AppLocaleManager.localized(
+                                "High-quality synchronized lyrics from Paxsenix",
+                                "Lirik tersinkronisasi berkualitas tinggi dari Paxsenix"
+                            )
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = enablePaxsenix,
+                            onCheckedChange = onEnablePaxsenixChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enablePaxsenix) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnablePaxsenixChange(!enablePaxsenix) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(AppLocaleManager.localized("Enable Musixmatch", "Aktifkan Musixmatch")) },
+                    description = {
+                        Text(
+                            AppLocaleManager.localized(
+                                "Synchronized and plain-text lyrics from Musixmatch",
+                                "Lirik tersinkronisasi dan teks biasa dari Musixmatch"
+                            )
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = enableMusixmatch,
+                            onCheckedChange = onEnableMusixmatchChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableMusixmatch) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onEnableMusixmatchChange(!enableMusixmatch) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.set_first_lyrics_provider)) },
+                    description = {
+                        Text(
+                            when (preferredProvider) {
+                                PreferredLyricsProvider.LRCLIB -> "LrcLib"
+                                PreferredLyricsProvider.KUGOU -> "KuGou"
+                                PreferredLyricsProvider.BETTER_LYRICS -> "Better Lyrics"
+                                PreferredLyricsProvider.SIMPMUSIC -> "SimpMusic"
+                                PreferredLyricsProvider.RUSH_LYRICS -> "RushLyrics"
+                                PreferredLyricsProvider.PAXSENIX -> "Paxsenix"
+                                PreferredLyricsProvider.MUSIXMATCH -> "Musixmatch"
+                            }
+                        )
+                    },
+                    onClick = { 
+                        if (enabledProvidersCount >= 2) {
+                            showPreferredProviderDialog = true
+                        }
+                    },
+                    enabled = enabledProvidersCount >= 2
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.lyrics),
+                    title = { Text(stringResource(R.string.lyrics_provider_priority)) },
+                    description = { Text(stringResource(R.string.lyrics_provider_priority_desc)) },
+                    onClick = { showProviderPriorityDialog = true }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.language_korean_latin),
+                    title = { Text(stringResource(R.string.lyrics_romanization)) },
+                    onClick = { navController.navigate("settings/content/romanization") }
+                )
+            )
+        )
+
+        Spacer(modifier = Modifier.height(27.dp))
+
+        Material3SettingsGroup(
+            title = "Wrapped",
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.trending_up),
+                    title = { Text(stringResource(R.string.show_wrapped_card)) },
+                    trailingContent = {
+                        Switch(
+                            checked = showWrappedCard,
+                            onCheckedChange = onShowWrappedCardChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (showWrappedCard) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onShowWrappedCardChange(!showWrappedCard) }
+                )
+            )
+        )
+
+        Spacer(modifier = Modifier.height(27.dp))
+
+        Material3SettingsGroup(
+            title = stringResource(R.string.misc),
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.trending_up),
+                    title = { Text(stringResource(R.string.top_length)) },
+                    description = { Text(lengthTop) },
+                    onClick = { showTopLengthDialog = true }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.home_outlined),
+                    title = { Text(stringResource(R.string.set_quick_picks)) },
+                    description = {
+                        Text(
+                            when (quickPicks) {
+                                QuickPicks.QUICK_PICKS -> stringResource(R.string.quick_picks)
+                                QuickPicks.LAST_LISTEN -> stringResource(R.string.last_song_listened)
+                            }
+                        )
+                    },
+                    onClick = { showQuickPicksDialog = true }
+                )
+            )
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    TopAppBar(
+        title = { Text(stringResource(R.string.content)) },
+        navigationIcon = {
+            IconButton(
+                onClick = navController::navigateUp,
+                onLongClick = navController::backToMain,
+            ) {
+                Icon(
+                    painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
+}

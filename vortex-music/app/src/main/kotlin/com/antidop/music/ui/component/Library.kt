@@ -1,0 +1,305 @@
+/**
+ * Antidop Musik Project (C) 2026
+ */
+
+package com.antidop.music.ui.component
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.navigation.NavController
+import com.antidop.innertube.models.PlaylistItem
+import com.antidop.innertube.models.WatchEndpoint
+import com.antidop.music.R
+import com.antidop.music.constants.ShowArtistSubscriberCountKey
+import com.antidop.music.db.entities.Album
+import com.antidop.music.db.entities.Artist
+import com.antidop.music.db.entities.Playlist
+import com.antidop.music.ui.menu.AlbumMenu
+import com.antidop.music.ui.menu.ArtistMenu
+import com.antidop.music.ui.menu.PlaylistMenu
+import com.antidop.music.ui.menu.YouTubePlaylistMenu
+import com.antidop.music.utils.rememberPreference
+import kotlinx.coroutines.CoroutineScope
+
+@Composable
+fun artistSubscriberSubtitle(artist: Artist): String? {
+    val showSubscriberCount by rememberPreference(ShowArtistSubscriberCountKey, true)
+    return if (showSubscriberCount && artist.artist.bookmarkedAt != null) {
+        artist.artist.subscriberCountText?.takeIf { it.isNotBlank() } ?: stringResource(R.string.subscribers)
+    } else {
+        null
+    }
+}
+
+@Composable
+fun LibraryArtistListItem(
+    navController: NavController,
+    menuState: MenuState,
+    coroutineScope: CoroutineScope,
+    artist: Artist,
+    modifier: Modifier = Modifier
+) = ArtistListItem(
+    artist = artist,
+    subtitle = artistSubscriberSubtitle(artist),
+    trailingContent = {
+        androidx.compose.material3.IconButton(
+            onClick = {
+                menuState.show {
+                    ArtistMenu(
+                        originalArtist = artist,
+                        coroutineScope = coroutineScope,
+                        onDismiss = menuState::dismiss
+                    )
+                }
+            }
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.more_vert),
+                contentDescription = null
+            )
+        }
+    },
+    modifier = modifier
+        .fillMaxWidth()
+        .clickable {
+            navController.navigate("artist/${artist.id}")
+        }
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LibraryArtistGridItem(
+    navController: NavController,
+    menuState: MenuState,
+    coroutineScope: CoroutineScope,
+    artist: Artist,
+    modifier: Modifier = Modifier
+) = ArtistGridItem(
+    artist = artist,
+    subtitle = artistSubscriberSubtitle(artist),
+    fillMaxWidth = true,
+    modifier = modifier
+        .fillMaxWidth()
+        .combinedClickable(
+            onClick = {
+                navController.navigate("artist/${artist.id}")
+            },
+            onLongClick = {
+                menuState.show {
+                    ArtistMenu(
+                        originalArtist = artist,
+                        coroutineScope = coroutineScope,
+                        onDismiss = menuState::dismiss
+                    )
+                }
+            }
+        )
+)
+
+@Composable
+fun LibraryAlbumListItem(
+    modifier: Modifier = Modifier,
+    navController: NavController,
+    menuState: MenuState,
+    album: Album,
+    isActive: Boolean = false,
+    isPlaying: Boolean = false
+) = AlbumListItem(
+    album = album,
+    isActive = isActive,
+    isPlaying = isPlaying,
+    trailingContent = {
+        androidx.compose.material3.IconButton(
+            onClick = {
+                menuState.show {
+                    AlbumMenu(
+                        originalAlbum = album,
+                        navController = navController,
+                        onDismiss = menuState::dismiss
+                    )
+                }
+            }
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.more_vert),
+                contentDescription = null
+            )
+        }
+    },
+    modifier = modifier
+        .fillMaxWidth()
+        .clickable {
+            navController.navigate("album/${album.id}")
+        }
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LibraryAlbumGridItem(
+    modifier: Modifier = Modifier,
+    navController: NavController,
+    menuState: MenuState,
+    coroutineScope: CoroutineScope,
+    album: Album,
+    isActive: Boolean = false,
+    isPlaying: Boolean = false
+) = AlbumGridItem(
+    album = album,
+    isActive = isActive,
+    isPlaying = isPlaying,
+    coroutineScope = coroutineScope,
+    fillMaxWidth = true,
+    modifier = modifier
+        .fillMaxWidth()
+        .combinedClickable(
+            onClick = {
+                navController.navigate("album/${album.id}")
+            },
+            onLongClick = {
+                menuState.show {
+                    AlbumMenu(
+                        originalAlbum = album,
+                        navController = navController,
+                        onDismiss = menuState::dismiss
+                    )
+                }
+            }
+        )
+)
+
+@Composable
+fun LibraryPlaylistListItem(
+    navController: NavController,
+    menuState: MenuState,
+    coroutineScope: CoroutineScope,
+    playlist: Playlist,
+    modifier: Modifier = Modifier
+) = PlaylistListItem(
+    playlist = playlist,
+    trailingContent = {
+        androidx.compose.material3.IconButton(
+            onClick = {
+                menuState.show {
+                    if (playlist.playlist.isEditable || playlist.songCount != 0) {
+                        PlaylistMenu(
+                            playlist = playlist,
+                            coroutineScope = coroutineScope,
+                            onDismiss = menuState::dismiss
+                        )
+                    } else {
+                        playlist.playlist.browseId?.let { browseId ->
+                            YouTubePlaylistMenu(
+                                playlist = PlaylistItem(
+                                    id = browseId,
+                                    title = playlist.playlist.name,
+                                    author = null,
+                                    songCountText = null,
+                                    thumbnail = playlist.thumbnails.getOrNull(0) ?: "",
+                                    playEndpoint = WatchEndpoint(
+                                        playlistId = browseId,
+                                        params = playlist.playlist.playEndpointParams
+                                    ),
+                                    shuffleEndpoint = WatchEndpoint(
+                                        playlistId = browseId,
+                                        params = playlist.playlist.shuffleEndpointParams
+                                    ),
+                                    radioEndpoint = WatchEndpoint(
+                                        playlistId = "RDAMPL$browseId",
+                                        params = playlist.playlist.radioEndpointParams
+                                    ),
+                                    isEditable = false
+                                ),
+                                coroutineScope = coroutineScope,
+                                onDismiss = menuState::dismiss
+                            )
+                        }
+                    }
+                }
+            }
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.more_vert),
+                contentDescription = null
+            )
+        }
+    },
+    modifier = modifier
+        .fillMaxWidth()
+        .clickable {
+            val browseId = playlist.playlist.browseId
+            if (playlist.songCount == 0 && !browseId.isNullOrBlank())
+                navController.navigate("online_playlist/${browseId.removePrefix("VL")}")
+            else
+                navController.navigate("local_playlist/${playlist.id}")
+        }
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LibraryPlaylistGridItem(
+    navController: NavController,
+    menuState: MenuState,
+    coroutineScope: CoroutineScope,
+    playlist: Playlist,
+    modifier: Modifier = Modifier
+) = PlaylistGridItem(
+    playlist = playlist,
+    fillMaxWidth = true,
+    modifier = modifier
+        .fillMaxWidth()
+        .combinedClickable(
+            onClick = {
+                val browseId = playlist.playlist.browseId
+                if (playlist.songCount == 0 && !browseId.isNullOrBlank())
+                    navController.navigate("online_playlist/${browseId.removePrefix("VL")}")
+                else
+                    navController.navigate("local_playlist/${playlist.id}")
+            },
+            onLongClick = {
+                menuState.show {
+                    if (playlist.playlist.isEditable || playlist.songCount != 0) {
+                        PlaylistMenu(
+                            playlist = playlist,
+                            coroutineScope = coroutineScope,
+                            onDismiss = menuState::dismiss
+                        )
+                    } else {
+                        playlist.playlist.browseId?.let { browseId ->
+                            YouTubePlaylistMenu(
+                                playlist = PlaylistItem(
+                                    id = browseId,
+                                    title = playlist.playlist.name,
+                                    author = null,
+                                    songCountText = null,
+                                    thumbnail = playlist.thumbnails.getOrNull(0) ?: "",
+                                    playEndpoint = WatchEndpoint(
+                                        playlistId = browseId,
+                                        params = playlist.playlist.playEndpointParams
+                                    ),
+                                    shuffleEndpoint = WatchEndpoint(
+                                        playlistId = browseId,
+                                        params = playlist.playlist.shuffleEndpointParams
+                                    ),
+                                    radioEndpoint = WatchEndpoint(
+                                        playlistId = "RDAMPL$browseId",
+                                        params = playlist.playlist.radioEndpointParams
+                                    ),
+                                    isEditable = false
+                                ),
+                                coroutineScope = coroutineScope,
+                                onDismiss = menuState::dismiss
+                            )
+                        }
+                    }
+                }
+            }
+        )
+)

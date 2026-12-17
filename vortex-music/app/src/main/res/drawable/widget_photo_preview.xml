@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="140dp"
+    android:height="140dp"
+    android:viewportWidth="140"
+    android:viewportHeight="140">
+    <!-- Full-bleed MIUI Rounded Photo Card -->
+    <path
+        android:fillColor="#FF2563EB"
+        android:pathData="M24,2 L116,2 A22,22 0 0,1 138,24 L138,116 A22,22 0 0,1 116,138 L24,138 A22,22 0 0,1 2,116 L2,24 A22,22 0 0,1 24,2 Z" />
+    <path
+        android:fillColor="#668B5CF6"
+        android:pathData="M24,2 L116,2 A22,22 0 0,1 138,24 L138,84 L2,56 L2,24 A22,22 0 0,1 24,2 Z" />
+    <!-- Sun -->
+    <path
+        android:fillColor="#CCFEF08A"
+        android:pathData="M98,40 m-12,0 a12,12 0 1,1 24,0 a12,12 0 1,1 -24,0" />
+    <!-- Mountain Silhouette -->
+    <path
+        android:fillColor="#FF1E1B4B"
+        android:pathData="M2,104 L48,68 L84,96 L108,78 L138,104 L138,116 A22,22 0 0,1 116,138 L24,138 A22,22 0 0,1 2,116 Z" />
+</vector>
