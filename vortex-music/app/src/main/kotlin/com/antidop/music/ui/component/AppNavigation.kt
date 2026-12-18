@@ -329,19 +329,12 @@ fun AppNavigationBar(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom))
-                    .padding(start = 14.dp)
+                    .padding(start = 14.dp, bottom = 10.dp)
                     .size(capsuleSize)
                     .graphicsLayer { alpha = compactAlpha }
                     .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(
-                        if (isDark) Color(0xFF1B1D24).copy(alpha = 0.92f)
-                        else Color.White.copy(alpha = 0.94f)
-                    )
-                    .border(
-                        1.dp,
-                        (if (isDark) Color.White else Color.Black).copy(alpha = 0.14f),
-                        androidx.compose.foundation.shape.CircleShape
-                    )
+                    // Menyatu dengan pil lagu: hanya lingkaran tipis sebagai penanda tab aktif
+                    .background((if (isDark) Color.White else Color.Black).copy(alpha = 0.10f))
                     .clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null,

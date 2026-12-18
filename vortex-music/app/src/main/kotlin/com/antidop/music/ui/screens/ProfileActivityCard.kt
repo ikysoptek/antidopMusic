@@ -1,6 +1,7 @@
 package com.antidop.music.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,10 @@ fun ProfileActivityCard(
     textPrimary: Color,
     textSecondary: Color,
     textMuted: Color,
+    streakDays: Int = 0,
+    level: Int = 1,
+    levelTitle: String = "",
+    onLevelClick: () -> Unit = {},
     accent: Color = Color(0xFF8FA8FF),
     modifier: Modifier = Modifier,
 ) {
@@ -83,6 +88,20 @@ fun ProfileActivityCard(
                 .distinct()
                 .take(8)
         }.getOrDefault(emptyList())
+    }
+
+    // Rekor harian & total bulan ini
+    val monthStats by produceState(initialValue = 0L to 0L, today) {
+        var best = 0L
+        var total = 0L
+        for (d in 1..today.dayOfMonth) {
+            val date = today.withDayOfMonth(d)
+            val (from, to) = dayRangeMillis(date)
+            val m = (runCatching { database.getTotalPlayTimeInRange(from, to).first() }.getOrNull() ?: 0L) / 60_000L
+            total += m
+            if (m > best) best = m
+        }
+        value = best to total
     }
 
     val todayIndex = today.dayOfWeek.value - 1
@@ -119,6 +138,17 @@ fun ProfileActivityCard(
         }
         if (todayMinutes == 0L) {
             Text("Belum ada lagu hari ini. Putar satu untuk mulai.", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatChip("Streak", "$streakDays hari", textPrimary, textMuted, accent, Modifier.weight(1f))
+            StatChip("Level", "$level", textPrimary, textMuted, accent, Modifier.weight(1f), onLevelClick)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatChip("Rekor harian", "${monthStats.first} mnt", textPrimary, textMuted, accent, Modifier.weight(1f))
+            StatChip("Bulan ini", "${monthStats.second} mnt", textPrimary, textMuted, accent, Modifier.weight(1f))
         }
 
         if (recentCovers.isNotEmpty()) {
@@ -172,5 +202,29 @@ fun ProfileActivityCard(
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun StatChip(
+    label: String,
+    value: String,
+    textPrimary: Color,
+    textMuted: Color,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = 0.10f))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Text(label.uppercase(), color = textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(value, color = textPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
     }
 }

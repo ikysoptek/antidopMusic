@@ -50,34 +50,33 @@ fun Material3SettingsGroup(
         modifier = Modifier
             .fillMaxWidth()
     ) {
-        // Section title
+        // Judul bagian: tebal, bersih (gaya Spotify)
         title?.let {
             Text(
                 text = it,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(bottom = 8.dp, top = 8.dp, start = 4.dp)
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 6.dp, top = 18.dp, start = 4.dp)
             )
         }
 
-        // Settings items
+        // Baris pengaturan datar tanpa kartu
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            items.forEachIndexed { index, item ->
-                val shape = when {
-                    items.size == 1 -> RoundedCornerShape(18.dp)
-                    index == 0 -> RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
-                    index == items.size - 1 -> RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
-                    else -> RoundedCornerShape(8.dp)
-                }
-
+            items.forEach { item ->
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateContentSize()
-                        .frostedGlassSurface(shape = shape, isHighlighted = item.isHighlighted)
+                        .clip(RoundedCornerShape(14.dp))
+                        .then(
+                            if (item.isHighlighted)
+                                Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                            else Modifier
+                        )
                 ) {
                     Material3SettingsItemRow(item = item)
                 }
@@ -106,12 +105,7 @@ private fun Material3SettingsItemRow(
         // Icon with 3D Liquid Glass badge background
         item.icon?.let { icon ->
             Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .liquidGlassPill(
-                        isSelected = item.isHighlighted,
-                        shape = RoundedCornerShape(12.dp)
-                    ),
+                modifier = Modifier.size(40.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (item.showBadge) {
@@ -130,7 +124,7 @@ private fun Material3SettingsItemRow(
                             else if (item.isHighlighted)
                                 MaterialTheme.colorScheme.primary
                             else
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -143,7 +137,7 @@ private fun Material3SettingsItemRow(
                         else if (item.isHighlighted)
                             MaterialTheme.colorScheme.primary
                         else
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         modifier = Modifier.size(24.dp)
                     )
                 }

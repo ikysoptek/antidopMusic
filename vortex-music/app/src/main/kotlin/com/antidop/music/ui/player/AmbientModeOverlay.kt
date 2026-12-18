@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -248,36 +249,33 @@ fun AmbientModeOverlay(
                 }
             } else {
                 // ───────────── LANDSCAPE ─────────────
-                // Zona kiri (~32%): jam/tanggal di atas, tombol Tutup + Putar di bawah.
-                // Zona kanan (~68%): satu kartu glass -> [cover persegi | judul, artis, lirik, seekbar, kontrol].
+                // Kiri: tanggal + jam besar. Tengah: kartu kaca [cover | judul, artis, lirik, seekbar, kontrol, speaker].
+                // Kanan: kolom ikon (suka, antrean, siaran). Tombol tutup/putar kecil di kiri bawah.
                 Row(
                     Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        .padding(horizontal = 28.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(
-                        Modifier.weight(0.32f).fillMaxHeight(),
+                        Modifier.weight(0.24f).fillMaxHeight(),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        Spacer(Modifier.height(1.dp))
                         Column {
                             Text(
-                                timeStr, color = Color.White, fontSize = 56.sp,
-                                fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                                dateStr.replaceFirstChar { it.uppercase() }, color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                dateStr, color = Color.White.copy(alpha = 0.72f), fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                timeStr, color = Color.White, fontSize = 52.sp,
+                                fontWeight = FontWeight.ExtraBold, maxLines = 1,
                             )
                         }
                         Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.Black.copy(alpha = 0.35f))
-                                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -289,29 +287,46 @@ fun AmbientModeOverlay(
                             }
                         }
                     }
-                    AmbientGlassCard(Modifier.weight(0.68f).fillMaxHeight()) {
+                    AmbientGlassCard(Modifier.weight(0.64f).fillMaxHeight(0.84f)) {
                         Row(
                             Modifier.fillMaxSize().padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AmbientCover(
                                 thumbnailUrl,
-                                Modifier.fillMaxHeight(0.86f).aspectRatio(1f, matchHeightConstraintsFirst = true),
+                                Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true),
                             )
                             Column(
                                 Modifier.weight(1f).fillMaxHeight(),
                                 verticalArrangement = Arrangement.Center,
                             ) {
-                                AmbientTitleRow(songTitle, artistName, isLiked, onLike = { playerConnection?.toggleLike() }, center = false)
-                                Spacer(Modifier.height(6.dp))
-                                AmbientLyricLine(lines, activeIndex, positionMs, Modifier.fillMaxWidth().height(48.dp), center = false)
+                                AmbientTitleRow(songTitle, artistName, isLiked, onLike = {}, center = false, showLike = false)
                                 Spacer(Modifier.height(4.dp))
-                                seekUi()
+                                AmbientLyricLine(lines, activeIndex, positionMs, Modifier.fillMaxWidth().height(44.dp), center = false)
                                 Spacer(Modifier.height(2.dp))
+                                seekUi()
                                 AmbientControls(isPlaying, onPrev, onPlayPause, onNext, compact = true)
                             }
                         }
+                    }
+                    Column(
+                        Modifier.weight(0.06f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).clickable { playerConnection?.toggleLike() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(if (isLiked) R.drawable.favorite else R.drawable.favorite_border),
+                                contentDescription = "Suka",
+                                tint = if (isLiked) Color(0xFFFF5D8F) else Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Icon(Icons.Rounded.Cast, "Siarkan", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp))
                     }
                 }
             }
@@ -379,7 +394,7 @@ private fun AmbientCover(url: String?, modifier: Modifier) {
 }
 
 @Composable
-private fun AmbientTitleRow(title: String, artist: String, liked: Boolean, onLike: () -> Unit, center: Boolean) {
+private fun AmbientTitleRow(title: String, artist: String, liked: Boolean, onLike: () -> Unit, center: Boolean, showLike: Boolean = true) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(
             Modifier.weight(1f),
@@ -396,7 +411,7 @@ private fun AmbientTitleRow(title: String, artist: String, liked: Boolean, onLik
                 textAlign = if (center) TextAlign.Center else TextAlign.Start,
             )
         }
-        Box(
+        if (showLike) Box(
             Modifier.size(42.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onLike),
             contentAlignment = Alignment.Center,
         ) {

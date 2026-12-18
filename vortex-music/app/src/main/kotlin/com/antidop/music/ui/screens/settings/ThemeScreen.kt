@@ -414,6 +414,7 @@ fun ThemeScreen(
             speed = activeSpeed,
             onApplyColorsOnly = {
                 selectTheme(previewSpec)
+                onEffectEnabledChange(false)
                 previewModalTheme = null
             },
             onApplyWithEffect = {

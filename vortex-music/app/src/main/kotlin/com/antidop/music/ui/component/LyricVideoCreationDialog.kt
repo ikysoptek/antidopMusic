@@ -1021,10 +1021,18 @@ fun LyricVideoCreationDialog(
                                         VideoLyricsCardStyle.NORMAL -> "Kartu Album"
                                         VideoLyricsCardStyle.LYRICS_CODE -> "LyricsCode Style"
                                         VideoLyricsCardStyle.CYBER_ORBIT -> "Cyber Orbit HUD"
+                                        VideoLyricsCardStyle.GOOGLE_LYRICS -> "Google Lyrics Style"
+                                        VideoLyricsCardStyle.TERMINAL_V2 -> "Terminal V2"
+                                        VideoLyricsCardStyle.RAIN_LYRICS -> "Rain Lyrics"
+                                        VideoLyricsCardStyle.POSTER_MOTION -> "Poster Bergerak"
                                     }
                                     val renderStyleSummary = when (cardStyle) {
                                         VideoLyricsCardStyle.LYRICS_CODE -> "LyricsCode Style • Dark IDE Neon"
                                         VideoLyricsCardStyle.CYBER_ORBIT -> "Cyber Orbit HUD • 3D Grid & RGB Glitch"
+                                        VideoLyricsCardStyle.GOOGLE_LYRICS,
+                                        VideoLyricsCardStyle.TERMINAL_V2,
+                                        VideoLyricsCardStyle.RAIN_LYRICS,
+                                        VideoLyricsCardStyle.POSTER_MOTION -> cardLabel
                                         else -> "$effectLabel • $cardLabel"
                                     }
                                     Text(
@@ -1249,7 +1257,7 @@ fun LyricVideoCreationDialog(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
-                                                    text = "LyricsCode Style",
+                                                    text = "Code Studio (LyricsCode)",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Bold,
                                                     color = if (isLyricsCodeSelected) {
@@ -1426,43 +1434,35 @@ fun LyricVideoCreationDialog(
                                     }
                                 }
 
-                                // Studio gabungan: Poster Bergerak & Code Studio (JS) kini satu pintu di dialog ini
-                                val launchStudio: (Boolean) -> Unit = { codeOnly ->
-                                    val parsedLyr = (lyrics ?: emptyList())
-                                        .filter { it.text.isNotBlank() && !it.isInstrumental }
-                                        .map { it.time to it.text }
-                                    com.antidop.music.tools.MotionPosterSession.open(
-                                        com.antidop.music.tools.MotionPosterSession.EditorRequest(
-                                            title = mediaMetadata.title,
-                                            artist = mediaMetadata.artists.joinToString { it.name },
-                                            thumbnailUrl = mediaMetadata.thumbnailUrl,
-                                            lyrics = parsedLyr,
-                                            mediaId = mediaMetadata.id,
-                                            durationMs = (mediaMetadata.duration.toLong() * 1000L).takeIf { it > 0 } ?: 180_000L,
-                                            startSec = startTimeSec,
-                                            durSec = (endTimeSec - startTimeSec).coerceAtLeast(3f),
-                                            codeOnly = codeOnly,
-                                        )
+                                val styleRows = listOf(
+                                    Triple(VideoLyricsCardStyle.GOOGLE_LYRICS, "Google Lyrics Style" to "Kartu Ungu \u2022 Chip Tab \u2022 Lirik Bergulir & Tilt 3D", "G"),
+                                    Triple(VideoLyricsCardStyle.TERMINAL_V2, "Terminal V2" to "Terminal \u2022 Lirik Diketik \u2022 Spektrum & Tilt 3D", ">_"),
+                                    Triple(VideoLyricsCardStyle.RAIN_LYRICS, "Rain Lyrics" to "Hujan \u2022 Bunga HD Warna-warni \u2022 Lirik Satu Baris", "RAIN"),
+                                    Triple(VideoLyricsCardStyle.POSTER_MOTION, "Poster Bergerak" to "Poster kaca miring \u2022 Lirik besar bersinar", "MOTION"),
+                                )
+                                styleRows.forEach { (styleValue, texts, badge) ->
+                                    StudioLaunchRow(
+                                        title = texts.first,
+                                        subtitle = texts.second,
+                                        badge = badge,
+                                        selected = cardStyle == styleValue,
+                                        onClick = {
+                                            cardStyle = styleValue
+                                            scope.launch {
+                                                context.dataStore.edit { it[VideoLyricsCardStyleKey] = styleValue.name }
+                                            }
+                                        }
                                     )
-                                    onDismiss()
                                 }
-                                StudioLaunchRow(
-                                    title = "Poster Bergerak",
-                                    subtitle = "Motion poster kaca / sinema dari lirik",
-                                    badge = "MOTION",
-                                    onClick = { launchStudio(false) }
-                                )
-                                StudioLaunchRow(
-                                    title = "Code Studio",
-                                    subtitle = "JS Live Typing \u2022 editor kode animasi",
-                                    badge = "js()",
-                                    onClick = { launchStudio(true) }
-                                )
 
                                 Spacer(Modifier.height(2.dp))
 
                                 if (cardStyle != VideoLyricsCardStyle.LYRICS_CODE &&
-                                    cardStyle != VideoLyricsCardStyle.CYBER_ORBIT
+                                    cardStyle != VideoLyricsCardStyle.CYBER_ORBIT &&
+                                    cardStyle != VideoLyricsCardStyle.GOOGLE_LYRICS &&
+                                    cardStyle != VideoLyricsCardStyle.TERMINAL_V2 &&
+                                    cardStyle != VideoLyricsCardStyle.RAIN_LYRICS &&
+                                    cardStyle != VideoLyricsCardStyle.POSTER_MOTION
                                 ) {
                                     Text(
                                         text = "Efek Gerak & Animasi Lirik",
@@ -1673,6 +1673,10 @@ fun LyricVideoCreationDialog(
 
                                 if (cardStyle != VideoLyricsCardStyle.LYRICS_CODE &&
                                     cardStyle != VideoLyricsCardStyle.CYBER_ORBIT &&
+                                    cardStyle != VideoLyricsCardStyle.GOOGLE_LYRICS &&
+                                    cardStyle != VideoLyricsCardStyle.TERMINAL_V2 &&
+                                    cardStyle != VideoLyricsCardStyle.RAIN_LYRICS &&
+                                    cardStyle != VideoLyricsCardStyle.POSTER_MOTION &&
                                     (effectStyle == VideoLyricsEffectStyle.STATIC_CLASSIC ||
                                         effectStyle == VideoLyricsEffectStyle.SMOOTH_FLOAT)
                                 ) {
@@ -2909,6 +2913,7 @@ private fun StudioLaunchRow(
     title: String,
     subtitle: String,
     badge: String,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -2918,7 +2923,7 @@ private fun StudioLaunchRow(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        border = if (selected) BorderStroke(2.dp, Color(0xFFB388FF)) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
     ) {
         Row(
             modifier = Modifier

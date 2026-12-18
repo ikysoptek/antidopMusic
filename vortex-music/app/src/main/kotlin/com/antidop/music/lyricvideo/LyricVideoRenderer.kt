@@ -94,6 +94,7 @@ class LyricVideoRenderer(
 
     private val lyricsCodeRenderer by lazy { LyricsCodeStyleRenderer(width, height, appLogoBitmap) }
     private val cyberOrbitRenderer by lazy { CyberOrbitStyleRenderer(width, height, appLogoBitmap) }
+    private val themeStylesRenderer by lazy { ThemeStylesRenderer(width, height, appLogoBitmap) }
 
     // Paints
     private val bgPaint = Paint().apply {
@@ -1051,6 +1052,29 @@ class LyricVideoRenderer(
                 songArtist = songArtist,
                 jedagJedugEnabled = jedagJedugEnabled,
                 snowEnabled = snowEnabled
+            )
+            canvas.restoreToCount(frameSaveCount)
+            return
+        }
+
+        // Tema tambahan: Google Lyrics, Terminal V2, Rain Lyrics (bunga), Poster Bergerak
+        if (cardStyle == VideoLyricsCardStyle.GOOGLE_LYRICS ||
+            cardStyle == VideoLyricsCardStyle.TERMINAL_V2 ||
+            cardStyle == VideoLyricsCardStyle.RAIN_LYRICS ||
+            cardStyle == VideoLyricsCardStyle.POSTER_MOTION
+        ) {
+            val themeClipStartMs = if (clipStartTimeMs >= 0L) clipStartTimeMs else detectedFirstFrameMs.coerceAtLeast(0L)
+            themeStylesRenderer.renderFrame(
+                canvas = canvas,
+                theme = cardStyle,
+                currentTimeMs = currentTimeMs,
+                clipStartTimeMs = themeClipStartMs,
+                amplitude = amplitude,
+                bassHitImpulse = bassHitImpulse,
+                lyrics = lyrics,
+                songTitle = songTitle,
+                songArtist = songArtist,
+                coverBitmap = cachedSourceCover
             )
             canvas.restoreToCount(frameSaveCount)
             return

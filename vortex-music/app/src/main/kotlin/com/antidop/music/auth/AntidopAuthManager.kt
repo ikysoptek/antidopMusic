@@ -40,14 +40,14 @@ object AntidopAuthManager {
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
             .joinToString("") { "%02x".format(it) }
 
-    suspend fun authenticate(context: Context, identifier: String, password: String): AuthResult =
+    suspend fun authenticate(context: Context, identifier: String, password: String, persist: Boolean = true): AuthResult =
         withContext(Dispatchers.IO) {
             val id = identifier.trim()
             if (id.length < 3) return@withContext AuthResult.Failure("Nama/email minimal 3 karakter.")
             if (password.length < 4) return@withContext AuthResult.Failure("Password minimal 4 karakter.")
             // Semua email non-developer langsung masuk (lokal, tanpa server).
             // Supabase hanya dipakai untuk memverifikasi email developer.
-            if (!isDeveloperEmail(id)) return@withContext localFallbackLogin(context, id)
+            if (!isDeveloperEmail(id)) return@withContext localFallbackLogin(context, id, persist)
             try {
                 val body = JSONObject()
                     .put("p_identifier", id.lowercase())
@@ -65,7 +65,7 @@ object AntidopAuthManager {
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         // Server akun tidak bisa dipakai (mis. 526/404/5xx): masuk lokal agar aplikasi tetap bisa dipakai.
-                        return@withContext localFallbackLogin(context, id)
+                        return@withContext localFallbackLogin(context, id, persist)
                     }
                     val json = JSONObject(text)
                     when (json.optString("status")) {
@@ -73,35 +73,50 @@ object AntidopAuthManager {
                         "registered", "login" -> {
                             val name = json.optString("display_name").ifBlank { id.substringBefore('@') }
                             val dev = json.optBoolean("is_developer", false) || isDeveloperEmail(id)
-                            context.applicationContext.dataStore.edit { p ->
-                                p[AntidopAccountIdKey] = id.lowercase()
-                                p[AntidopAccountNameKey] = name
-                                p[AntidopAccountDeveloperKey] = dev
+                            if (persist) {
+                                context.applicationContext.dataStore.edit { p ->
+                                    p[AntidopAccountIdKey] = id.lowercase()
+                                    p[AntidopAccountNameKey] = name
+                                    p[AntidopAccountDeveloperKey] = dev
+                                }
+                                if (dev) applyDeveloperPerks(context)
                             }
-                            if (dev) applyDeveloperPerks(context)
                             AuthResult.Success(name, dev, json.optString("status") == "registered")
                         }
                         else -> AuthResult.Failure("Respons server tidak dikenali.")
                     }
                 }
             } catch (e: java.io.IOException) {
-                localFallbackLogin(context, id)
+                localFallbackLogin(context, id, persist)
             } catch (e: Exception) {
                 AuthResult.Failure("Terjadi kesalahan: ${e.message ?: "tidak diketahui"}")
             }
         }
 
     /** Login lokal (tanpa server), seperti alur Vortex. Tidak memberi hak developer. */
-    private suspend fun localFallbackLogin(context: Context, id: String): AuthResult {
+    private suspend fun localFallbackLogin(context: Context, id: String, persist: Boolean = true): AuthResult {
         val name = id.substringBefore('@').replace('.', ' ')
             .split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
             .ifBlank { "User" }
-        context.applicationContext.dataStore.edit { p ->
-            p[AntidopAccountIdKey] = id.lowercase()
-            p[AntidopAccountNameKey] = name
-            p[AntidopAccountDeveloperKey] = false
+        if (persist) {
+            context.applicationContext.dataStore.edit { p ->
+                p[AntidopAccountIdKey] = id.lowercase()
+                p[AntidopAccountNameKey] = name
+                p[AntidopAccountDeveloperKey] = false
+            }
         }
         return AuthResult.Success(name, false, false)
+    }
+
+    /** Simpan sesi setelah verifikasi sidik jari (tahan) selesai. Baru setelah ini pengguna masuk ke aplikasi. */
+    suspend fun commitSession(context: Context, identifier: String, result: AuthResult.Success) {
+        val id = identifier.trim().lowercase()
+        context.applicationContext.dataStore.edit { p ->
+            p[AntidopAccountIdKey] = id
+            p[AntidopAccountNameKey] = result.name
+            p[AntidopAccountDeveloperKey] = result.isDeveloper
+        }
+        if (result.isDeveloper) applyDeveloperPerks(context)
     }
 
     const val DEVELOPER_EMAIL = "ikyvortex12@gmail.com"

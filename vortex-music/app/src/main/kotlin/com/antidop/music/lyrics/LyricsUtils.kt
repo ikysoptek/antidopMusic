@@ -391,10 +391,42 @@ object LyricsUtils {
             RICH_SYNC_WORD_REGEX.containsMatchIn(line)
         }
         
-        return if (isRichSync) {
+        val parsed = if (isRichSync) {
             parseRichSyncLyrics(lines)
         } else {
             parseStandardLyrics(lines)
+        }
+        return parsed.map { entry ->
+            val w = entry.words
+            if (w.isNullOrEmpty()) entry
+            else entry.copy(words = alignWordSpacing(entry.text, w))
+        }
+    }
+
+    /**
+     * Samakan spasi antar token kata/suku kata dengan teks baris yang benar.
+     * Token tanpa spasi setelahnya (suku kata) digabung ("an"+"gin" -> "angin"),
+     * token yang diikuti spasi di teks baris diberi spasi ("hai"+"angin" -> "hai angin").
+     */
+    private fun alignWordSpacing(lineText: String, words: List<WordTimestamp>): List<WordTimestamp> {
+        var pos = 0
+        val out = ArrayList<WordTimestamp>(words.size)
+        var ok = true
+        for ((i, w) in words.withIndex()) {
+            val t = w.text.trim()
+            if (t.isEmpty()) { out.add(w.copy(text = t, hasTrailingSpace = false)); continue }
+            var idx = lineText.indexOf(t, pos)
+            if (idx < 0) idx = lineText.indexOf(t, pos, ignoreCase = true)
+            if (idx < 0 || idx - pos > 6) { ok = false; break }
+            pos = idx + t.length
+            val trailing = i < words.lastIndex && pos < lineText.length && lineText[pos].isWhitespace()
+            out.add(w.copy(text = t, hasTrailingSpace = trailing))
+        }
+        if (ok) return out
+        // Fallback: pakai spasi di akhir token mentah bila ada
+        return words.mapIndexed { i, w ->
+            val hadSpace = w.text.isNotEmpty() && w.text.last().isWhitespace()
+            w.copy(text = w.text.trim(), hasTrailingSpace = i < words.lastIndex && (hadSpace || words.all { it.text.none { c -> c.isWhitespace() } && w.text.length > 3 }))
         }
     }
     

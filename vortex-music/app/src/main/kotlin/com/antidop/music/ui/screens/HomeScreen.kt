@@ -834,7 +834,7 @@ fun HomeScreen(
             result
         }
 
-        AntidopAtmosphereParticles()
+        // Meteor/partikel atmosfer lama dihapus: efek visual kini hanya datang dari efek tema yang dipilih
 
         LazyColumn(
             state = lazylistState,
@@ -889,12 +889,41 @@ fun HomeScreen(
                                     .padding(horizontal = 18.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                val dateLabel = remember {
+                                    java.time.LocalDate.now().format(
+                                        java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM", java.util.Locale("id", "ID"))
+                                    ).replaceFirstChar { it.uppercase() }
+                                }
                                 Text(
-                                    text = greetingText,
+                                    text = dateLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Beranda",
                                     style = MaterialTheme.typography.headlineMedium.copy(
-                                        fontSize = 28.sp,
+                                        fontSize = 36.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = (-0.8).sp
+                                        letterSpacing = (-1).sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.height(18.dp))
+                                Text(
+                                    text = "Dari YouTube Music",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Rekomendasi YouTube",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 23.sp,
+                                        fontWeight = FontWeight.ExtraBold
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -994,6 +1023,13 @@ fun HomeScreen(
                     }
                 }
 
+                // Cuaca sesuai lokasi perangkat (animasi cerah / hujan / badai dst.)
+                item(key = "home_weather_card") {
+                    WeatherCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp).animateItem())
+                }
+
+                // Hero besar + bento Wrapped/Level/Streak disembunyikan pada Beranda baru (streak ada di Profil)
+                if (false) {
                 // 2b. Kartu Hero Besar di Tengah (rounded 28.dp, cover kotak besar membulat, judul bold, artis, tombol Putar & Explore)
                 item(key = "home_editorial_hero_pager") {
                     val logoTheme = com.antidop.music.ui.theme.LocalAppLogoTheme.current
@@ -1508,6 +1544,8 @@ fun HomeScreen(
                     }
                 }
 
+                }
+
                 // 4. Filter Chips Row ("Bersantai", "Senang", "Mengisi energi", "Perjalanan") below Streak Card
                 item(key = "home_chips_row") {
                     val ytChips = homePage?.chips?.map { it to it.title }.orEmpty()
@@ -1759,7 +1797,7 @@ fun HomeScreen(
 
                 quickPicks?.takeIf { it.isNotEmpty() }?.let { quickPicks ->
                     item(key = "quick_picks_title") {
-                        val quickPicksTitle = stringResource(R.string.quick_picks)
+                        val quickPicksTitle = "Mix lagu"
                         NavigationTitle(
                             title = quickPicksTitle,
                             modifier = Modifier.animateItem(),

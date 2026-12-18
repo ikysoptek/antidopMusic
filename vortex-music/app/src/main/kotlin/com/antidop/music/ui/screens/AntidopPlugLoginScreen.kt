@@ -18,6 +18,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -130,6 +133,7 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
     var isShortCircuit by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var pendingName by remember { mutableStateOf<String?>(null) }
+    var pendingResult by remember { mutableStateOf<AuthResult.Success?>(null) }
 
     val shakeOffset = remember { Animatable(0f) }
     val sparks = remember { mutableStateListOf<ElectricSpark>() }
@@ -241,14 +245,14 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
         AntidopAuthSfx.plugIn()
         scope.launch {
             delay(680L)
-            when (val res = AntidopAuthManager.authenticate(context.applicationContext, trimmedEmail, password)) {
+            when (val res = AntidopAuthManager.authenticate(context.applicationContext, trimmedEmail, password, persist = false)) {
                 is AuthResult.Success -> {
                     isPlugging = false
                     isConnected = true
                     pendingName = res.name
+                    pendingResult = res
                     AntidopAuthSfx.success()
-                    delay(1300L)
-                    onSuccess()
+                    // Sesi belum disimpan: pengguna harus menahan ikon sidik jari sampai selesai
                 }
                 is AuthResult.Failure -> {
                     isPlugging = false
@@ -858,26 +862,20 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
 
                             Spacer(modifier = Modifier.height(13.dp))
 
-                            Button(
-                                onClick = {
-                                    AntidopAuthSfx.switchClick()
-                                    onSuccess()
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentYellow,
-                                    contentColor = accentText
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(45.dp)
-                            ) {
-                                Text(
-                                    text = "Buka Aplikasi →",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
+                            HoldFingerprintVerify(
+                                accent = accentYellow,
+                                textPrimary = textPrimary,
+                                textSecondary = textSecondary,
+                                onVerified = {
+                                    val res = pendingResult
+                                    if (res != null) {
+                                        scope.launch {
+                                            AntidopAuthManager.commitSession(context.applicationContext, email, res)
+                                            onSuccess()
+                                        }
+                                    }
+                                }
+                            )
 
                             Spacer(modifier = Modifier.height(7.dp))
 
@@ -888,6 +886,7 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
                                     isPlugging = false
                                     isShortCircuit = false
                                     pendingName = null
+                                    pendingResult = null
                                 },
                                 shape = RoundedCornerShape(11.dp),
                                 border = BorderStroke(1.dp, borderColor),
@@ -924,5 +923,103 @@ private fun PlugSuccessCard(
         modifier = modifier
     ) {
         content()
+    }
+}
+
+
+/** Verifikasi tahan sidik jari: tahan ikon sampai cincin penuh, baru benar-benar masuk ke aplikasi. */
+@Composable
+private fun HoldFingerprintVerify(
+    accent: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    onVerified: () -> Unit,
+) {
+    var pressing by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+
+    LaunchedEffect(pressing, done) {
+        if (done) return@LaunchedEffect
+        if (pressing) {
+            val remainingMs = ((1f - progress.value) * 1800f).toInt().coerceAtLeast(1)
+            progress.animateTo(1f, androidx.compose.animation.core.tween(remainingMs, easing = androidx.compose.animation.core.LinearEasing))
+            if (progress.value >= 1f) {
+                done = true
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                AntidopAuthSfx.success()
+                delay(750L)
+                onVerified()
+            }
+        } else {
+            progress.animateTo(0f, androidx.compose.animation.core.tween(450))
+        }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Verifikasi identitas",
+            color = textPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .size(112.dp)
+                .pointerInput(done) {
+                    if (!done) {
+                        androidx.compose.foundation.gestures.detectTapGestures(
+                            onPress = {
+                                pressing = true
+                                try { awaitRelease() } finally { pressing = false }
+                            }
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val stroke = 6.dp.toPx()
+                val inset = stroke / 2f
+                val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
+                drawArc(
+                    color = textSecondary.copy(alpha = 0.25f), startAngle = 0f, sweepAngle = 360f, useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke)
+                )
+                drawArc(
+                    color = if (done) Color(0xFF10B981) else accent, startAngle = -90f, sweepAngle = 360f * progress.value, useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(82.dp)
+                    .clip(CircleShape)
+                    .background((if (done) Color(0xFF10B981) else accent).copy(alpha = if (pressing || done) 0.28f else 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = if (done) Icons.Rounded.Check else Icons.Rounded.Fingerprint,
+                    contentDescription = "Sidik jari",
+                    tint = if (done) Color(0xFF10B981) else accent,
+                    modifier = Modifier.size(46.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = when {
+                done -> "Terverifikasi ✓"
+                pressing -> "Terus tahan… ${(progress.value * 100).toInt()}%"
+                else -> "Tahan ikon sidik jari sampai selesai"
+            },
+            color = if (done) Color(0xFF10B981) else textSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }

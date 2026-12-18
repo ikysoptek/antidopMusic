@@ -371,9 +371,41 @@ fun EnhancedLyricsView(
     var shareDialogData by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var isSelectionModeActive by rememberSaveable { mutableStateOf(false) }
     val selectedIndices = remember { mutableStateListOf<Int>() }
-    var showStudioPicker by remember { mutableStateOf(false) }
     var showStudioVideoDialog by remember { mutableStateOf(false) }
     var studioRangeSec by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    val prepareStudioRange: () -> Unit = {
+        val sorted = selectedIndices.sorted()
+        val first = sorted.firstOrNull()?.let { lines.getOrNull(it) }
+        val last = sorted.lastOrNull()?.let { lines.getOrNull(it) }
+        if (first != null && last != null) {
+            val next = lines.getOrNull(sorted.last() + 1)
+            val startS = (first.time / 1000f).coerceAtLeast(0f)
+            val endS = ((next?.time ?: (last.time + 4500L)) / 1000f)
+            studioRangeSec = startS to maxOf(endS, startS + 3f)
+        }
+    }
+    val openStudioPoster: (Boolean) -> Unit = { codeOnly ->
+        val meta = mediaMetadata
+        val range = studioRangeSec
+        if (meta != null && range != null) {
+            val parsedLyr = lines.filter { it.text.isNotBlank() && !it.isInstrumental }.map { it.time to it.text }
+            com.antidop.music.tools.MotionPosterSession.open(
+                com.antidop.music.tools.MotionPosterSession.EditorRequest(
+                    title = meta.title,
+                    artist = meta.artists.joinToString { it.name },
+                    thumbnailUrl = meta.thumbnailUrl,
+                    lyrics = parsedLyr,
+                    mediaId = meta.id,
+                    durationMs = (meta.duration.toLong() * 1000L).takeIf { it > 0 } ?: 180_000L,
+                    startSec = range.first,
+                    durSec = (range.second - range.first).coerceAtLeast(3f),
+                    codeOnly = codeOnly,
+                )
+            )
+        }
+        isSelectionModeActive = false
+        selectedIndices.clear()
+    }
     var showMaxSelectionToast by remember { mutableStateOf(false) }
     var selectedStudioLyrics by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
     val isLyricsProviderShown = lyricsEntity != null &&
@@ -928,17 +960,17 @@ fun EnhancedLyricsView(
             isSelectionModeActive = isSelectionModeActive, anySelected = selectedIndices.isNotEmpty(),
             onSyncClick = latestResyncLyrics,
             onCancelSelection = { isSelectionModeActive = false; selectedIndices.clear() },
-            onStudioSelection = {
-                val sorted = selectedIndices.sorted()
-                val first = sorted.firstOrNull()?.let { lines.getOrNull(it) }
-                val last = sorted.lastOrNull()?.let { lines.getOrNull(it) }
-                if (first != null && last != null) {
-                    val next = lines.getOrNull((sorted.last()) + 1)
-                    val startS = (first.time / 1000f).coerceAtLeast(0f)
-                    val endS = ((next?.time ?: (last.time + 4500L)) / 1000f)
-                    studioRangeSec = startS to maxOf(endS, startS + 3f)
-                    showStudioPicker = true
-                }
+            onVideoSelection = {
+                prepareStudioRange()
+                if (studioRangeSec != null) showStudioVideoDialog = true
+            },
+            onPosterSelection = {
+                prepareStudioRange()
+                if (studioRangeSec != null) openStudioPoster(false)
+            },
+            onCodeSelection = {
+                prepareStudioRange()
+                if (studioRangeSec != null) openStudioPoster(true)
             },
             onShareSelection = {
                 val text = selectedIndices.sorted().mapNotNull { lines.getOrNull(it)?.text }.joinToString("\n")
@@ -953,56 +985,6 @@ fun EnhancedLyricsView(
             }
         )
     }
-    }
-
-    if (showStudioPicker) {
-        val openPoster: (Boolean) -> Unit = { codeOnly ->
-            val meta = mediaMetadata
-            val range = studioRangeSec
-            if (meta != null && range != null) {
-                val parsedLyr = lines.filter { it.text.isNotBlank() && !it.isInstrumental }.map { it.time to it.text }
-                com.antidop.music.tools.MotionPosterSession.open(
-                    com.antidop.music.tools.MotionPosterSession.EditorRequest(
-                        title = meta.title,
-                        artist = meta.artists.joinToString { it.name },
-                        thumbnailUrl = meta.thumbnailUrl,
-                        lyrics = parsedLyr,
-                        mediaId = meta.id,
-                        durationMs = (meta.duration.toLong() * 1000L).takeIf { it > 0 } ?: 180_000L,
-                        startSec = range.first,
-                        durSec = (range.second - range.first).coerceAtLeast(3f),
-                        codeOnly = codeOnly,
-                    )
-                )
-            }
-            showStudioPicker = false
-            isSelectionModeActive = false
-            selectedIndices.clear()
-        }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showStudioPicker = false },
-            title = { Text("Studio Visual Lirik") },
-            text = {
-                Column {
-                    androidx.compose.material3.TextButton(
-                        onClick = { showStudioPicker = false; showStudioVideoDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Video Lirik / Canvas Art") }
-                    androidx.compose.material3.TextButton(
-                        onClick = { openPoster(false) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Poster Bergerak") }
-                    androidx.compose.material3.TextButton(
-                        onClick = { openPoster(true) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Code Studio (JS Live Typing)") }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showStudioPicker = false }) { Text("Batal") }
-            }
-        )
     }
 
     if (showStudioVideoDialog && mediaMetadata != null) {

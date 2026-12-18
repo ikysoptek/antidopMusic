@@ -894,16 +894,21 @@ class MainActivity : ComponentActivity() {
                     isBottomChromeCollapsed = false
                 }
                 val bottomChromeCollapseProgress by animateFloatAsState(
-                    targetValue = if (isBottomChromeCollapsed && !playerBottomSheetState.isExpanded) 1f else 0f,
+                    targetValue = if (isBottomChromeCollapsed && !playerBottomSheetState.isExpanded && shouldShowNavigationBar && !showRail) 1f else 0f,
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
                     label = "bottomChromeCollapseProgress"
                 )
+                val chromeCollapseAllowed by androidx.compose.runtime.rememberUpdatedState(shouldShowNavigationBar && !showRail)
                 val bottomChromeNestedScroll = remember {
                     object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                         override fun onPreScroll(
                             available: androidx.compose.ui.geometry.Offset,
                             source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
                         ): androidx.compose.ui.geometry.Offset {
+                            if (!chromeCollapseAllowed) {
+                                if (isBottomChromeCollapsed) isBottomChromeCollapsed = false
+                                return androidx.compose.ui.geometry.Offset.Zero
+                            }
                             val dy = available.y
                             if (dy < -10f && !isBottomChromeCollapsed) {
                                 isBottomChromeCollapsed = true
@@ -1076,6 +1081,8 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.runtime.LaunchedEffect(accountGate.second) {
                     if (accountGate.second.isNotBlank()) {
                         com.antidop.music.streak.StreakManager.ensureInitialized(loginCtx)
+                        // Absen harian: masuk ke aplikasi dihitung sebagai kehadiran (api streak)
+                        com.antidop.music.streak.StreakManager.onMusicPlayed(loginCtx)
                         com.antidop.music.streak.MusicJourneyManager.ensureInitialized(loginCtx)
                         val isDev = loginCtx.dataStore.data
                             .map { it[com.antidop.music.constants.AntidopAccountDeveloperKey] ?: false }
@@ -1477,7 +1484,8 @@ class MainActivity : ComponentActivity() {
                             if (!showRail && currentRoute != "wrapped") {
                                 val sheetProgress = playerBottomSheetState.progress.coerceIn(0f, 1f)
                                 val effectiveNavCollapse = (bottomChromeCollapseProgress * (1f - sheetProgress)).coerceIn(0f, 1f)
-                                val miniDropTarget = navPadding + (if (useNewMiniPlayerDesign) MiniPlayerBottomSpacing else 0.dp)
+                                val capsuleSizeDp = if (slimNav) 54.dp else 60.dp
+                                val miniDropTarget = navPadding + (if (useNewMiniPlayerDesign) MiniPlayerBottomSpacing else 0.dp) + MiniPlayerHeight - capsuleSizeDp - 10.dp
 
                                 Box(modifier = Modifier.graphicsLayer { clip = false }) {
                                     BottomSheetPlayer(
@@ -1488,7 +1496,7 @@ class MainActivity : ComponentActivity() {
                                         slimNav = slimNav,
                                         modifier = Modifier.graphicsLayer {
                                             if (effectiveNavCollapse > 0.001f) {
-                                                translationY = (miniDropTarget.toPx() - 3.dp.toPx()).coerceAtLeast(0f) * effectiveNavCollapse
+                                                translationY = miniDropTarget.toPx().coerceAtLeast(0f) * effectiveNavCollapse
                                             }
                                         }
                                     )

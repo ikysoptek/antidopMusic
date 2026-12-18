@@ -181,7 +181,9 @@ internal fun LyricsActionOverlay(
     onCancelSelection: () -> Unit,
     onShareSelection: () -> Unit,
     modifier: Modifier = Modifier,
-    onStudioSelection: (() -> Unit)? = null,
+    onVideoSelection: (() -> Unit)? = null,
+    onPosterSelection: (() -> Unit)? = null,
+    onCodeSelection: (() -> Unit)? = null,
 ) {
     Box(
         modifier = modifier.padding(bottom = 16.dp),
@@ -204,17 +206,33 @@ internal fun LyricsActionOverlay(
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut()
         ) {
+            androidx.compose.foundation.layout.Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+            if (onVideoSelection != null || onPosterSelection != null || onCodeSelection != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    onVideoSelection?.let {
+                        FilledTonalButton(onClick = it, enabled = anySelected, contentPadding = pad) { Text("Video Lirik", maxLines = 1) }
+                    }
+                    onPosterSelection?.let {
+                        FilledTonalButton(onClick = it, enabled = anySelected, contentPadding = pad) { Text("Poster", maxLines = 1) }
+                    }
+                    onCodeSelection?.let {
+                        FilledTonalButton(onClick = it, enabled = anySelected, contentPadding = pad) { Text("Code Studio", maxLines = 1) }
+                    }
+                }
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilledTonalButton(onClick = onCancelSelection) {
                     Icon(painterResource(R.drawable.close), stringResource(R.string.cancel), Modifier.size(20.dp))
-                }
-                if (onStudioSelection != null) {
-                    FilledTonalButton(onClick = onStudioSelection, enabled = anySelected) {
-                        Text("Studio")
-                    }
                 }
                 FilledTonalButton(
                     onClick = onShareSelection,
@@ -224,6 +242,7 @@ internal fun LyricsActionOverlay(
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.share))
                 }
+            }
             }
         }
     }

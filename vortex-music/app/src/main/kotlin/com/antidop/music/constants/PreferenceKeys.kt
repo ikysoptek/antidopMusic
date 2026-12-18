@@ -637,6 +637,10 @@ enum class VideoLyricsCardStyle {
     NORMAL,      // Tanpa CD, hanya gambar album dan nama musik serta artis di bawahnya
     KASET,       // CD / Kaset jewel case dengan disc berputar
     LYRICS_CODE, // LyricsCode Style: Editor kode JS gelap, syntax highlight, kursor merah & visual vektor neon
+    GOOGLE_LYRICS, // Google Lyrics Style: kartu ungu miring, chip tab, lirik bergulir
+    TERMINAL_V2,   // Terminal V2: jendela terminal hijau, lirik diketik, spektrum & tilt 3D
+    RAIN_LYRICS,   // Rain Lyrics: bunga HD warna variatif + hujan, lirik satu baris
+    POSTER_MOTION, // Poster Bergerak: kartu poster kaca miring + lirik besar
     CYBER_ORBIT; // Cyber Orbit HUD Style: 3D Tron grid, radar HUD rings, circular orbiting text + floating glass player card, RGB chromatic glitch & neon kinetic words
 }
 

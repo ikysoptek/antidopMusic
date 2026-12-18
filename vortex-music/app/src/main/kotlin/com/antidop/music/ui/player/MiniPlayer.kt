@@ -686,9 +686,10 @@ private fun NewMiniPlayer(
     val clampedNavCollapse = bottomBarCollapseProgress.coerceIn(0f, 1f)
     val compactNavCapsuleSize = if (slimNav) 54.dp else 60.dp
     // Saat navbar mengecil ke kiri, MiniPlayer sejajar di kanan kapsul
+    // Menyatu: pil lagu melebar sampai ke kiri dan ikon tab aktif duduk di dalam pil yang sama
     val dynamicStartPadding = androidx.compose.ui.unit.lerp(
         12.dp,
-        14.dp + compactNavCapsuleSize + 10.dp,
+        14.dp,
         clampedNavCollapse
     )
     val dynamicEndPadding = androidx.compose.ui.unit.lerp(12.dp, 14.dp, clampedNavCollapse)
@@ -800,7 +801,10 @@ private fun NewMiniPlayer(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxSize().padding(
+                    start = 8.dp + compactNavCapsuleSize * clampedNavCollapse,
+                    end = 8.dp, top = 8.dp, bottom = 8.dp
+                ),
             ) {
                 // Play button with progress - isolated composable
                 NewMiniPlayerPlayButton(

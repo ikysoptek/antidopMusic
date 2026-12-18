@@ -517,7 +517,7 @@ fun SearchScreen(
                                     .fillMaxSize()
                                     .background(MaterialTheme.colorScheme.background)
                             ) {
-                                com.antidop.music.ui.screens.ExploreScreen(navController, embedded = true)
+                                com.antidop.music.ui.screens.SearchHubScreen(navController)
                             }
                         } else {
                             OnlineSearchScreen(

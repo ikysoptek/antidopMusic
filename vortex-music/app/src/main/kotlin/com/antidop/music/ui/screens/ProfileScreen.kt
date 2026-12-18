@@ -991,15 +991,6 @@ fun ProfileScreen(
                                         forceLightOnDark = hasCustomBanner,
                                         modifier = Modifier.size(19.dp)
                                     )
-                                    LevelEmblemIcon(
-                                        level = journeyState.levelSpec.level,
-                                        staticResId = journeyState.levelSpec.drawableResId,
-                                        contentDescription = "Badge Level ${journeyState.levelSpec.level}",
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clickable { showLevelModal = true },
-                                        contentScale = ContentScale.Fit
-                                    )
                                 }
 
                                 Spacer(modifier = Modifier.height(2.dp))
@@ -1097,6 +1088,24 @@ fun ProfileScreen(
             // =========================================================================
             item(key = "profile_activity_card") {
                 ProfileActivityCard(
+                    cardTop = palette.cardTop,
+                    cardBottom = palette.cardBottom,
+                    textPrimary = palette.textPrimary,
+                    textSecondary = palette.textSecondary,
+                    textMuted = palette.textMuted,
+                    streakDays = effectiveStreakDays,
+                    level = journeyState.levelSpec.level,
+                    levelTitle = journeyState.levelSpec.title,
+                    onLevelClick = { showLevelModal = true },
+                )
+            }
+
+            item(key = "profile_attendance_card") {
+                AttendanceStreakCard(
+                    streakDays = effectiveStreakDays,
+                    longestStreak = maxOf(streakState.longestStreak, effectiveStreakDays),
+                    attendedEpochDays = streakState.historyEpochDays,
+                    animationToken = streakState.animationTriggerToken,
                     cardTop = palette.cardTop,
                     cardBottom = palette.cardBottom,
                     textPrimary = palette.textPrimary,
