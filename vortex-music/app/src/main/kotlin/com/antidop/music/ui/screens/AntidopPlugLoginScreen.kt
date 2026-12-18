@@ -18,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.ui.input.pointer.pointerInput
@@ -970,7 +971,7 @@ private fun HoldFingerprintVerify(
                 .size(112.dp)
                 .pointerInput(done) {
                     if (!done) {
-                        androidx.compose.foundation.gestures.detectTapGestures(
+                        detectTapGestures(
                             onPress = {
                                 pressing = true
                                 try { awaitRelease() } finally { pressing = false }
