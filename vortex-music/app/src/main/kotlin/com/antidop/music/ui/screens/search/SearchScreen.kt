@@ -166,6 +166,18 @@ fun SearchScreen(
     val searchTextColor = if (isSoftSearch) softInk else if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
     val searchMutedColor = if (isSoftSearch) softInk.copy(alpha = 0.65f) else if (isDark) AntidopObsidianGlass.MutedSlate else Color(0xFF64748B)
     var isSearchFocused by remember { mutableStateOf(false) }
+    var searchFieldRevealed by remember { mutableStateOf(false) }
+    var wasSearchFocused by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(isSearchFocused) {
+        if (isSearchFocused) wasSearchFocused = true
+        else if (wasSearchFocused && query.text.isBlank()) { searchFieldRevealed = false; wasSearchFocused = false }
+    }
+    androidx.compose.runtime.LaunchedEffect(searchFieldRevealed) {
+        if (searchFieldRevealed) {
+            kotlinx.coroutines.delay(80)
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     val focusBorderColor by animateColorAsState(
         targetValue = when {
@@ -201,7 +213,7 @@ fun SearchScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 // Kolom cari hanya tampil untuk Pustaka / saat ada query; mode Online idle memakai ikon cari di cover
-                val showSearchField = searchSource == SearchSource.LOCAL || query.text.isNotBlank() || isSearchFocused
+                val showSearchField = searchFieldRevealed || query.text.isNotBlank() || isSearchFocused
                 if (showSearchField) {
                 // Floating Liquid Glass Search Bar with Cyan Focus Accent
                 Box(
@@ -376,111 +388,6 @@ fun SearchScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                // Full-width Online / Pustaka Segmented Tab Bar right below Search Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (isSoftSearch) {
-                                Modifier
-                                    .clip(tabTrackShape)
-                                    .background(
-                                        if (isDark) Color(0xFF1F3A55) else com.antidop.music.ui.theme.SoftPalette.Cream,
-                                        tabTrackShape
-                                    )
-                                    .border(2.dp, softInk, tabTrackShape)
-                            } else {
-                                Modifier.obsidianGlassSurface(shape = tabTrackShape)
-                            }
-                        )
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(
-                        Triple(SearchSource.ONLINE, stringResource(R.string.search_source_online), R.drawable.language),
-                        Triple(SearchSource.LOCAL, stringResource(R.string.search_source_library), R.drawable.library_music_outlined)
-                    ).forEach { (source, label, iconRes) ->
-                        val selected = searchSource == source
-                        val tabBg by animateColorAsState(
-                            targetValue = when {
-                                isSoftSearch && selected -> if (isDark) Color(0xFF313C6C) else Color.White
-                                selected -> cyanAccent.copy(alpha = if (isDark) 0.22f else 0.16f)
-                                else -> Color.Transparent
-                            },
-                            animationSpec = tween(200),
-                            label = "searchSourceBg"
-                        )
-                        val tabColor by animateColorAsState(
-                            targetValue = when {
-                                isSoftSearch -> softInk
-                                selected && isDark -> Color(0xFFE0F2FE)
-                                selected && !isDark -> AntidopObsidianGlass.CyanNeonDeep
-                                isDark -> AntidopObsidianGlass.MutedSlate
-                                else -> Color(0xFF475569)
-                            },
-                            animationSpec = tween(200),
-                            label = "searchSourceColor"
-                        )
-                        val tabBorderColor by animateColorAsState(
-                            targetValue = when {
-                                !selected -> Color.Transparent
-                                isSoftSearch -> softInk
-                                isDark -> AntidopObsidianGlass.CyanNeon.copy(alpha = 0.65f)
-                                else -> AntidopObsidianGlass.CyanNeonDeep.copy(alpha = 0.50f)
-                            },
-                            animationSpec = tween(200),
-                            label = "searchSourceBorder"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(tabItemShape)
-                                .background(tabBg, tabItemShape)
-                                .then(
-                                    if (tabBorderColor.alpha > 0f) {
-                                        Modifier.border(
-                                            width = if (isSoftSearch) 2.dp else 0.9.dp,
-                                            color = tabBorderColor,
-                                            shape = tabItemShape
-                                        )
-                                    } else Modifier
-                                )
-                                .clickable { searchSource = source },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(iconRes),
-                                    contentDescription = null,
-                                    tint = tabColor,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = label,
-                                    color = tabColor,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                HorizontalDivider(
-                    thickness = 0.8.dp,
-                    color = if (isSoftSearch) softInk.copy(alpha = 0.25f)
-                    else if (isDark) AntidopObsidianGlass.CyanNeon.copy(alpha = 0.12f)
-                    else Color.Black.copy(alpha = 0.06f)
-                )
             }
         },
         containerColor = Color.Transparent
@@ -517,7 +424,7 @@ fun SearchScreen(
                                     .fillMaxSize()
                                     .background(MaterialTheme.colorScheme.background)
                             ) {
-                                com.antidop.music.ui.screens.SearchHubScreen(navController)
+                                com.antidop.music.ui.screens.SearchHubScreen(navController, onSearchClick = { searchFieldRevealed = true })
                             }
                         } else {
                             OnlineSearchScreen(

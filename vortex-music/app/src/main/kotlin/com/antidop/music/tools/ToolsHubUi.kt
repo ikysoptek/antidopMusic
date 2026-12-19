@@ -201,22 +201,30 @@ internal fun ToolsHubList(
         } else {
             if (showFeatured) {
                 item(key = "tools_editorial_header") {
-                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 6.dp)) {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 8.dp)) {
                         Text(
                             text = "KOLEKSI",
                             color = accent.copy(alpha = 0.9f), fontFamily = SoftMonoFont, fontWeight = FontWeight.Bold,
                             fontSize = 11.sp, letterSpacing = 2.sp
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = "Alat",
                             color = vxFg(), fontFamily = SoftDisplayFont, fontWeight = FontWeight.ExtraBold,
-                            fontSize = 36.sp
+                            fontSize = 40.sp
                         )
-                        Text(
-                            text = "${tools.size} alat siap pakai",
-                            color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.sp
-                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.height(4.dp).width(44.dp).clip(RoundedCornerShape(50))
+                                    .background(Brush.horizontalGradient(listOf(accent, accent.copy(alpha = 0.2f))))
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "${tools.size} alat siap pakai",
+                                color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.sp
+                            )
+                        }
                     }
                 }
             }
@@ -234,7 +242,7 @@ internal fun ToolsHubList(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(featured, key = { it.id }) { t ->
-                                FeaturedToolCard(t, accent, tileTop, tileBg, hairline) { navController.navigate("tools/${t.id}") }
+                                FeaturedToolCard(t, groupAccent(t.group), tileTop, tileBg, hairline) { navController.navigate("tools/${t.id}") }
                             }
                         }
                     }
@@ -242,22 +250,32 @@ internal fun ToolsHubList(
             }
             sections.forEach { (g, list) ->
                 item(key = "hdr_${g.name}") {
+                    val ga = groupAccent(g)
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ToolGroupGlyph(g, vxSub(), Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.size(30.dp).clip(CircleShape).background(ga.copy(alpha = 0.18f))
+                                .border(0.8.dp, ga.copy(alpha = 0.5f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) { ToolGroupGlyph(g, ga, Modifier.size(16.dp)) }
+                        Spacer(Modifier.width(10.dp))
                         Text(
-                            text = localizedToolGroupLabel(g).uppercase(),
-                            color = vxSub(), fontFamily = SoftSansFont, fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp, letterSpacing = 1.2.sp, maxLines = 1,
+                            text = localizedToolGroupLabel(g),
+                            color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp, maxLines = 1,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = list.size.toString(),
-                            color = vxSub().copy(alpha = 0.7f), fontFamily = SoftMonoFont, fontSize = 11.sp
-                        )
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(ga.copy(alpha = 0.16f))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = list.size.toString(),
+                                color = ga, fontFamily = SoftMonoFont, fontWeight = FontWeight.Bold, fontSize = 11.sp
+                            )
+                        }
                     }
                 }
                 val pairs = list.chunked(2)
@@ -267,7 +285,7 @@ internal fun ToolsHubList(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         pairs[r].forEach { t ->
-                            ToolGlassCard(t, accent, Modifier.weight(1f)) { navController.navigate("tools/${t.id}") }
+                            ToolGlassCard(t, groupAccent(t.group), Modifier.weight(1f)) { navController.navigate("tools/${t.id}") }
                         }
                         if (pairs[r].size == 1) Spacer(Modifier.weight(1f))
                     }
@@ -281,24 +299,21 @@ internal fun ToolsHubList(
 private fun FeaturedToolCard(
     tool: ToolDef, accent: Color, tileTop: Color, tileBg: Color, hairline: Color, onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     Box(
         Modifier
-            .width(264.dp)
-            .height(136.dp)
+            .width(280.dp)
+            .height(150.dp)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(tileTop.copy(alpha = 0.92f), tileBg.copy(alpha = 0.78f))))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Transparent)))
-            .border(
-                0.8.dp,
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.05f))),
-                shape
-            )
+            .background(tileBg)
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.55f), accent.copy(alpha = 0.10f), Color.Transparent)))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.18f))))
+            .border(1.dp, Brush.linearGradient(listOf(accent.copy(alpha = 0.8f), Color.White.copy(alpha = 0.06f))), shape)
             .clickable(onClick = onClick)
     ) {
         ToolGroupGlyph(
-            tool.group, accent.copy(alpha = 0.16f),
-            Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).size(88.dp)
+            tool.group, Color.White.copy(alpha = 0.14f),
+            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 12.dp).size(96.dp)
         )
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(
@@ -534,14 +549,14 @@ private fun ToolGlassCard(tool: ToolDef, accent: Color, modifier: Modifier = Mod
     )
     Column(
         modifier = modifier
-            .height(138.dp)
+            .height(146.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
-            .background(Color(0xFF0D0F14).copy(alpha = 0.82f))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent, Color.Black.copy(alpha = 0.10f))))
+            .background(Color(0xFF0D0F14).copy(alpha = 0.90f))
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.26f), accent.copy(alpha = 0.04f), Color.Transparent)))
             .border(
-                0.8.dp,
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.04f))),
+                0.9.dp,
+                Brush.linearGradient(listOf(accent.copy(alpha = 0.55f), Color.White.copy(alpha = 0.04f))),
                 shape
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -550,13 +565,12 @@ private fun ToolGlassCard(tool: ToolDef, accent: Color, modifier: Modifier = Mod
     ) {
         Box(
             Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.14f))
-                .border(0.7.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                .size(40.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(Brush.linearGradient(listOf(accent, accent.copy(alpha = 0.55f)))),
             contentAlignment = Alignment.Center
         ) {
-            ToolGroupGlyph(tool.group, Color.White.copy(alpha = 0.92f), Modifier.size(20.dp))
+            ToolGroupGlyph(tool.group, Color.White, Modifier.size(21.dp))
         }
         Column {
             Text(
@@ -572,4 +586,20 @@ private fun ToolGlassCard(tool: ToolDef, accent: Color, modifier: Modifier = Mod
             )
         }
     }
+}
+
+
+/** Warna aksen per kategori alat. */
+internal fun groupAccent(g: ToolGroup): Color = when (g) {
+    ToolGroup.DOWNLOADER -> Color(0xFF2FD68A)
+    ToolGroup.AI -> Color(0xFFA78BFA)
+    ToolGroup.UTILITAS -> Color(0xFF5AA9FF)
+    ToolGroup.BERITA -> Color(0xFFFFA24C)
+    ToolGroup.MAKER -> Color(0xFFFF6FB0)
+    ToolGroup.MEME -> Color(0xFFFFD84D)
+    ToolGroup.GAME -> Color(0xFFFF6B5E)
+    ToolGroup.INFO -> Color(0xFF4DD6E8)
+    ToolGroup.RANDOM -> Color(0xFF3EE0B8)
+    ToolGroup.STALKER -> Color(0xFF8C9BFF)
+    ToolGroup.PREMIUM -> Color(0xFFFFC53D)
 }

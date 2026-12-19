@@ -498,6 +498,28 @@ fun NavGraphBuilder.navigationBuilder(
         RecognitionHistoryScreen(navController)
     }
 
+    // Mode Template (galeri + editor WebView)
+    composable(Screens.TemplateHome.route) {
+        com.antidop.music.ui.screens.template.TemplateHomeScreen(navController)
+    }
+    composable(Screens.TemplateEditor.route) {
+        com.antidop.music.ui.screens.template.TemplateWebScreen(
+            navController = navController,
+            startUrl = com.antidop.music.template.TemplateViralScraper.BASE_URL,
+            isTab = true
+        )
+    }
+    composable(
+        route = "template_web/{url}",
+        arguments = listOf(androidx.navigation.navArgument("url") { type = androidx.navigation.NavType.StringType })
+    ) { backStackEntry ->
+        com.antidop.music.ui.screens.template.TemplateWebScreen(
+            navController = navController,
+            startUrl = com.antidop.music.ui.screens.template.decodeTemplateUrl(backStackEntry.arguments?.getString("url")),
+            isTab = false
+        )
+    }
+
     // Baca Cerita / Webtoon Indonesia Mode Routes
     composable(Screens.StoryHome.route) {
         StoryHomeScreen(navController)

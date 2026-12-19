@@ -1061,7 +1061,8 @@ class LyricVideoRenderer(
         if (cardStyle == VideoLyricsCardStyle.GOOGLE_LYRICS ||
             cardStyle == VideoLyricsCardStyle.TERMINAL_V2 ||
             cardStyle == VideoLyricsCardStyle.RAIN_LYRICS ||
-            cardStyle == VideoLyricsCardStyle.POSTER_MOTION
+            cardStyle == VideoLyricsCardStyle.POSTER_MOTION ||
+            cardStyle == VideoLyricsCardStyle.KINETIC
         ) {
             val themeClipStartMs = if (clipStartTimeMs >= 0L) clipStartTimeMs else detectedFirstFrameMs.coerceAtLeast(0L)
             themeStylesRenderer.renderFrame(

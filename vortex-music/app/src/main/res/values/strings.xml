@@ -1386,4 +1386,6 @@
     <string name="settings_whatsapp_channel_desc">Gabung grup WhatsApp komunitas Antidop Musik</string>
     <string name="romanization">Romanisasi</string>
     <string name="filter_uploaded">Uploaded</string>
+    <string name="tab_template_home">Template</string>
+    <string name="tab_template_editor">Editor</string>
 </resources>

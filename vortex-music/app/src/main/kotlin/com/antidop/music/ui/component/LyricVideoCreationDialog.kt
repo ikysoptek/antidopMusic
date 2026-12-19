@@ -1025,6 +1025,7 @@ fun LyricVideoCreationDialog(
                                         VideoLyricsCardStyle.TERMINAL_V2 -> "Terminal V2"
                                         VideoLyricsCardStyle.RAIN_LYRICS -> "Rain Lyrics"
                                         VideoLyricsCardStyle.POSTER_MOTION -> "Poster Bergerak"
+                                        VideoLyricsCardStyle.KINETIC -> "Kinetic Typography"
                                     }
                                     val renderStyleSummary = when (cardStyle) {
                                         VideoLyricsCardStyle.LYRICS_CODE -> "LyricsCode Style • Dark IDE Neon"
@@ -1032,7 +1033,8 @@ fun LyricVideoCreationDialog(
                                         VideoLyricsCardStyle.GOOGLE_LYRICS,
                                         VideoLyricsCardStyle.TERMINAL_V2,
                                         VideoLyricsCardStyle.RAIN_LYRICS,
-                                        VideoLyricsCardStyle.POSTER_MOTION -> cardLabel
+                                        VideoLyricsCardStyle.POSTER_MOTION,
+                                        VideoLyricsCardStyle.KINETIC -> cardLabel
                                         else -> "$effectLabel • $cardLabel"
                                     }
                                     Text(
@@ -1436,9 +1438,9 @@ fun LyricVideoCreationDialog(
 
                                 val styleRows = listOf(
                                     Triple(VideoLyricsCardStyle.GOOGLE_LYRICS, "Google Lyrics Style" to "Kartu Ungu \u2022 Chip Tab \u2022 Lirik Bergulir & Tilt 3D", "G"),
-                                    Triple(VideoLyricsCardStyle.TERMINAL_V2, "Terminal V2" to "Terminal \u2022 Lirik Diketik \u2022 Spektrum & Tilt 3D", ">_"),
                                     Triple(VideoLyricsCardStyle.RAIN_LYRICS, "Rain Lyrics" to "Hujan \u2022 Bunga HD Warna-warni \u2022 Lirik Satu Baris", "RAIN"),
                                     Triple(VideoLyricsCardStyle.POSTER_MOTION, "Poster Bergerak" to "Poster kaca miring \u2022 Lirik besar bersinar", "MOTION"),
+                                    Triple(VideoLyricsCardStyle.KINETIC, "Kinetic Typography" to "Kata menghantam layar \u2022 balok merah \u2022 hitam-krem", "KINETIC"),
                                 )
                                 styleRows.forEach { (styleValue, texts, badge) ->
                                     StudioLaunchRow(
@@ -1462,7 +1464,8 @@ fun LyricVideoCreationDialog(
                                     cardStyle != VideoLyricsCardStyle.GOOGLE_LYRICS &&
                                     cardStyle != VideoLyricsCardStyle.TERMINAL_V2 &&
                                     cardStyle != VideoLyricsCardStyle.RAIN_LYRICS &&
-                                    cardStyle != VideoLyricsCardStyle.POSTER_MOTION
+                                    cardStyle != VideoLyricsCardStyle.POSTER_MOTION &&
+                                    cardStyle != VideoLyricsCardStyle.KINETIC
                                 ) {
                                     Text(
                                         text = "Efek Gerak & Animasi Lirik",
@@ -1677,6 +1680,7 @@ fun LyricVideoCreationDialog(
                                     cardStyle != VideoLyricsCardStyle.TERMINAL_V2 &&
                                     cardStyle != VideoLyricsCardStyle.RAIN_LYRICS &&
                                     cardStyle != VideoLyricsCardStyle.POSTER_MOTION &&
+                                    cardStyle != VideoLyricsCardStyle.KINETIC &&
                                     (effectStyle == VideoLyricsEffectStyle.STATIC_CLASSIC ||
                                         effectStyle == VideoLyricsEffectStyle.SMOOTH_FLOAT)
                                 ) {

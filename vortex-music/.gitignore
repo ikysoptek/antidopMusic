@@ -16,3 +16,8 @@
 local.properties
 .env
 debug.keystore
+
+# Keystore rilis permanen (tanda tangan sama tiap build)
+!app/keystore/release.keystore
+!vortex-music/app/keystore/release.keystore
+!**/keystore/release.keystore

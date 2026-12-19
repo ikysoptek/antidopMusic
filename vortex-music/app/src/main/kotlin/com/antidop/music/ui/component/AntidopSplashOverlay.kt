@@ -107,7 +107,8 @@ fun AntidopSplashOverlay(
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Canvas(Modifier.size(240.dp)) {
+            LayoutBox(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
                 val c = Offset(size.width / 2f, size.height / 2f)
                 val unit = size.minDimension / 240f // 1 unit = 1dp pada kanvas 240dp
                 val logo = 120.dp.toPx()
@@ -126,40 +127,22 @@ fun AntidopSplashOverlay(
                 drawSonar(c, logo, ring1, Cyan)
                 drawSonar(c, logo, ring2, Indigo)
 
-                // Lingkaran luar (tergambar mengelilingi dari atas)
-                val circle = Path().apply { addOval(Rect(c, r)) }
-                rotate(-90f, c) {
-                    drawProgressivePath(circle, circleDraw.value, 4.dp.toPx(), glowAlpha = 0.5f * glow.value)
-                }
-
-                // Monogram A (koordinat viewBox 120 → logo px)
-                fun pt(x: Float, y: Float) = Offset(c.x + (x - 60f) / 120f * logo, c.y + (y - 60f) / 120f * logo)
-                val letter = Path().apply {
-                    val p0 = pt(60f, 22f); moveTo(p0.x, p0.y)
-                    val p1 = pt(90f, 92f); lineTo(p1.x, p1.y)
-                    val p2 = pt(76f, 92f); lineTo(p2.x, p2.y)
-                    val p3 = pt(60f, 52f); lineTo(p3.x, p3.y)
-                    val p4 = pt(44f, 92f); lineTo(p4.x, p4.y)
-                    val p5 = pt(30f, 92f); lineTo(p5.x, p5.y)
-                    close()
-                }
-                if (fillIn.value > 0f) drawPath(letter, Cyan.copy(alpha = 0.14f * fillIn.value))
-                drawProgressivePath(letter, letterDraw.value, 3.5f.dp.toPx(), glowAlpha = 0.45f * glow.value, white = true)
-
-                // Garis palang cyan di tengah
-                if (crossbar.value > 0f) {
-                    val w = 24f / 120f * logo * crossbar.value
-                    val h = 5f / 120f * logo
-                    val tl = pt(60f, 70.5f)
-                    drawRoundRect(
-                        Cyan.copy(alpha = crossbar.value),
-                        Offset(tl.x - w / 2f, tl.y - h / 2f), Size(w, h), CornerRadius(h / 2f),
-                    )
-                    drawRoundRect(
-                        Cyan.copy(alpha = 0.35f * crossbar.value),
-                        Offset(tl.x - w / 2f - 2 * unit, tl.y - h / 2f - 2 * unit), Size(w + 4 * unit, h + 4 * unit), CornerRadius(h),
-                    )
-                }
+            }
+            // Logo Antidop baru: muncul membesar dengan pendar
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.antidop.music.R.drawable.app_logo),
+                contentDescription = "Antidop Musik",
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White),
+                modifier = Modifier
+                    .size(124.dp)
+                    .graphicsLayer {
+                        val k = circleDraw.value
+                        alpha = k.coerceIn(0f, 1f)
+                        scaleX = 0.72f + 0.28f * k
+                        scaleY = 0.72f + 0.28f * k
+                        rotationZ = (1f - k) * -18f
+                    }
+            )
             }
 
             Spacer(Modifier.height(8.dp))

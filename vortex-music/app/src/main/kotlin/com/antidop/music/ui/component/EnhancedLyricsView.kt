@@ -964,14 +964,6 @@ fun EnhancedLyricsView(
                 prepareStudioRange()
                 if (studioRangeSec != null) showStudioVideoDialog = true
             },
-            onPosterSelection = {
-                prepareStudioRange()
-                if (studioRangeSec != null) openStudioPoster(false)
-            },
-            onCodeSelection = {
-                prepareStudioRange()
-                if (studioRangeSec != null) openStudioPoster(true)
-            },
             onShareSelection = {
                 val text = selectedIndices.sorted().mapNotNull { lines.getOrNull(it)?.text }.joinToString("\n")
                 selectedStudioLyrics = selectedIndices.sorted().mapNotNull { idx ->

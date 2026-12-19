@@ -41,12 +41,14 @@ jobs:
     - name: Ensure Antidop Release Keystore Alias
       run: |
         mkdir -p vortex-music/app/keystore
-        rm -f vortex-music/app/keystore/release.keystore
-        keytool -genkeypair -v \
-          -keystore vortex-music/app/keystore/release.keystore \
-          -storepass "antidop123" -keypass "antidop123" \
-          -alias "antidop" -keyalg RSA -keysize 2048 -validity 10000 \
-          -dname "CN=Antidop Musik, OU=Dev, O=Antidop, L=ID, S=ID, C=ID"
+        # Keystore permanen ada di repo: tanda tangan sama di setiap build, jadi APK baru bisa menimpa yang lama.
+        if [ ! -f vortex-music/app/keystore/release.keystore ]; then
+          keytool -genkeypair -v \
+            -keystore vortex-music/app/keystore/release.keystore -storetype PKCS12 \
+            -storepass "antidop123" -keypass "antidop123" \
+            -alias "antidop" -keyalg RSA -keysize 2048 -validity 36500 \
+            -dname "CN=Antidop Musik, OU=Dev, O=Antidop, L=ID, S=ID, C=ID"
+        fi
 
     - name: Grant execute permission for gradlew
       working-directory: vortex-music

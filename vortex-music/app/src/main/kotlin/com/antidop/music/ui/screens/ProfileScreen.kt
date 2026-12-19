@@ -653,6 +653,16 @@ fun ProfileScreen(
             // =========================================================================
             // 1. TOP BAR: Waveform Icon + "Profil" | Quick Tools, Settings (⚙) & Share (🔗)
             // =========================================================================
+            item(key = "profile_kamu_section") {
+                ProfileKamuSection(
+                    navController = navController,
+                    isLoggedIn = isYtLoggedIn,
+                    streakDays = effectiveStreakDays,
+                )
+            }
+
+            // Header lama (top bar, identitas, kartu aktivitas) digantikan bagian "Kamu" di atas
+            if (false) {
             item(key = "profile_top_bar") {
                 Row(
                     modifier = Modifier
@@ -1098,6 +1108,8 @@ fun ProfileScreen(
                     levelTitle = journeyState.levelSpec.title,
                     onLevelClick = { showLevelModal = true },
                 )
+            }
+
             }
 
             item(key = "profile_attendance_card") {

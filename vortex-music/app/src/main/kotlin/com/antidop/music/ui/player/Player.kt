@@ -758,8 +758,21 @@ fun BottomSheetPlayer(
         }
     }
 
+    // "Menu lirik & studio" langsung membuka dialog Video Lirik (semua gaya: Poster, Code Studio, Rain, dll.)
+    var showLyricStudioDialog by remember { mutableStateOf(false) }
     LaunchedEffect(lyricsMenuRequest) {
-        if (lyricsMenuRequest > 0) openLyricsMenu()
+        if (lyricsMenuRequest > 0) showLyricStudioDialog = true
+    }
+    if (showLyricStudioDialog && mediaMetadata != null) {
+        val studioLines = remember(currentLyrics) {
+            com.antidop.music.lyrics.LyricsUtils.parseLyrics(currentLyrics?.lyrics.orEmpty())
+        }
+        com.antidop.music.ui.component.LyricVideoCreationDialog(
+            mediaMetadata = mediaMetadata!!,
+            lyrics = studioLines,
+            currentPlaybackPositionMs = playerConnection.player.currentPosition,
+            onDismiss = { showLyricStudioDialog = false }
+        )
     }
 
     // Position update - only for local playback

@@ -423,11 +423,8 @@ object LyricsUtils {
             out.add(w.copy(text = t, hasTrailingSpace = trailing))
         }
         if (ok) return out
-        // Fallback: pakai spasi di akhir token mentah bila ada
-        return words.mapIndexed { i, w ->
-            val hadSpace = w.text.isNotEmpty() && w.text.last().isWhitespace()
-            w.copy(text = w.text.trim(), hasTrailingSpace = i < words.lastIndex && (hadSpace || words.all { it.text.none { c -> c.isWhitespace() } && w.text.length > 3 }))
-        }
+        // Penyelarasan gagal: pertahankan keputusan spasi dari parser
+        return words
     }
     
     /**
@@ -470,8 +467,23 @@ object LyricsUtils {
                     isBackground = true
                 }
                 
-                if (plainText.isNotBlank()) {
-                    result.add(LyricsEntry(lineTimeMs, plainText, wordTimings, agent = agent, isBackground = isBackground))
+                var finalText = plainText
+                if (!wordTimings.isNullOrEmpty()) {
+                    val rebuilt = buildString {
+                        wordTimings.forEachIndexed { i, w ->
+                            append(w.text)
+                            if (w.hasTrailingSpace && i < wordTimings.lastIndex) append(' ')
+                        }
+                    }.trim()
+                    if (rebuilt.isNotBlank() &&
+                        rebuilt.count { it.isWhitespace() } > plainText.count { it.isWhitespace() } &&
+                        rebuilt.filterNot { it.isWhitespace() } == plainText.filterNot { it.isWhitespace() }
+                    ) {
+                        finalText = rebuilt
+                    }
+                }
+                if (finalText.isNotBlank()) {
+                    result.add(LyricsEntry(lineTimeMs, finalText, wordTimings, agent = agent, isBackground = isBackground))
                 }
             }
         }
@@ -493,6 +505,8 @@ object LyricsUtils {
         if (wordMatches.isEmpty()) return null to null
         
         val wordTimings = mutableListOf<WordTimestamp>()
+        val trailingWs = mutableListOf<Boolean>()
+        val leadingWs = mutableListOf<Boolean>()
         var detectedAgent: String? = null
         
         wordMatches.forEachIndexed { index, match ->
@@ -531,7 +545,25 @@ object LyricsUtils {
             }
             
             if (wordText.isNotBlank()) {
-                wordTimings.add(WordTimestamp(wordText, startTimeSeconds, endTimeSeconds))
+                trailingWs.add(wordText.last().isWhitespace())
+                leadingWs.add(match.value.substringAfter('>').firstOrNull()?.isWhitespace() == true)
+                wordTimings.add(WordTimestamp(wordText.trim(), startTimeSeconds, endTimeSeconds))
+            }
+        }
+
+        // Tentukan spasi antar token. Ada dua gaya penyedia:
+        //  1) kata utuh tanpa tanda spasi sama sekali  -> beri spasi di antara semua kata
+        //  2) suku kata dengan spasi hanya di akhir kata -> pakai tanda spasi mentah apa adanya
+        if (wordTimings.isNotEmpty()) {
+            val anyWhitespace = trailingWs.any { it } || leadingWs.drop(1).any { it }
+            for (i in wordTimings.indices) {
+                val last = i == wordTimings.lastIndex
+                val space = when {
+                    last -> false
+                    !anyWhitespace -> true
+                    else -> trailingWs[i] || leadingWs[i + 1]
+                }
+                wordTimings[i] = wordTimings[i].copy(hasTrailingSpace = space)
             }
         }
         
@@ -614,7 +646,17 @@ object LyricsUtils {
                     }
                 } else null
             }
-            if (isValidWordSync(words)) words else null
+            val anyWs = words.any { it.text.any { c -> c.isWhitespace() } && (it.text.last().isWhitespace() || it.text.first().isWhitespace()) }
+            val spaced = words.mapIndexed { i, w ->
+                val last = i == words.lastIndex
+                val space = when {
+                    last -> false
+                    !anyWs -> true
+                    else -> w.text.last().isWhitespace() || words[i + 1].text.first().isWhitespace()
+                }
+                w.copy(text = w.text.trim(), hasTrailingSpace = space)
+            }
+            if (isValidWordSync(spaced)) spaced else null
         } catch (e: Exception) {
             null
         }

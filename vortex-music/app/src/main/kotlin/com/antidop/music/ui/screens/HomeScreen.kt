@@ -911,14 +911,7 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
                                 )
-                                Spacer(Modifier.height(18.dp))
-                                Text(
-                                    text = "Dari YouTube Music",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                                    maxLines = 1
-                                )
+                                Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = "Rekomendasi YouTube",
                                     style = MaterialTheme.typography.titleLarge.copy(

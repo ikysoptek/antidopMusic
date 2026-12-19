@@ -641,6 +641,7 @@ enum class VideoLyricsCardStyle {
     TERMINAL_V2,   // Terminal V2: jendela terminal hijau, lirik diketik, spektrum & tilt 3D
     RAIN_LYRICS,   // Rain Lyrics: bunga HD warna variatif + hujan, lirik satu baris
     POSTER_MOTION, // Poster Bergerak: kartu poster kaca miring + lirik besar
+    KINETIC,       // Kinetic Typography: kata menghantam layar, balok merah, hitam-krem
     CYBER_ORBIT; // Cyber Orbit HUD Style: 3D Tron grid, radar HUD rings, circular orbiting text + floating glass player card, RGB chromatic glitch & neon kinetic words
 }
 

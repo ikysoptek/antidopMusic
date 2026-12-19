@@ -252,6 +252,7 @@ class ThemeStylesRenderer(
             VideoLyricsCardStyle.GOOGLE_LYRICS -> drawGoogleLyrics(canvas, tSec, currentTimeMs, amp, list, idx, songTitle, songArtist, coverBitmap, dom)
             VideoLyricsCardStyle.TERMINAL_V2 -> drawTerminal(canvas, tSec, currentTimeMs, amp, list, idx, songTitle, songArtist)
             VideoLyricsCardStyle.RAIN_LYRICS -> drawRain(canvas, tSec, currentTimeMs, amp, bass, list, idx, songTitle, songArtist)
+            VideoLyricsCardStyle.KINETIC -> drawKinetic(canvas, tSec, currentTimeMs, amp, bass, list, idx, songTitle, songArtist)
             VideoLyricsCardStyle.POSTER_MOTION -> drawPoster(canvas, tSec, currentTimeMs, clipStartTimeMs, amp, list, idx, songTitle, songArtist, coverBitmap, dom)
             else -> Unit
         }
@@ -557,78 +558,103 @@ class ThemeStylesRenderer(
         FlowerPalette(Color.rgb(40, 190, 190), Color.rgb(200, 255, 250), Color.rgb(15, 100, 120), Color.rgb(10, 50, 65), Color.rgb(80, 240, 230)), // tosca
     )
 
-    private fun drawFlower(canvas: Canvas, cx: Float, cy: Float, radius: Float, rot: Float, pal: FlowerPalette, pulse: Float) {
-        // pendar
-        p.shader = RadialGradient(cx, cy, radius * 1.5f, Color.argb(120, Color.red(pal.glow), Color.green(pal.glow), Color.blue(pal.glow)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        canvas.drawCircle(cx, cy, radius * 1.5f, p)
+    private fun petalPath(len: Float, wid: Float): Path {
+        val pth = Path()
+        pth.moveTo(0f, 0f)
+        pth.cubicTo(wid * 1.05f, -len * 0.10f, wid * 1.25f, -len * 0.72f, 0f, -len)
+        pth.cubicTo(-wid * 1.25f, -len * 0.72f, -wid * 1.05f, -len * 0.10f, 0f, 0f)
+        pth.close()
+        return pth
+    }
+
+    /** Bunga tenang: kelopak berlapis bergradasi lembut, goyang pelan, tanpa denyut. */
+    private fun drawFlower(canvas: Canvas, cx: Float, cy: Float, radius: Float, rot: Float, pal: FlowerPalette, tSec: Float) {
+        val breathe = 1f + 0.012f * sin(tSec * 0.7f)
+        val R = radius * breathe
+        // pendar lembut
+        p.shader = RadialGradient(cx, cy, R * 1.55f, Color.argb(95, Color.red(pal.glow), Color.green(pal.glow), Color.blue(pal.glow)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, R * 1.55f, p)
         p.shader = null
 
-        data class Ring(val count: Int, val lenK: Float, val widK: Float, val offset: Float, val darkK: Float)
+        data class Ring(val count: Int, val lenK: Float, val widK: Float, val offset: Float, val spin: Float)
         val rings = listOf(
-            Ring(9, 1.00f, 0.46f, 0f, 0.35f),
-            Ring(8, 0.84f, 0.44f, 20f, 0.20f),
-            Ring(7, 0.66f, 0.40f, 8f, 0.10f),
-            Ring(6, 0.48f, 0.36f, 30f, 0.0f),
+            Ring(11, 1.00f, 0.40f, 0f, 0.35f),
+            Ring(9, 0.86f, 0.40f, 16f, -0.25f),
+            Ring(8, 0.70f, 0.38f, 7f, 0.30f),
+            Ring(6, 0.52f, 0.36f, 24f, -0.20f),
+            Ring(5, 0.34f, 0.30f, 10f, 0.15f),
         )
         for ((ri, ring) in rings.withIndex()) {
-            val len = radius * ring.lenK * (1f + 0.03f * pulse)
-            val wid = radius * ring.widK
+            val len = R * ring.lenK
+            val wid = R * ring.widK
+            val depth = ri / (rings.size - 1f)
             for (i in 0 until ring.count) {
+                val sway = sin(tSec * 0.6f + i * 0.9f + ri) * 1.6f
                 canvas.save()
                 canvas.translate(cx, cy)
-                canvas.rotate(rot * (if (ri % 2 == 0) 1f else -0.6f) + ring.offset + i * 360f / ring.count)
-                val wob = sin(rot * 0.05f + i * 1.3f + ri) * 0.06f
-                val lenI = len * (1f + wob)
-                // bentuk kelopak (kurva bezier)
-                path.reset()
-                path.moveTo(0f, 0f)
-                path.cubicTo(wid * 0.9f, -lenI * 0.18f, wid * 1.15f, -lenI * 0.78f, 0f, -lenI)
-                path.cubicTo(-wid * 1.15f, -lenI * 0.78f, -wid * 0.9f, -lenI * 0.18f, 0f, 0f)
-                path.close()
-                val baseCol = mix(pal.inner, pal.outer, 0.15f + ri * 0.12f)
+                canvas.rotate(rot * ring.spin + ring.offset + i * 360f / ring.count + sway)
+                val pth = petalPath(len, wid)
+                // bayangan tipis di bawah kelopak
+                p.style = Paint.Style.FILL
+                p.shader = null
+                p.color = Color.argb(46, 0, 0, 0)
+                canvas.save(); canvas.translate(0f, R * 0.012f); canvas.drawPath(pth, p); canvas.restore()
+                // badan kelopak: gelap di pangkal, terang di tepi
+                val baseCol = mix(pal.core, pal.outer, 0.45f + 0.2f * depth)
+                val midCol = mix(pal.outer, pal.inner, 0.25f + 0.35f * depth)
+                val tipCol = mix(pal.inner, Color.WHITE, 0.20f + 0.25f * depth)
                 p.shader = LinearGradient(
-                    0f, 0f, 0f, -lenI,
-                    intArrayOf(mix(pal.core, pal.outer, 0.55f), baseCol, mix(pal.outer, pal.tip, ring.darkK + 0.25f), mix(pal.tip, pal.inner, 0.25f)),
-                    floatArrayOf(0f, 0.38f, 0.82f, 1f),
+                    0f, 0f, 0f, -len,
+                    intArrayOf(baseCol, midCol, tipCol),
+                    floatArrayOf(0f, 0.55f, 1f),
                     Shader.TileMode.CLAMP
                 )
-                canvas.drawPath(path, p)
+                p.alpha = 235
+                canvas.drawPath(pth, p)
+                // sorot tengah kelopak
+                p.shader = LinearGradient(
+                    0f, -len * 0.08f, 0f, -len * 0.95f,
+                    Color.argb(70, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP
+                )
+                canvas.save()
+                canvas.scale(0.42f, 1f)
+                canvas.drawPath(pth, p)
+                canvas.restore()
                 p.shader = null
-                // urat kelopak
+                p.alpha = 255
+                // urat halus
                 p.style = Paint.Style.STROKE
-                p.strokeWidth = max(1f, radius * 0.004f)
-                p.color = Color.argb(55, 255, 255, 255)
-                for (v in -2..2) {
+                p.strokeWidth = max(1f, R * 0.0035f)
+                p.color = Color.argb(34, 255, 255, 255)
+                for (v in -1..1) {
                     path.reset()
-                    path.moveTo(0f, -lenI * 0.06f)
-                    path.quadTo(v * wid * 0.30f, -lenI * 0.55f, v * wid * 0.20f, -lenI * 0.94f)
+                    path.moveTo(0f, -len * 0.08f)
+                    path.quadTo(v * wid * 0.32f, -len * 0.55f, v * wid * 0.18f, -len * 0.92f)
                     canvas.drawPath(path, p)
                 }
-                // tepi terang
-                p.strokeWidth = max(1.5f, radius * 0.006f)
-                p.color = Color.argb(70, 255, 255, 255)
-                path.reset()
-                path.moveTo(0f, 0f)
-                path.cubicTo(wid * 0.9f, -lenI * 0.18f, wid * 1.15f, -lenI * 0.78f, 0f, -lenI)
-                canvas.drawPath(path, p)
+                // tepi kelopak
+                p.strokeWidth = max(1.2f, R * 0.005f)
+                p.color = Color.argb(48, 255, 255, 255)
+                canvas.drawPath(pth, p)
                 p.style = Paint.Style.FILL
                 canvas.restore()
             }
         }
         // inti bunga
-        p.shader = RadialGradient(cx, cy, radius * 0.2f, Color.argb(255, 255, 240, 170), pal.core, Shader.TileMode.CLAMP)
-        canvas.drawCircle(cx, cy, radius * 0.17f, p)
+        p.shader = RadialGradient(cx, cy, R * 0.22f, Color.argb(255, 255, 236, 160), pal.core, Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, R * 0.16f, p)
         p.shader = null
-        // benang sari
-        for (i in 0 until 28) {
-            val a = (i * 360f / 28f + rot * 0.4f) * PI.toFloat() / 180f
-            val r1 = radius * 0.19f
-            val r2 = radius * (0.27f + 0.03f * sin(i * 2.1f))
-            p.color = mix(pal.inner, Color.WHITE, 0.3f)
-            p.strokeWidth = max(1.5f, radius * 0.006f)
+        for (i in 0 until 30) {
+            val a = (i * 12f + rot * 0.3f) * PI.toFloat() / 180f
+            val r1 = R * 0.17f
+            val r2 = R * (0.24f + 0.03f * sin(i * 2.3f))
+            p.strokeWidth = max(1.2f, R * 0.0045f)
+            p.style = Paint.Style.STROKE
+            p.color = Color.argb(150, 255, 244, 200)
             canvas.drawLine(cx + cos(a) * r1, cy + sin(a) * r1, cx + cos(a) * r2, cy + sin(a) * r2, p)
+            p.style = Paint.Style.FILL
             p.color = pal.glow
-            canvas.drawCircle(cx + cos(a) * r2, cy + sin(a) * r2, max(2f, radius * 0.012f), p)
+            canvas.drawCircle(cx + cos(a) * r2, cy + sin(a) * r2, max(1.8f, R * 0.010f), p)
         }
     }
 
@@ -646,7 +672,7 @@ class ThemeStylesRenderer(
         // bunga kiri
         val fr = min(w * 0.19f, h * 0.36f)
         val pulse = amp * 0.6f + bass
-        drawFlower(canvas, w * 0.22f, h * 0.5f, fr * (1f + 0.05f * bass), tSec * 6f, pal, pulse)
+        drawFlower(canvas, w * 0.22f, h * 0.5f, fr, tSec * 3f, pal, tSec)
 
         // judul + artis
         val tx = w * 0.47f
@@ -726,6 +752,131 @@ class ThemeStylesRenderer(
         }
         p.strokeCap = Paint.Cap.BUTT
         drawWatermark(canvas)
+    }
+
+
+    // ───────────────────────── KINETIC TYPOGRAPHY ─────────────────────────
+
+    private val condFace: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+
+    private fun easeOutBack(x: Float): Float {
+        val k = x.coerceIn(0f, 1f); val c1 = 1.70158f; val c3 = c1 + 1f
+        return 1f + c3 * Math.pow((k - 1f).toDouble(), 3.0).toFloat() + c1 * Math.pow((k - 1f).toDouble(), 2.0).toFloat()
+    }
+
+    private fun drawKinetic(
+        canvas: Canvas, tSec: Float, tMs: Long, amp: Float, bass: Float,
+        list: List<LyricsEntry>, idx: Int, title: String, artist: String,
+    ) {
+        val cream = Color.rgb(239, 233, 225)
+        val red = Color.rgb(168, 20, 44)
+        canvas.drawColor(Color.rgb(9, 9, 10))
+        p.shader = RadialGradient(w / 2f, h / 2f, w * 0.75f, Color.argb(0, 0, 0, 0), Color.argb(160, 0, 0, 0), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w, h, p)
+        p.shader = null
+        // garis merah horizontal tipis yang menyapu antar baris
+        val e = if (idx in list.indices) list[idx] else null
+        val sinceLine = if (e != null) (tMs - e.time).coerceAtLeast(0L).toFloat() else 0f
+        val sweep = (sinceLine / 420f).coerceIn(0f, 1f)
+        if (sweep < 1f) {
+            p.color = Color.argb((255 * (1f - sweep)).toInt(), 168, 20, 44)
+            canvas.drawRect(0f, h * 0.5f - 2f * u, w * sweep, h * 0.5f + 2f * u, p)
+        }
+        // label kecil
+        tp.typeface = condFace; tp.textAlign = Paint.Align.LEFT; tp.textSize = 14f * u
+        tp.color = Color.argb(150, 239, 233, 225)
+        canvas.drawText("${title.take(28)} • ${artist.take(24)}".uppercase(), 22f * u, 34f * u, tp)
+
+        if (e != null && e.text.isNotBlank()) {
+            // pecah menjadi kata + waktu muncul masing-masing
+            val toks: List<Pair<String, Long>> = run {
+                val ws = e.words
+                if (!ws.isNullOrEmpty()) {
+                    // gabungkan suku kata menjadi kata utuh
+                    val out = ArrayList<Pair<String, Long>>()
+                    var cur = StringBuilder(); var start = 0L
+                    for ((i, wd) in ws.withIndex()) {
+                        if (cur.isEmpty()) start = (wd.startTime * 1000).toLong()
+                        cur.append(wd.text)
+                        if (wd.hasTrailingSpace || i == ws.lastIndex) { out.add(cur.toString() to start); cur = StringBuilder() }
+                    }
+                    out
+                } else {
+                    val parts = e.text.trim().split(Regex("\\s+"))
+                    val end = list.getOrNull(idx + 1)?.time ?: (e.time + 3500L)
+                    val span = (end - e.time).coerceAtLeast(900L) * 0.8f
+                    parts.mapIndexed { i, tx -> tx to (e.time + (span * i / parts.size).toLong()) }
+                }
+            }
+            val shown = toks.filter { it.second <= tMs }
+            val allWords = toks.map { it.first }
+            if (shown.isNotEmpty()) {
+                // ukuran font: muat semua kata baris ini dalam blok yang sama (agar tidak melompat)
+                var size = h * 0.17f
+                tp.typeface = condFace
+                val maxW = w * 0.86f
+                fun layout(sz: Float): List<List<Int>> {
+                    tp.textSize = sz
+                    val rows = ArrayList<MutableList<Int>>(); var cur = mutableListOf<Int>(); var cw = 0f
+                    for ((i, wd) in allWords.withIndex()) {
+                        val ww = tp.measureText(wd.uppercase()) + sz * 0.28f
+                        if (cur.isNotEmpty() && cw + ww > maxW) { rows.add(cur); cur = mutableListOf(); cw = 0f }
+                        cur.add(i); cw += ww
+                    }
+                    if (cur.isNotEmpty()) rows.add(cur)
+                    return rows
+                }
+                var rows = layout(size)
+                while ((rows.size * size * 1.02f > h * 0.72f || rows.any { r -> r.sumOf { i -> (tp.measureText(allWords[i].uppercase()) + size * 0.28f).toDouble() } > maxW * 1.02 }) && size > h * 0.05f) {
+                    size *= 0.92f; rows = layout(size)
+                }
+                tp.textSize = size
+                val lineH = size * 1.02f
+                val top = h * 0.5f - rows.size * lineH / 2f + size * 0.82f
+                // kata paling panjang diberi balok merah
+                val hero = allWords.indices.maxByOrNull { allWords[it].length } ?: -1
+                val shake = bass * 5f * u
+                canvas.save()
+                canvas.translate(sin(tSec * 60f) * shake, cos(tSec * 47f) * shake)
+                for ((ri, row) in rows.withIndex()) {
+                    var rowW = 0f
+                    for (i in row) rowW += tp.measureText(allWords[i].uppercase()) + size * 0.28f
+                    var x = w / 2f - (rowW - size * 0.28f) / 2f
+                    val y = top + ri * lineH
+                    for (i in row) {
+                        val word = allWords[i].uppercase()
+                        val ww = tp.measureText(word)
+                        val startMs = toks[i].second
+                        val k = ((tMs - startMs) / 170f)
+                        if (k >= 0f) {
+                            val pop = easeOutBack(k.coerceIn(0f, 1f))
+                            val sc = 1.55f - 0.55f * pop
+                            val rotD = (if (i % 2 == 0) -3.5f else 3.0f) * (1f - pop)
+                            val a = (255 * k.coerceIn(0f, 1f)).toInt().coerceAtLeast(60)
+                            canvas.save()
+                            canvas.translate(x + ww / 2f, y - size * 0.32f)
+                            canvas.rotate(rotD + (if (i == hero) -2.5f else 0f))
+                            canvas.scale(sc, sc)
+                            if (i == hero) {
+                                p.color = red
+                                canvas.drawRect(-ww / 2f - size * 0.10f, -size * 0.55f, ww / 2f + size * 0.10f, size * 0.40f, p)
+                            }
+                            tp.color = Color.argb(a, Color.red(cream), Color.green(cream), Color.blue(cream))
+                            tp.textAlign = Paint.Align.CENTER
+                            canvas.drawText(word, 0f, size * 0.32f, tp)
+                            canvas.restore()
+                        }
+                        x += ww + size * 0.28f
+                    }
+                }
+                canvas.restore()
+            }
+        }
+        // balok merah dekoratif di sudut
+        p.color = Color.argb(200, 168, 20, 44)
+        val bw = w * (0.10f + 0.04f * amp)
+        canvas.drawRect(w - bw, h - 10f * u, w, h, p)
+        drawWatermark(canvas, cream, 70)
     }
 
     // ───────────────────────── POSTER BERGERAK ─────────────────────────

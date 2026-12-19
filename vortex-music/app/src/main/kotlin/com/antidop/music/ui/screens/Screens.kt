@@ -7,6 +7,10 @@ package com.antidop.music.ui.screens
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Explore
@@ -98,7 +102,26 @@ sealed class Screens(
         vectorActive = Icons.Rounded.Bookmark,
     )
 
+    object TemplateHome : Screens(
+        titleId = R.string.tab_template_home,
+        iconIdInactive = R.drawable.grid_view,
+        iconIdActive = R.drawable.grid_view,
+        route = "template_home",
+        vectorInactive = Icons.Outlined.Movie,
+        vectorActive = Icons.Rounded.Movie,
+    )
+
+    object TemplateEditor : Screens(
+        titleId = R.string.tab_template_editor,
+        iconIdInactive = R.drawable.search,
+        iconIdActive = R.drawable.search,
+        route = "template_editor",
+        vectorInactive = Icons.Outlined.Edit,
+        vectorActive = Icons.Rounded.Edit,
+    )
+
     companion object {
+        val TemplateScreens = listOf(TemplateHome, TemplateEditor)
         val MainScreens = listOf(Home, Search, Library, Tools, Profile)
         val StoryScreens = listOf(StoryHome, StorySchedule, StorySearch, StoryLibrary)
     }

@@ -210,22 +210,12 @@ internal fun LyricsActionOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-            if (onVideoSelection != null || onPosterSelection != null || onCodeSelection != null) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    onVideoSelection?.let {
-                        FilledTonalButton(onClick = it, enabled = anySelected, contentPadding = pad) { Text("Video Lirik", maxLines = 1) }
-                    }
-                    onPosterSelection?.let {
-                        FilledTonalButton(onClick = it, enabled = anySelected, contentPadding = pad) { Text("Poster", maxLines = 1) }
-                    }
-                    onCodeSelection?.let {
-                        FilledTonalButton(onClick = it, enabled = anySelected, contentPadding = pad) { Text("Code Studio", maxLines = 1) }
-                    }
-                }
+            if (onVideoSelection != null) {
+                FilledTonalButton(
+                    onClick = onVideoSelection,
+                    enabled = anySelected,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                ) { Text("Menu lirik & studio", maxLines = 1) }
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

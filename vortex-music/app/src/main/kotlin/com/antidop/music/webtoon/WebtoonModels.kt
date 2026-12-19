@@ -6,7 +6,8 @@ package com.antidop.music.webtoon
 
 enum class AppExperienceMode {
     MUSIC,
-    STORY;
+    STORY,
+    TEMPLATE;
 
     companion object {
         fun fromPref(value: String?): AppExperienceMode =

@@ -781,10 +781,10 @@ class MainActivity : ComponentActivity() {
 
                 // Navigation items switch cleanly between Music tabs and Baca Cerita (Webtoon ID) tabs
                 val navigationItems = remember(activeExperienceMode) {
-                    if (activeExperienceMode == com.antidop.music.webtoon.AppExperienceMode.STORY) {
-                        Screens.StoryScreens
-                    } else {
-                        Screens.MainScreens
+                    when (activeExperienceMode) {
+                        com.antidop.music.webtoon.AppExperienceMode.STORY -> Screens.StoryScreens
+                        com.antidop.music.webtoon.AppExperienceMode.TEMPLATE -> Screens.TemplateScreens
+                        else -> Screens.MainScreens
                     }
                 }
                 
@@ -1106,10 +1106,10 @@ class MainActivity : ComponentActivity() {
                     if (playerBottomSheetState.isExpanded) {
                         playerBottomSheetState.collapseSoft()
                     }
-                    val destRoute = if (targetMode == com.antidop.music.webtoon.AppExperienceMode.STORY) {
-                        Screens.StoryHome.route
-                    } else {
-                        Screens.Home.route
+                    val destRoute = when (targetMode) {
+                        com.antidop.music.webtoon.AppExperienceMode.STORY -> Screens.StoryHome.route
+                        com.antidop.music.webtoon.AppExperienceMode.TEMPLATE -> Screens.TemplateHome.route
+                        else -> Screens.Home.route
                     }
                     navController.navigate(destRoute) {
                         popUpTo(navController.graph.startDestinationId) {
@@ -1652,6 +1652,7 @@ class MainActivity : ComponentActivity() {
                                         tabOpenedFromShortcut == NavigationTab.LIBRARY -> Screens.Library.route
                                         tabOpenedFromShortcut == NavigationTab.PROFILE -> Screens.Profile.route
                                         activeExperienceMode == com.antidop.music.webtoon.AppExperienceMode.STORY -> Screens.StoryHome.route
+                                        activeExperienceMode == com.antidop.music.webtoon.AppExperienceMode.TEMPLATE -> Screens.TemplateHome.route
                                         defaultOpenTab == NavigationTab.HOME -> Screens.Home.route
                                         defaultOpenTab == NavigationTab.LIBRARY -> Screens.Library.route
                                         defaultOpenTab == NavigationTab.PROFILE -> Screens.Profile.route

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -179,28 +180,33 @@ fun WeatherCard(modifier: Modifier = Modifier) {
         label = "weatherT"
     )
 
-    Row(
+    androidx.compose.foundation.layout.Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .height(172.dp)
+            .clip(RoundedCornerShape(26.dp))
             .background(Brush.linearGradient(colors))
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Canvas(Modifier.size(124.dp)) { drawWeather(w.kind, t) }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(w.city, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Row(verticalAlignment = Alignment.Top) {
-                Text("${w.tempC.toInt()}", color = Color.White, fontSize = 50.sp, fontWeight = FontWeight.ExtraBold)
-                Text("°", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+        Canvas(Modifier.fillMaxSize()) { drawAtmosphere(w.kind, t) }
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Canvas(Modifier.size(132.dp)) { drawWeather(w.kind, t) }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(w.city, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Row(verticalAlignment = Alignment.Top) {
+                    Text("${w.tempC.toInt()}", color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("°", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                }
+                Text(w.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Angin ${w.windKmh.toInt()} km/j  •  Hujan ${"%.1f".format(Locale.US, w.precipMm)} mm",
+                    color = Color.White.copy(alpha = 0.66f), fontSize = 11.sp
+                )
             }
-            Text(w.label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Angin ${w.windKmh.toInt()} km/j  •  Hujan ${"%.1f".format(Locale.US, w.precipMm)} mm",
-                color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp
-            )
         }
     }
 }
@@ -320,6 +326,92 @@ private fun DrawScope.drawWeather(kind: WeatherKind, t: Float) {
                 val x = w * (0.18f + 0.64f * ((i * 0.43f) % 1f)) + sin(ph * tau * 2f + i) * w * 0.03f
                 val y = h * 0.5f + h * 0.42f * ph
                 drawCircle(Color.White.copy(alpha = 1f - ph * 0.8f), w * 0.016f + (i % 3) * 1.5f, Offset(x, y))
+            }
+        }
+    }
+}
+
+
+// Lapisan atmosfer di seluruh kartu
+private fun DrawScope.drawAtmosphere(kind: WeatherKind, t: Float) {
+    val w = size.width
+    val h = size.height
+    val tau = (2f * PI).toFloat()
+    when (kind) {
+        WeatherKind.SUN, WeatherKind.PARTLY -> {
+            drawRect(Brush.radialGradient(listOf(Color(0x55FFB84D), Color.Transparent), Offset(w * 0.2f, h * 0.15f), w * 0.8f), size = size)
+            // sinar diagonal yang bergeser pelan
+            for (i in 0 until 4) {
+                val x = ((t * 0.6f + i * 0.27f) % 1f) * w * 1.4f - w * 0.2f
+                val band = Path().apply {
+                    moveTo(x, 0f); lineTo(x + w * 0.10f, 0f); lineTo(x + w * 0.10f - h * 0.55f, h); lineTo(x - h * 0.55f, h); close()
+                }
+                drawPath(band, Color(0x14FFE9A8))
+            }
+            for (i in 0 until 14) {
+                val px = w * ((i * 0.173f + t * 0.05f) % 1f)
+                val py = h * (0.15f + 0.7f * ((i * 0.331f + sin(t * tau + i) * 0.03f) % 1f))
+                drawCircle(Color(0x33FFE9A8), 1.6f + (i % 3), Offset(px, py))
+            }
+        }
+        WeatherKind.NIGHT -> {
+            for (i in 0 until 26) {
+                val sx = w * ((i * 0.381f) % 1f)
+                val sy = h * ((i * 0.617f) % 0.8f)
+                val tw = 0.5f + 0.5f * sin(t * tau * 2f + i * 1.7f)
+                drawCircle(Color.White.copy(alpha = 0.15f + 0.55f * tw), 0.8f + (i % 3) * 0.5f, Offset(sx, sy))
+            }
+            val ph = (t * 1.0f) % 1f
+            if (ph < 0.35f) {
+                val k = ph / 0.35f
+                val sx = w * (0.95f - 0.5f * k); val sy = h * (0.05f + 0.35f * k)
+                drawLine(Color.White.copy(alpha = 1f - k), Offset(sx, sy), Offset(sx + w * 0.10f, sy - h * 0.07f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            }
+        }
+        WeatherKind.CLOUD -> {
+            for (i in 0 until 3) {
+                val x = ((t * (0.5f + i * 0.2f) + i * 0.33f) % 1.4f) * w - w * 0.2f
+                drawCircle(Color(0x14FFFFFF), h * (0.22f + i * 0.04f), Offset(x, h * (0.25f + i * 0.28f)))
+                drawCircle(Color(0x10FFFFFF), h * (0.30f + i * 0.03f), Offset(x + h * 0.25f, h * (0.30f + i * 0.28f)))
+            }
+        }
+        WeatherKind.FOG -> {
+            for (i in 0 until 4) {
+                val off = sin(t * tau + i * 1.4f) * w * 0.08f
+                drawRoundRect(Color(0x16FFFFFF), Offset(off - w * 0.1f, h * (0.12f + i * 0.22f)), Size(w * 1.2f, h * 0.12f),
+                    androidx.compose.ui.geometry.CornerRadius(h * 0.06f))
+            }
+        }
+        WeatherKind.RAIN, WeatherKind.STORM -> {
+            val storm = kind == WeatherKind.STORM
+            if (storm && (t * 3f) % 1f < 0.10f) drawRect(Color.White.copy(alpha = 0.16f), size = size)
+            for (i in 0 until 70) {
+                val speed = 2.2f + (i % 5) * 0.35f
+                val ph = (t * speed * 1.3f + i * 0.0731f) % 1f
+                val x = w * ((i * 0.6180339f) % 1f) + ph * w * 0.05f
+                val y = -h * 0.1f + (h * 1.2f) * ph
+                val len = h * (0.07f + (i % 4) * 0.02f)
+                drawLine(
+                    Color(0xFFBFD8FF).copy(alpha = (0.10f + (i % 4) * 0.05f)),
+                    Offset(x, y), Offset(x - len * 0.22f, y + len),
+                    strokeWidth = 1.2f + (i % 3) * 0.5f, cap = StrokeCap.Round
+                )
+            }
+            // riak di dasar kartu
+            for (i in 0 until 5) {
+                val ph = (t * 2.4f + i * 0.2f) % 1f
+                val cx = w * ((i * 0.2371f + 0.1f) % 1f)
+                val rw = w * (0.012f + 0.05f * ph)
+                drawOval(Color(0xFF9CC8FF).copy(alpha = (1f - ph) * 0.35f), Offset(cx - rw, h * 0.96f - rw * 0.15f), Size(rw * 2, rw * 0.3f),
+                    style = Stroke(1.4f))
+            }
+        }
+        WeatherKind.SNOW -> {
+            for (i in 0 until 42) {
+                val ph = (t * (0.9f + (i % 4) * 0.25f) + i * 0.0476f) % 1f
+                val x = w * ((i * 0.6180339f) % 1f) + sin(ph * tau * 2f + i) * w * 0.02f
+                val y = h * ph
+                drawCircle(Color.White.copy(alpha = 0.25f + 0.45f * (1f - ph)), 1.4f + (i % 3), Offset(x, y))
             }
         }
     }

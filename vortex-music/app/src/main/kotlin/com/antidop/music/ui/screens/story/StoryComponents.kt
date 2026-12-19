@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
@@ -296,6 +297,21 @@ fun AppModeSwitcherDialog(
                     onClick = {
                         onDismiss()
                         onSelectMode(AppExperienceMode.STORY)
+                    },
+                )
+
+                ModeChoiceCard(
+                    title = AppLocaleManager.localized("Template Mode", "Mode Template"),
+                    subtitle = AppLocaleManager.localized(
+                        "Make viral template videos with your own photos",
+                        "Bikin video template viral dengan fotomu sendiri",
+                    ),
+                    icon = Icons.Rounded.Movie,
+                    selected = currentMode == AppExperienceMode.TEMPLATE,
+                    accent = Color(0xFFC8F542),
+                    onClick = {
+                        onDismiss()
+                        onSelectMode(AppExperienceMode.TEMPLATE)
                     },
                 )
             }
