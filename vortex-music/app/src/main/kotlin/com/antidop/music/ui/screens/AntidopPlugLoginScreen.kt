@@ -297,20 +297,13 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(accentYellow),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = accentText,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    // Logo Antidop baru (bukan lagi petir)
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(com.antidop.music.R.drawable.app_logo),
+                        contentDescription = "Antidop Musik",
+                        tint = textPrimary,
+                        modifier = Modifier.size(34.dp)
+                    )
                     Text(
                         text = "Antidop Musik",
                         color = textPrimary,
@@ -948,13 +941,19 @@ private fun HoldFingerprintVerify(
             progress.animateTo(1f, androidx.compose.animation.core.tween(remainingMs, easing = androidx.compose.animation.core.LinearEasing))
             if (progress.value >= 1f) {
                 done = true
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                AntidopAuthSfx.success()
-                delay(750L)
-                onVerified()
             }
         } else {
             progress.animateTo(0f, androidx.compose.animation.core.tween(450))
+        }
+    }
+    // Penyelesaian dipisah supaya tidak ikut dibatalkan saat `done` berubah
+    val latestOnVerified by androidx.compose.runtime.rememberUpdatedState(onVerified)
+    LaunchedEffect(done) {
+        if (done) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            AntidopAuthSfx.success()
+            delay(750L)
+            latestOnVerified()
         }
     }
 
