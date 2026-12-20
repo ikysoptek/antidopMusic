@@ -509,6 +509,18 @@ fun NavGraphBuilder.navigationBuilder(
             isTab = true
         )
     }
+    composable("template_typo") {
+        com.antidop.music.ui.screens.template.TemplateTypoScreen(navController)
+    }
+    composable(
+        route = "template_detail/{id}",
+        arguments = listOf(androidx.navigation.navArgument("id") { type = androidx.navigation.NavType.StringType })
+    ) { backStackEntry ->
+        com.antidop.music.ui.screens.template.TemplateDetailScreen(
+            navController = navController,
+            templateId = com.antidop.music.ui.screens.template.decodeTemplateUrl(backStackEntry.arguments?.getString("id"))
+        )
+    }
     composable(
         route = "template_web/{url}",
         arguments = listOf(androidx.navigation.navArgument("url") { type = androidx.navigation.NavType.StringType })

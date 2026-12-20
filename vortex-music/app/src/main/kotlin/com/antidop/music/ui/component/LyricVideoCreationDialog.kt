@@ -1259,7 +1259,7 @@ fun LyricVideoCreationDialog(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
-                                                    text = "Code Studio (LyricsCode)",
+                                                    text = "LyricsCode Style",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Bold,
                                                     color = if (isLyricsCodeSelected) {
@@ -1439,8 +1439,6 @@ fun LyricVideoCreationDialog(
                                 val styleRows = listOf(
                                     Triple(VideoLyricsCardStyle.GOOGLE_LYRICS, "Google Lyrics Style" to "Kartu Ungu \u2022 Chip Tab \u2022 Lirik Bergulir & Tilt 3D", "G"),
                                     Triple(VideoLyricsCardStyle.RAIN_LYRICS, "Rain Lyrics" to "Hujan \u2022 Bunga HD Warna-warni \u2022 Lirik Satu Baris", "RAIN"),
-                                    Triple(VideoLyricsCardStyle.POSTER_MOTION, "Poster Bergerak" to "Poster kaca miring \u2022 Lirik besar bersinar", "MOTION"),
-                                    Triple(VideoLyricsCardStyle.KINETIC, "Kinetic Typography" to "Kata menghantam layar \u2022 balok merah \u2022 hitam-krem", "KINETIC"),
                                 )
                                 styleRows.forEach { (styleValue, texts, badge) ->
                                     StudioLaunchRow(
@@ -1456,6 +1454,38 @@ fun LyricVideoCreationDialog(
                                         }
                                     )
                                 }
+
+                                // Studio lengkap (pratinjau + semua opsi) dibuka di atas dialog ini; dialog tetap terbuka di bawahnya
+                                val openStudioEditor: (Boolean) -> Unit = { codeOnly ->
+                                    val parsedLyr = (lyrics ?: emptyList())
+                                        .filter { it.text.isNotBlank() && !it.isInstrumental }
+                                        .map { it.time to it.text }
+                                    com.antidop.music.tools.MotionPosterSession.open(
+                                        com.antidop.music.tools.MotionPosterSession.EditorRequest(
+                                            title = mediaMetadata.title,
+                                            artist = mediaMetadata.artists.joinToString { it.name },
+                                            thumbnailUrl = mediaMetadata.thumbnailUrl,
+                                            lyrics = parsedLyr,
+                                            mediaId = mediaMetadata.id,
+                                            durationMs = (mediaMetadata.duration.toLong() * 1000L).takeIf { it > 0 } ?: 180_000L,
+                                            startSec = startTimeSec,
+                                            durSec = (endTimeSec - startTimeSec).coerceAtLeast(3f),
+                                            codeOnly = codeOnly,
+                                        )
+                                    )
+                                }
+                                StudioLaunchRow(
+                                    title = "Poster Bergerak",
+                                    subtitle = "Poster kaca & sinema \u2022 pratinjau dan ekspor lengkap",
+                                    badge = "MOTION",
+                                    onClick = { openStudioEditor(false) }
+                                )
+                                StudioLaunchRow(
+                                    title = "Code Studio (JS Live Typing)",
+                                    subtitle = "Lirik ketik kode \u2022 suara ketikan & audio asli",
+                                    badge = "js()",
+                                    onClick = { openStudioEditor(true) }
+                                )
 
                                 Spacer(Modifier.height(2.dp))
 

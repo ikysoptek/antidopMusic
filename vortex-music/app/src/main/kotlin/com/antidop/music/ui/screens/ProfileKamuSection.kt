@@ -109,7 +109,6 @@ fun ProfileKamuSection(
         val f = { mm: Int -> java.time.Month.of(mm).getDisplayName(TextStyle.SHORT, locale).uppercase(locale) }
         "${f(start)}–${f(minOf(start + 2, 12))} $year"
     }
-    val soon = { Toast.makeText(context, "Segera hadir", Toast.LENGTH_SHORT).show() }
 
     Column(modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp)) {
         // tombol atas
@@ -146,7 +145,6 @@ fun ProfileKamuSection(
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinePill("Titik Temu", { Icon(Icons.Rounded.AllInclusive, null, tint = ink, modifier = Modifier.size(18.dp)) }, ink, soon)
             OutlinePill("Dengar Bersama", { Icon(Icons.Rounded.Podcasts, null, tint = ink, modifier = Modifier.size(18.dp)) }, ink) {
                 navController.navigate("listen_together")
             }
@@ -183,26 +181,6 @@ fun ProfileKamuSection(
                 Spacer(Modifier.height(10.dp))
                 Text("Belum ada lagu hari ini. Putar satu untuk mulai.", color = muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
-        }
-
-        // tebak lagu
-        Spacer(Modifier.height(16.dp))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(CardBg)
-                .clickable(onClick = soon).padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("TEBAK LAGU", color = muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
-                Spacer(Modifier.height(6.dp))
-                Text("Kenali lagu dari 1 detik.", color = ink, fontSize = 24.sp, fontFamily = Anton, lineHeight = 28.sp)
-                Spacer(Modifier.height(4.dp))
-                Text("Koleksiku · Tantangan Harian", color = muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Box(
-                Modifier.size(80.dp).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.09f)),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.SportsEsports, null, tint = ink, modifier = Modifier.size(42.dp)) }
         }
 
         // pekan ini
