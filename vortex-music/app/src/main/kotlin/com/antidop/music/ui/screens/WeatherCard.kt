@@ -190,11 +190,11 @@ fun WeatherCard(modifier: Modifier = Modifier) {
         WeatherKind.STORM -> listOf(Color(0xFF241A38), Color(0xFF0C0A18))
         WeatherKind.SNOW -> listOf(Color(0xFF22303F), Color(0xFF111923))
     }
-    val t by rememberInfiniteTransition(label = "weather").animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4500, easing = LinearEasing), RepeatMode.Restart),
-        label = "weatherT"
-    )
+    // waktu terus berjalan (tidak di-reset) supaya gerakan tidak loncat
+    val t by produceState(0f) {
+        val start = androidx.compose.runtime.withFrameNanos { it }
+        while (true) androidx.compose.runtime.withFrameNanos { value = (it - start) / 9_000_000_000f }
+    }
 
     androidx.compose.foundation.layout.Box(
         modifier = modifier

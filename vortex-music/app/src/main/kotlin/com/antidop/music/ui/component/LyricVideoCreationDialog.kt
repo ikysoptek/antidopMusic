@@ -187,9 +187,14 @@ fun LyricVideoCreationDialog(
         }
     }
 
-    val initialStartSec = (currentPlaybackPositionMs / 1000f)
-        .coerceIn(0f, maxOf(0f, songDurationSec.toFloat() - 30f))
-    val initialEndSec = minOf(songDurationSec.toFloat(), initialStartSec + 30f)
+    val offsetStartSec = songLyricsOffsetMs / 1000f
+    val initialStartSec = (initialStartTimeSec?.let { it - offsetStartSec }
+        ?: (currentPlaybackPositionMs / 1000f).coerceAtMost(maxOf(0f, songDurationSec.toFloat() - 30f)))
+        .coerceIn(0f, maxOf(0f, songDurationSec.toFloat() - 3f))
+    val initialEndSec = minOf(
+        songDurationSec.toFloat(),
+        initialEndTimeSec?.let { it - offsetStartSec } ?: (initialStartSec + 30f)
+    )
 
     var startTimeSec by remember { mutableFloatStateOf(initialStartSec) }
     var endTimeSec by remember { mutableFloatStateOf(initialEndSec) }

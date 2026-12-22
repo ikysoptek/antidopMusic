@@ -217,13 +217,6 @@ internal fun LyricsActionOverlay(
                 FilledTonalButton(onClick = onCancelSelection) {
                     Icon(painterResource(R.drawable.close), stringResource(R.string.cancel), Modifier.size(20.dp))
                 }
-            if (onVideoSelection != null) {
-                FilledTonalButton(
-                    onClick = onVideoSelection,
-                    enabled = anySelected,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp)
-                ) { Text("Studio", maxLines = 1) }
-            }
                 FilledTonalButton(
                     onClick = onShareSelection,
                     enabled = anySelected
@@ -232,6 +225,13 @@ internal fun LyricsActionOverlay(
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.share))
                 }
+            if (onVideoSelection != null) {
+                FilledTonalButton(
+                    onClick = onVideoSelection,
+                    enabled = anySelected,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                ) { Text("Studio", maxLines = 1) }
+            }
             }
             }
         }

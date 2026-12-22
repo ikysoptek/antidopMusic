@@ -115,44 +115,6 @@ fun ProfileKamuSection(
 
     Column(modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp)) {
         // tombol atas
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            RoundOutlineButton(onClick = { navController.navigate("settings/about") }) {
-                Icon(Icons.Rounded.HelpOutline, "Bantuan", tint = ink, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-            RoundOutlineButton(onClick = { navController.navigate("settings") }) {
-                Icon(Icons.Rounded.Settings, "Pengaturan", tint = ink, modifier = Modifier.size(22.dp))
-            }
-        }
-
-        // header
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(54.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.Person, null, tint = muted, modifier = Modifier.size(28.dp)) }
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text("Kamu", color = ink, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp)
-                Row(
-                    Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                        navController.navigate(if (isLoggedIn) "account" else "login")
-                    },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(if (isLoggedIn) "Lihat akun" else "Masuk", color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ink, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinePill("Dengar Bersama", { Icon(Icons.Rounded.Podcasts, null, tint = ink, modifier = Modifier.size(18.dp)) }, ink) {
-                navController.navigate("listen_together")
-            }
-        }
-
         // menit hari ini
         Spacer(Modifier.height(16.dp))
         Column(

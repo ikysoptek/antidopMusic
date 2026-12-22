@@ -160,32 +160,6 @@ fun TemplateHomeScreen(navController: NavController) {
                 )
             }
         }
-        // Video Tipografi Antidop (template canvas bawaan: cukup ganti foto)
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF3A0D18), Color(0xFF12090C))))
-                    .border(1.dp, Color(0xFFFF3075).copy(alpha = 0.45f), RoundedCornerShape(24.dp))
-                    .clickable { navController.navigate("template_typo") }
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFF3075)),
-                    contentAlignment = Alignment.Center
-                ) { Text("Aa", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black) }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Video Tipografi Antidop", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(
-                        "Ganti foto, atur posisi wajah, ekspor MP4 beraudio. Gerak, huruf, dan transisi sudah jadi.",
-                        color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp
-                    )
-                }
-            }
-        }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
                 modifier = Modifier

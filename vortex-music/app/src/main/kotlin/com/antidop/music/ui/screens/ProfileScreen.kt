@@ -653,18 +653,7 @@ fun ProfileScreen(
             // =========================================================================
             // 1. TOP BAR: Waveform Icon + "Profil" | Quick Tools, Settings (⚙) & Share (🔗)
             // =========================================================================
-            item(key = "profile_kamu_section") {
-                ProfileKamuSection(
-                    navController = navController,
-                    isLoggedIn = isYtLoggedIn,
-                    streakDays = effectiveStreakDays,
-                    level = journeyState.levelSpec.level,
-                    onLevelClick = { showLevelModal = true },
-                )
-            }
-
             // Header lama (top bar, identitas, kartu aktivitas) digantikan bagian "Kamu" di atas
-            if (false) {
             item(key = "profile_top_bar") {
                 Row(
                     modifier = Modifier
@@ -1098,6 +1087,17 @@ fun ProfileScreen(
             // =========================================================================
             // 3. LEVEL PENDENGAR CARD (Hexagonal Winged Headphone Emblem + XP Bar)
             // =========================================================================
+            item(key = "profile_kamu_section") {
+                ProfileKamuSection(
+                    navController = navController,
+                    isLoggedIn = isYtLoggedIn,
+                    streakDays = effectiveStreakDays,
+                    level = journeyState.levelSpec.level,
+                    onLevelClick = { showLevelModal = true },
+                )
+            }
+
+            if (false) {
             item(key = "profile_activity_card") {
                 ProfileActivityCard(
                     cardTop = palette.cardTop,
