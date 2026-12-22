@@ -1,5 +1,6 @@
 package com.antidop.music.ui.screens
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -89,7 +90,16 @@ object WeatherRepository {
         if (!hasLocationPermission(context)) return null
         return runCatching {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val loc = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER, LocationManager.GPS_PROVIDER)
+            var fresh: android.location.Location? = null
+            if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, null, { it.run() }) {
+                    fresh = it
+                    latch.countDown()
+                }
+                latch.await(4, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            val loc = fresh ?: listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER, LocationManager.GPS_PROVIDER)
                 .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
                 .maxByOrNull { it.time } ?: return null
             @Suppress("DEPRECATION")
@@ -123,7 +133,7 @@ object WeatherRepository {
 
     suspend fun load(context: Context): WeatherInfo? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        cache?.let { if (now - it.first < 20 * 60_000L) return@withContext it.second }
+        cache?.let { if (now - it.first < 3 * 60_000L) return@withContext it.second }
         val loc = deviceLocation(context) ?: ipLocation() ?: return@withContext null
         runCatching {
             val url = "https://api.open-meteo.com/v1/forecast?latitude=${loc.first}&longitude=${loc.second}" +
@@ -159,8 +169,14 @@ fun WeatherCard(modifier: Modifier = Modifier) {
             runCatching { launcher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
         }
     }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val info by produceState<WeatherInfo?>(initialValue = null, reloadKey) {
-        value = WeatherRepository.load(context)
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                WeatherRepository.load(context)?.let { value = it }
+                kotlinx.coroutines.delay(60_000L)
+            }
+        }
     }
     val w = info ?: return
 
@@ -176,7 +192,7 @@ fun WeatherCard(modifier: Modifier = Modifier) {
     }
     val t by rememberInfiniteTransition(label = "weather").animateFloat(
         initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(4500, easing = LinearEasing), RepeatMode.Restart),
         label = "weatherT"
     )
 
@@ -284,12 +300,12 @@ private fun DrawScope.drawWeather(kind: WeatherKind, t: Float) {
         }
         WeatherKind.PARTLY -> {
             sun(w * 0.38f, h * 0.38f, w * 0.13f, t)
-            val dx = sin(t * tau) * w * 0.03f
+            val dx = sin(t * tau) * w * 0.09f
             cloud(w * 0.58f + dx, h * 0.6f, w * 0.5f, Color(0xFFE6ECF5))
         }
         WeatherKind.CLOUD -> {
-            cloud(w * 0.42f + sin(t * tau) * w * 0.05f, h * 0.38f, w * 0.40f, Color(0xFF9AA6B8))
-            cloud(w * 0.58f - sin(t * tau) * w * 0.05f, h * 0.58f, w * 0.52f, Color(0xFFD7DEE9))
+            cloud(w * 0.42f + sin(t * tau) * w * 0.12f, h * 0.38f, w * 0.40f, Color(0xFF9AA6B8))
+            cloud(w * 0.58f - sin(t * tau) * w * 0.12f, h * 0.58f, w * 0.52f, Color(0xFFD7DEE9))
         }
         WeatherKind.FOG -> {
             for (i in 0 until 5) {
