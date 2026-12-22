@@ -1438,7 +1438,6 @@ fun LyricVideoCreationDialog(
 
                                 val styleRows = listOf(
                                     Triple(VideoLyricsCardStyle.GOOGLE_LYRICS, "Google Lyrics Style" to "Kartu Ungu \u2022 Chip Tab \u2022 Lirik Bergulir & Tilt 3D", "G"),
-                                    Triple(VideoLyricsCardStyle.RAIN_LYRICS, "Rain Lyrics" to "Hujan \u2022 Bunga HD Warna-warni \u2022 Lirik Satu Baris", "RAIN"),
                                 )
                                 styleRows.forEach { (styleValue, texts, badge) ->
                                     StudioLaunchRow(

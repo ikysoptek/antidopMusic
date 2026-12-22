@@ -453,12 +453,23 @@ private fun AmbientLyricLine(
                 val line = lines.getOrNull(idx)
                 if (line != null) {
                     val annotated: AnnotatedString = if (idx == activeIndex && line.words.isNotEmpty()) {
+                        // Spasi diambil persis dari teks baris polos (line.text), bukan ditebak per kata,
+                        // supaya suku kata tidak dipisah spasi ("angin" utuh) dan kata tidak dempet.
                         buildAnnotatedString {
+                            var pos = 0
                             line.words.forEachIndexed { i, w ->
+                                val t = w.text
+                                var at = line.text.indexOf(t, pos)
+                                if (at < 0) at = line.text.indexOf(t, pos, ignoreCase = true)
+                                if (at >= 0) {
+                                    if (at > pos) append(line.text.substring(pos, at))
+                                    pos = at + t.length
+                                } else if (i > 0) {
+                                    append(' ')
+                                }
                                 val on = w.startMs <= positionMs + 60L
                                 withStyle(SpanStyle(color = if (on) Color.White else Color.White.copy(alpha = 0.45f))) {
-                                    append(w.text)
-                                    if (i < line.words.lastIndex && !w.text.endsWith(" ")) append(" ")
+                                    append(t)
                                 }
                             }
                         }

@@ -155,7 +155,7 @@ fun TemplateHomeScreen(navController: NavController) {
                 Text("Template Viral", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Pakai template viral dengan fotomu sendiri.",
+                    "Pakai Antidop Template dengan fotomu sendiri.",
                     fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.62f)
                 )
             }
