@@ -640,6 +640,38 @@ private fun AppNavigationBarFull(
                     val usableW = (barW - horizontalPadPx * 2f).coerceAtLeast(1f)
                     val slotW = usableW / itemCount
 
+                    if (!isEditorial) {
+                        // Pil cair: bar gelap, gumpalan gradasi yang meregang saat berpindah
+                        val round = CornerRadius(barH / 2f, barH / 2f)
+                        drawRoundRect(color = if (isDark) Color(0xF214161F) else Color(0xF2F1F2F7), cornerRadius = round)
+                        drawRoundRect(color = Color.Gray.copy(alpha = 0.22f), cornerRadius = round, style = Stroke(1.dp.toPx()))
+
+                        val pillH = barH - 10.dp.toPx()
+                        val pillW = (slotW - 6.dp.toPx()).coerceAtMost(pillH * 1.35f)
+                        val cx = horizontalPadPx + slotW * (animatedIndex + 0.5f)
+                        val speed = animatedVelocityNorm.coerceIn(-1f, 1f)
+                        val tail = speed * slotW * 0.55f
+                        val liquid = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(Color(0xFF7C4DFF), Color(0xFF3FB8F0)),
+                            startX = cx - pillW,
+                            endX = cx + pillW
+                        )
+                        val left = minOf(cx - pillW / 2f, cx - tail - pillH * 0.2f)
+                        val right = maxOf(cx + pillW / 2f, cx - tail + pillH * 0.2f)
+                        val neck = pillH * abs(speed) * 0.28f
+                        if (abs(speed) > 0.05f) {
+                            drawCircle(liquid, radius = pillH * 0.34f, center = Offset(cx - tail, barH / 2f))
+                        }
+                        drawRoundRect(
+                            brush = liquid,
+                            topLeft = Offset(left, (barH - pillH + neck) / 2f),
+                            size = Size(right - left, pillH - neck),
+                            cornerRadius = CornerRadius(pillH / 2f, pillH / 2f)
+                        )
+                        drawContent()
+                        return@drawWithContent
+                    }
+
                     if (isEditorial) {
                         // =========================================================================
                         // EDITORIAL ARCHITECTURAL DOCK (Swiss Magazine / Vinyl Print Style)
@@ -1121,7 +1153,7 @@ private fun AppNavigationBarFull(
                             }
                         } else {
                             if (isHoveredOrSelected) {
-                                v2ActiveBlue
+                                Color.White
                             } else {
                                 if (isDark) Color.White.copy(alpha = 0.90f) else Color(0xFF1E293B)
                             }
