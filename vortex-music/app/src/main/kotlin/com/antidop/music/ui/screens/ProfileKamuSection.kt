@@ -65,13 +65,8 @@ private val Anton = FontFamily(Font(R.font.anton))
 private val CardBg = Color.White.copy(alpha = 0.07f)
 
 private fun kamuDayRange(date: LocalDate): Pair<Long, Long> {
-    val from = Calendar.getInstance().apply {
-        set(date.year, date.monthValue - 1, date.dayOfMonth, 0, 0, 0); set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-    val to = Calendar.getInstance().apply {
-        set(date.year, date.monthValue - 1, date.dayOfMonth, 23, 59, 59); set(Calendar.MILLISECOND, 999)
-    }.timeInMillis
-    return from to to
+    val from = date.atStartOfDay().toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+    return from to from + 86_400_000L - 1
 }
 
 @Composable
@@ -79,6 +74,8 @@ fun ProfileKamuSection(
     navController: NavController,
     isLoggedIn: Boolean,
     streakDays: Int,
+    level: Int,
+    onLevelClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -92,6 +89,12 @@ fun ProfileKamuSection(
         value = (0..6).map { i ->
             val (from, to) = kamuDayRange(monday.plusDays(i.toLong()))
             (runCatching { database.getTotalPlayTimeInRange(from, to).first() }.getOrNull() ?: 0L) / 60_000L
+        }
+    }
+    val recentCovers by produceState(initialValue = emptyList<String>()) {
+        database.events().collect { list ->
+            value = list.asSequence().distinctBy { it.song.id }
+                .mapNotNull { it.song.song.thumbnailUrl }.take(6).toList()
         }
     }
     val todayIndex = today.dayOfWeek.value - 1
@@ -172,6 +175,13 @@ fun ProfileKamuSection(
                 }
             }
             Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    "Level $level  \u203A", color = muted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.09f))
+                        .clickable(onClick = onLevelClick).padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("$todayMinutes", color = ink, fontSize = 52.sp, fontFamily = Anton, lineHeight = 56.sp)
                 Spacer(Modifier.width(10.dp))
@@ -180,6 +190,18 @@ fun ProfileKamuSection(
             if (todayMinutes == 0L) {
                 Spacer(Modifier.height(10.dp))
                 Text("Belum ada lagu hari ini. Putar satu untuk mulai.", color = muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (recentCovers.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    recentCovers.forEach { url ->
+                        coil3.compose.AsyncImage(
+                            model = url, contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.weight(1f, fill = false).size(44.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                    }
+                }
             }
         }
 

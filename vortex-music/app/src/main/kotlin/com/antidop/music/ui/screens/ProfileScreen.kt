@@ -658,6 +658,8 @@ fun ProfileScreen(
                     navController = navController,
                     isLoggedIn = isYtLoggedIn,
                     streakDays = effectiveStreakDays,
+                    level = journeyState.levelSpec.level,
+                    onLevelClick = { showLevelModal = true },
                 )
             }
 
@@ -1112,6 +1114,7 @@ fun ProfileScreen(
 
             }
 
+            if (false) {
             item(key = "profile_attendance_card") {
                 AttendanceStreakCard(
                     streakDays = effectiveStreakDays,
@@ -1867,6 +1870,7 @@ fun ProfileScreen(
             // =========================================================================
             // 8. CADANGKAN & PULIHKAN SEMUA STATISTIK KE FILE
             // =========================================================================
+            }
             item(key = "profile_backup_restore_stats_card") {
                 Box(
                     modifier = Modifier
