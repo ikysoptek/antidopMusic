@@ -79,7 +79,8 @@ class AntidopAssets(private val context: Context) {
     val choreography: Choreography
         get() = cachedChoreography ?: synchronized(this) {
             cachedChoreography ?: Choreography.load(
-                GZIPInputStream(context.assets.open("choreography.json.gz"))
+                runCatching { GZIPInputStream(context.assets.open("choreography.json.gz")) }
+                    .getOrElse { context.assets.open("choreography.json") }
             ).also { cachedChoreography = it }
         }
 
