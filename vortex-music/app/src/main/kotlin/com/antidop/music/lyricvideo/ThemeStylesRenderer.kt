@@ -739,7 +739,8 @@ class ThemeStylesRenderer(
 
         // hujan
         p.strokeCap = Paint.Cap.ROUND
-        for (i in 0 until 110) {
+        val rainCount = if (RainEffect.enabled) 110 else 0
+        for (i in 0 until rainCount) {
             val seed = i * 0.61803f
             val x = ((seed - seed.toInt()) * (w + 120f))
             val speed = (820f + (i % 9) * 95f) * u
@@ -1026,4 +1027,9 @@ class ThemeStylesRenderer(
         }
         drawWatermark(canvas)
     }
+}
+
+/** Saklar hujan untuk gaya Bunga Lyrics (dipakai pratinjau dan ekspor). */
+object RainEffect {
+    @Volatile var enabled: Boolean = true
 }

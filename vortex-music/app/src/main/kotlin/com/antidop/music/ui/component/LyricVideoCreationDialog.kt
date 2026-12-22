@@ -1023,7 +1023,7 @@ fun LyricVideoCreationDialog(
                                         VideoLyricsCardStyle.CYBER_ORBIT -> "Cyber Orbit HUD"
                                         VideoLyricsCardStyle.GOOGLE_LYRICS -> "Google Lyrics Style"
                                         VideoLyricsCardStyle.TERMINAL_V2 -> "Terminal V2"
-                                        VideoLyricsCardStyle.RAIN_LYRICS -> "Rain Lyrics"
+                                        VideoLyricsCardStyle.RAIN_LYRICS -> "Bunga Lyrics"
                                         VideoLyricsCardStyle.POSTER_MOTION -> "Poster Bergerak"
                                         VideoLyricsCardStyle.KINETIC -> "Kinetic Typography"
                                     }
@@ -1487,6 +1487,23 @@ fun LyricVideoCreationDialog(
                                 )
 
                                 Spacer(Modifier.height(2.dp))
+
+                                if (cardStyle == VideoLyricsCardStyle.RAIN_LYRICS) {
+                                    var rainOn by remember { mutableStateOf(com.antidop.music.lyricvideo.RainEffect.enabled) }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Efek hujan", color = Color.White, modifier = Modifier.weight(1f))
+                                        androidx.compose.material3.Switch(
+                                            checked = rainOn,
+                                            onCheckedChange = {
+                                                rainOn = it
+                                                com.antidop.music.lyricvideo.RainEffect.enabled = it
+                                            }
+                                        )
+                                    }
+                                }
 
                                 if (cardStyle != VideoLyricsCardStyle.LYRICS_CODE &&
                                     cardStyle != VideoLyricsCardStyle.CYBER_ORBIT &&
