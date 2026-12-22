@@ -183,16 +183,21 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
         label = "dashPhase"
     )
 
-    LaunchedEffect(sparks.size) {
+    var sparkFrame by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(sparks.isNotEmpty()) {
+        var last = 0L
         while (sparks.isNotEmpty()) {
-            delay(16L)
+            val now = androidx.compose.runtime.withFrameNanos { n -> n }
+            val step = if (last == 0L) 1f else ((now - last) / 16_666_667f).coerceIn(0f, 3f)
+            last = now
+            sparkFrame = now
             val it = sparks.listIterator()
             while (it.hasNext()) {
                 val s = it.next()
-                s.x += s.vx
-                s.vy += 0.18f
-                s.y += s.vy
-                s.alpha -= 0.028f
+                s.x += s.vx * step
+                s.vy += 0.18f * step
+                s.y += s.vy * step
+                s.alpha -= 0.028f * step
                 if (s.alpha <= 0f) it.remove()
             }
         }
@@ -524,6 +529,7 @@ fun AntidopPlugLoginScreen(onSuccess: () -> Unit = {}) {
                         center = Offset(socketCx, socketTop + socketH - 14.dp.toPx())
                     )
 
+                    sparkFrame.let { } // gambar ulang tiap frame
                     sparks.forEach { s ->
                         drawCircle(
                             color = s.color.copy(alpha = s.alpha.coerceIn(0f, 1f)),
@@ -934,6 +940,9 @@ private fun HoldFingerprintVerify(
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
+    val holdPercent by remember {
+        androidx.compose.runtime.derivedStateOf { (progress.value * 20).toInt() * 5 }
+    }
     LaunchedEffect(pressing, done) {
         if (done) return@LaunchedEffect
         if (pressing) {
@@ -1014,7 +1023,7 @@ private fun HoldFingerprintVerify(
         Text(
             text = when {
                 done -> "Terverifikasi ✓"
-                pressing -> "Terus tahan… ${(progress.value * 100).toInt()}%"
+                pressing -> "Terus tahan… $holdPercent%"
                 else -> "Tahan ikon sidik jari sampai selesai"
             },
             color = if (done) Color(0xFF10B981) else textSecondary,
