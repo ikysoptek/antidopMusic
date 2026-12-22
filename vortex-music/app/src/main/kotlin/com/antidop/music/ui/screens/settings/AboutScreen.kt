@@ -238,121 +238,35 @@ fun AboutScreen(
 
         DeveloperHeroVideoCard(profile = devProfile)
 
-        // 4. Social Section (WhatsApp Only)
-        Text(
-            text = "Social",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .align(Alignment.Start)
-                .padding(top = 4.dp)
-        )
-
-        // TikTok (di atas WhatsApp)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            ),
-            shape = RoundedCornerShape(18.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        uriHandler.openUri("https://www.tiktok.com/@ikysoptek_")
-                    }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                    modifier = Modifier.size(40.dp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.size(56.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface)
+                        .clickable { uriHandler.openUri("https://www.tiktok.com/@ikysoptek_") },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(
-                            painter = painterResource(R.drawable.tiktok),
-                            contentDescription = "TikTok",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    Icon(painterResource(R.drawable.tiktok), null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(28.dp))
                 }
-
-                Spacer(Modifier.width(14.dp))
-
-                Text(
-                    text = "TikTok",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Text(
-                    text = "ikysoptek_",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(Modifier.height(8.dp))
+                Text("TikTok", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.size(56.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface)
+                        .clickable { uriHandler.openUri("https://wa.me/6285835356933") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(painterResource(R.drawable.whatsapp), null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("WhatsApp", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
             }
         }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            ),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        uriHandler.openUri("https://wa.me/6285835356933")
-                    }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xFF25D366).copy(alpha = 0.16f),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(
-                            painter = painterResource(R.drawable.whatsapp),
-                            contentDescription = "WhatsApp",
-                            tint = Color(0xFF25D366),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.width(14.dp))
-
-                Text(
-                    text = "WhatsApp",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Text(
-                    text = "085835356933",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(Modifier.height(MiniPlayerHeight + NavigationBarHeight + 24.dp))
     }
 
     TopAppBar(

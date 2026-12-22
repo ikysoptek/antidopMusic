@@ -4,6 +4,7 @@
 
 package com.antidop.music.ui.component
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,15 +64,23 @@ fun Material3SettingsGroup(
 
         // Baris pengaturan datar tanpa kartu
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            items.forEach { item ->
+            items.forEachIndexed { index, item ->
+                if (index > 0) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(start = 62.dp).height(1.dp)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateContentSize()
-                        .clip(RoundedCornerShape(14.dp))
                         .then(
                             if (item.isHighlighted)
                                 Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
@@ -105,7 +114,8 @@ private fun Material3SettingsItemRow(
         // Icon with 3D Liquid Glass badge background
         item.icon?.let { icon ->
             Box(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
                 if (item.showBadge) {
@@ -125,7 +135,7 @@ private fun Material3SettingsItemRow(
                                 MaterialTheme.colorScheme.primary
                             else
                                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 } else {
@@ -138,12 +148,12 @@ private fun Material3SettingsItemRow(
                             MaterialTheme.colorScheme.primary
                         else
                             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
         }
 
         // Title and description
@@ -182,6 +192,9 @@ private fun Material3SettingsItemRow(
         item.trailingContent?.let { trailing ->
             Spacer(modifier = Modifier.width(8.dp))
             trailing()
+        }
+        if (item.trailingContent == null && item.onClick != null) {
+            Text("\u203A", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
