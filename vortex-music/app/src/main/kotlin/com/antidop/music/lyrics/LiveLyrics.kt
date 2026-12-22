@@ -131,7 +131,8 @@ object LiveLyricsRepository {
                         ) firstWordStart else entry.time
                         // Jika spasi antar kata sebenarnya ada di data per-kata (bukan antar suku kata),
                         // pakai itu supaya teks tidak terpotong "Ter lu ka pe ra sa an".
-                        val rebuilt = words.joinToString("") { it.text }
+                        val rebuilt = entry.words.orEmpty()
+                            .joinToString("") { if (it.hasTrailingSpace) it.text + " " else it.text }
                             .replace(Regex("\\s+"), " ").trim()
                         val finalText = if (
                             rebuilt.isNotEmpty() &&
