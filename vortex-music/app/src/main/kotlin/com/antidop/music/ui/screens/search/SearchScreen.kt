@@ -424,7 +424,7 @@ fun SearchScreen(
                                     .fillMaxSize()
                                     .background(MaterialTheme.colorScheme.background)
                             ) {
-                                com.antidop.music.ui.screens.SearchHubScreen(navController, onSearchClick = { searchFieldRevealed = true })
+                                com.antidop.music.ui.screens.SearchHubScreen(navController, onSearchClick = { searchFieldRevealed = true }, showSearchBox = !searchFieldRevealed)
                             }
                         } else {
                             OnlineSearchScreen(

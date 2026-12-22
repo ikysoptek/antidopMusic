@@ -543,7 +543,7 @@ fun LyricsMenu(
             val playerConnection = LocalPlayerConnection.current
             val (preferredLyricsProvider, _) = rememberEnumPreference(
                 key = com.antidop.music.constants.PreferredLyricsProviderKey,
-                defaultValue = com.antidop.music.constants.PreferredLyricsProvider.SIMPMUSIC
+                defaultValue = com.antidop.music.constants.PreferredLyricsProvider.BETTER_LYRICS
             )
             var showProviderSwitcherDialog by rememberSaveable { mutableStateOf(false) }
 

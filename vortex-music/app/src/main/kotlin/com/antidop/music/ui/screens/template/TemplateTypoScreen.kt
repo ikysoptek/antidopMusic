@@ -121,6 +121,7 @@ fun TemplateTypoScreen(navController: NavController) {
     var renderer by remember { mutableStateOf<AntidopRenderer?>(null) }
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var failReason by remember { mutableStateOf("") }
     var playing by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var exporting by remember { mutableStateOf(false) }
@@ -153,7 +154,9 @@ fun TemplateTypoScreen(navController: NavController) {
             showFaceOverlay = true,
         )
         val r = AntidopRenderer(context, tmpl, 720)
-        val ok = runCatching { r.prepare() }.isSuccess
+        val error = runCatching { r.prepare() }.exceptionOrNull()
+        val ok = error == null
+        failReason = error?.let { "${it.javaClass.simpleName}: ${it.message}" }.orEmpty()
         if (!ok) { r.close(); failed = true; return@LaunchedEffect }
         renderer?.close()
         renderer = r
@@ -201,7 +204,7 @@ fun TemplateTypoScreen(navController: NavController) {
                 }
                 if (failed) {
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-                        Text("Foto tidak bisa dimuat. Pilih foto lain.", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("Pratinjau gagal dimuat.\n$failReason", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

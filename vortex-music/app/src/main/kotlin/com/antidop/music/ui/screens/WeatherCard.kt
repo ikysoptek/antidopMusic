@@ -201,11 +201,6 @@ fun WeatherCard(modifier: Modifier = Modifier) {
                     Text("°", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                 }
                 Text(w.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Angin ${w.windKmh.toInt()} km/j  •  Hujan ${"%.1f".format(Locale.US, w.precipMm)} mm",
-                    color = Color.White.copy(alpha = 0.66f), fontSize = 11.sp
-                )
             }
         }
     }

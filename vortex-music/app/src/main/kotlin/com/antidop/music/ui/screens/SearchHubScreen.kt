@@ -62,7 +62,7 @@ private val hubMood = listOf(
 
 /** Halaman Cari bergaya hub: judul, bilah cari, dan kartu kategori warna-warni. */
 @Composable
-fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}, modifier: Modifier = Modifier) {
+fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}, showSearchBox: Boolean = true, modifier: Modifier = Modifier) {
     val openQuery: (String) -> Unit = { q ->
         navController.navigate("search/${URLEncoder.encode(q, "UTF-8")}")
     }
@@ -84,7 +84,7 @@ fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}
                 modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
             )
         }
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        if (showSearchBox) item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
