@@ -2006,7 +2006,10 @@ fun BottomSheetPlayer(
             } else {
                 // MODE 1 & 2: NORMAL FULL PLAYER (Cover Mode & Borderless Inline Lyrics Mode)
                 when (LocalConfiguration.current.orientation) {
-                    Configuration.ORIENTATION_LANDSCAPE -> {
+                    Configuration.ORIENTATION_LANDSCAPE -> GlassCardPlayer()
+
+                    // tata letak landscape lama (tidak dipakai lagi)
+                    Int.MIN_VALUE -> {
                         val density = LocalDensity.current
                         val verticalPadding = max(
                             WindowInsets.systemBars.getTop(density),
