@@ -1,5 +1,7 @@
 package com.antidop.music.ui.screens.settings.fonts
 
+import com.antidop.music.ui.screens.settings.SettingsHeader
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,19 +53,7 @@ fun FontLicensesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(AppLocaleManager.localized("Font Licenses", "Lisensi Font"))
-                },
-                navigationIcon = {
-                    IconButton(onClick = { navController.navigateUp() }) {
-                        Icon(
-                            painter = painterResource(R.drawable.arrow_back),
-                            contentDescription = AppLocaleManager.localized("Back", "Kembali"),
-                        )
-                    }
-                },
-            )
+            SettingsHeader(title = AppLocaleManager.localized("Font Licenses", "Lisensi Font"), onBack = { navController.navigateUp() })
         },
     ) { innerPadding ->
         Column(

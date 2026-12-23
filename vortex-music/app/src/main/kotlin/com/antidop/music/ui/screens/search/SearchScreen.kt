@@ -1,8 +1,6 @@
 package com.antidop.music.ui.screens.search
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,7 +44,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,12 +51,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -81,14 +76,11 @@ import com.antidop.music.LocalDatabase
 import com.antidop.music.LocalIsPlayerExpanded
 import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.R
-import com.antidop.music.constants.LiquidGlassEffectKey
 import com.antidop.music.constants.PauseSearchHistoryKey
 import com.antidop.music.constants.SearchSource
 import com.antidop.music.constants.SearchSourceKey
 import com.antidop.music.db.entities.SearchHistory
 import com.antidop.music.ui.component.SpotifyImportDialog
-import com.antidop.music.ui.theme.AntidopObsidianGlass
-import com.antidop.music.ui.utils.obsidianGlassSurface
 import com.antidop.music.utils.rememberEnumPreference
 import com.antidop.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +102,6 @@ fun SearchScreen(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val liquidGlassEnabled by rememberPreference(LiquidGlassEffectKey, defaultValue = true)
 
     var searchSource by rememberEnumPreference(SearchSourceKey, SearchSource.ONLINE)
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -161,8 +152,6 @@ fun SearchScreen(
     val accentColor = MaterialTheme.colorScheme.primary
     val isSoftSearch = com.antidop.music.ui.theme.LocalSoftTheme.current
     val softInk = com.antidop.music.ui.theme.SoftPalette.ink(isDark)
-    val logoTheme = com.antidop.music.ui.theme.LocalAppLogoTheme.current
-    val cyanAccent = if (isDark) logoTheme.primaryColor else androidx.compose.ui.graphics.lerp(logoTheme.primaryColor, Color.Black, 0.25f)
     val searchTextColor = if (isSoftSearch) softInk else Color(0xFF0F172A)
     val searchMutedColor = if (isSoftSearch) softInk.copy(alpha = 0.65f) else Color(0xFF64748B)
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -179,26 +168,8 @@ fun SearchScreen(
         }
     }
 
-    val focusBorderColor by animateColorAsState(
-        targetValue = when {
-            isSoftSearch -> softInk
-            isSearchFocused -> cyanAccent.copy(alpha = if (isDark) 0.85f else 0.70f)
-            query.text.isNotEmpty() -> cyanAccent.copy(alpha = if (isDark) 0.45f else 0.35f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(220),
-        label = "searchFocusBorder"
-    )
-    val searchIconTint by animateColorAsState(
-        targetValue = when {
-            isSoftSearch -> softInk
-            isSearchFocused || query.text.isNotEmpty() -> cyanAccent
-            else -> searchMutedColor
-        },
-        animationSpec = tween(200),
-        label = "searchIconTint"
-    )
-    val searchBarShape = RoundedCornerShape(18.dp)
+    val searchIconTint = if (isSoftSearch) softInk else Color(0xFF334155)
+    val searchBarShape = RoundedCornerShape(20.dp)
     val tabTrackShape = RoundedCornerShape(16.dp)
     val tabItemShape = RoundedCornerShape(12.dp)
 
@@ -210,7 +181,7 @@ fun SearchScreen(
                     .background(Color.Transparent)
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
             ) {
                 // Kolom cari hanya tampil untuk Pustaka / saat ada query; mode Online idle memakai ikon cari di cover
                 val showSearchField = searchFieldRevealed || query.text.isNotBlank() || isSearchFocused
@@ -219,7 +190,7 @@ fun SearchScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(56.dp)
                         .then(
                             if (isSoftSearch) {
                                 Modifier
@@ -231,81 +202,29 @@ fun SearchScreen(
                                     .border(2.5.dp, softInk, searchBarShape)
                             } else {
                                 Modifier
-                                    .obsidianGlassSurface(
-                                        shape = searchBarShape,
-                                        isHighlighted = isSearchFocused,
-                                        accentCyan = isSearchFocused,
-                                        baseTint = if (isSearchFocused) {
-                                            if (isDark) Color(0xFF0E1722).copy(alpha = 0.88f)
-                                            else Color.White.copy(alpha = 0.92f)
-                                        } else {
-                                            null
-                                        }
-                                    )
+                                    .clip(searchBarShape)
                                     .background(Color.White, searchBarShape) // kolom putih
-                                    .then(
-                                        if (focusBorderColor.alpha > 0f) {
-                                            Modifier.border(
-                                                width = 1.3.dp,
-                                                brush = Brush.horizontalGradient(
-                                                    listOf(
-                                                        focusBorderColor,
-                                                        AntidopObsidianGlass.CyanNeonBright.copy(alpha = focusBorderColor.alpha * 0.9f),
-                                                        focusBorderColor
-                                                    )
-                                                ),
-                                                shape = searchBarShape
-                                            )
-                                        } else Modifier
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSearchFocused) Color(0xFF94A3B8) else Color(0xFFE2E8F0),
+                                        shape = searchBarShape,
                                     )
                             }
                         ),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    if (!isSoftSearch && liquidGlassEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .blur(22.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            cyanAccent.copy(alpha = if (isSearchFocused) 0.14f else 0.04f),
-                                            Color.Transparent,
-                                            cyanAccent.copy(alpha = if (isSearchFocused) 0.10f else 0.03f)
-                                        )
-                                    ),
-                                    searchBarShape
-                                )
-                        )
-                    }
-
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp),
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (!isSoftSearch && (isSearchFocused || query.text.isNotEmpty())) {
-                                        cyanAccent.copy(alpha = if (isDark) 0.18f else 0.12f)
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.search),
-                                contentDescription = null,
-                                tint = searchIconTint,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+                        Icon(
+                            painter = painterResource(R.drawable.search),
+                            contentDescription = null,
+                            tint = searchIconTint,
+                            modifier = Modifier.size(21.dp)
+                        )
 
                         Spacer(modifier = Modifier.width(10.dp))
 
@@ -321,7 +240,7 @@ fun SearchScreen(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium
                             ),
-                            cursorBrush = SolidColor(if (isSoftSearch) searchTextColor else cyanAccent),
+                            cursorBrush = SolidColor(searchTextColor),
                             singleLine = true,
                             decorationBox = { innerTextField ->
                                 if (query.text.isEmpty()) {
@@ -358,8 +277,8 @@ fun SearchScreen(
                                     .size(30.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isDark) Color.White.copy(alpha = 0.08f)
-                                        else Color.Black.copy(alpha = 0.06f)
+                                        if (isSoftSearch) softInk.copy(alpha = 0.10f)
+                                        else Color(0xFFF1F5F9)
                                     )
                             ) {
                                 Icon(
@@ -377,13 +296,17 @@ fun SearchScreen(
                 val liveLocalCount by database
                     .searchSongs(query.text.trim().ifEmpty { "\u0000" })
                     .collectAsState(initial = emptyList())
-                Box(modifier = Modifier.fillMaxWidth().height(0.dp)) {
-                    com.antidop.music.ui.screens.settings.vx.VxLiveResultPill(
-                        count = liveLocalCount.size,
-                        visible = query.text.isNotBlank(),
-                        label = if (searchSource == SearchSource.LOCAL) "${liveLocalCount.size} hasil" else "Online",
-                        modifier = Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = (-62).dp)
-                    )
+                if (query.text.isNotBlank()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        com.antidop.music.ui.screens.settings.vx.VxLiveResultPill(
+                            count = liveLocalCount.size,
+                            visible = true,
+                            label = if (searchSource == SearchSource.LOCAL) "${liveLocalCount.size} hasil" else "Online",
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

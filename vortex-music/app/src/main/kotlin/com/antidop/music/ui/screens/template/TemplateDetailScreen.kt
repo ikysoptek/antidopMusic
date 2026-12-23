@@ -101,8 +101,15 @@ import kotlinx.coroutines.launch
 private fun downloadPreview(context: Context, url: String, name: String) {
     runCatching {
         val req = DownloadManager.Request(Uri.parse(url))
-            .addRequestHeader("User-Agent", TemplateViralScraper.browserUserAgent())
-            .addRequestHeader("Referer", "${TemplateViralScraper.BASE}/")
+        // Header sesi WebView (UA + cookie) agar unduhan pratinjau tak ditolak.
+        val headers = TemplateViralScraper.mediaHeaders(url)
+        if (headers.isEmpty()) {
+            req.addRequestHeader("User-Agent", TemplateViralScraper.browserUserAgent())
+            req.addRequestHeader("Referer", "${TemplateViralScraper.BASE}/")
+        } else {
+            headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
+        }
+        req
             .setMimeType("video/mp4")
             .setTitle(name)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -137,6 +144,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 
     LaunchedEffect(templateId, reload) {
         loading = true; wm = null
+        TemplateViralScraper.init(context)
         coroutineScope {
             val d = async { runCatching { TemplateViralScraper.detail(templateId) }.getOrNull() }
             val j = async { runCatching { TemplateViralScraper.job(templateId) }.getOrNull() }
@@ -221,7 +229,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                             .border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
                     ) {
                         AsyncImage(
-                            model = t.coverUrl, contentDescription = null,
+                            model = rememberTemplateImage(t.coverUrl), contentDescription = null,
                             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                         )
                         if (t.previewUrl.isNotEmpty()) {
@@ -521,7 +529,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                         Modifier.fillMaxWidth().aspectRatio(0.72f).background(Cut.PanelHi)
                                     ) {
                                         AsyncImage(
-                                            model = r.coverUrl, contentDescription = r.title,
+                                            model = rememberTemplateImage(r.coverUrl), contentDescription = r.title,
                                             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                                         )
                                         Box(
@@ -565,17 +573,24 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 private fun PreviewPlayer(url: String, muted: Boolean, playing: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val player = remember(url) {
+        // Pratinjau memakai sesi WebView yang sama (UA + cookie + Referer)
+        // supaya /preview.mp4 tidak ditolak gerbang server.
+        val headers = TemplateViralScraper.mediaHeaders(url)
         ExoPlayer.Builder(context.applicationContext)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(
                     DefaultHttpDataSource.Factory()
-                        .setUserAgent(TemplateViralScraper.browserUserAgent())
+                        .setUserAgent(
+                            headers["User-Agent"] ?: TemplateViralScraper.browserUserAgent()
+                        )
                         .setDefaultRequestProperties(
-                            mapOf(
-                                "Referer" to "${TemplateViralScraper.BASE}/",
-                                "Origin" to TemplateViralScraper.BASE,
-                                "Accept-Language" to "id-ID,id;q=0.9",
-                            )
+                            headers.filterKeys { it != "User-Agent" }.ifEmpty {
+                                mapOf(
+                                    "Referer" to "${TemplateViralScraper.BASE}/",
+                                    "Origin" to TemplateViralScraper.BASE,
+                                    "Accept-Language" to "id-ID,id;q=0.9",
+                                )
+                            }
                         )
                 )
             )

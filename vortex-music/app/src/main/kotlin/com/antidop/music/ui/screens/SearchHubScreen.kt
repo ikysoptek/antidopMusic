@@ -88,16 +88,24 @@ fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Color.White)
                     .clickable(onClick = onSearchClick)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Search, null, tint = Color.Black, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(12.dp))
-                Text("Apa yang ingin kamu dengarkan?", color = Color(0xFF3A3A3A), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Rounded.Search, null, tint = Color(0xFF334155), modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Apa yang ingin kamu dengarkan?",
+                    color = Color(0xFF3A3A3A),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {

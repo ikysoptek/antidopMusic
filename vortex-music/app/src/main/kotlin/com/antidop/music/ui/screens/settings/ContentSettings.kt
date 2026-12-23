@@ -87,7 +87,6 @@ import com.antidop.music.constants.ShowWrappedCardKey
 import com.antidop.music.constants.TopSize
 import com.antidop.music.ui.component.EnumDialog
 import com.antidop.music.ui.component.IconButton
-import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.component.DraggableLyricsProviderItem
 import com.antidop.music.ui.component.DraggableLyricsProviderList
@@ -538,7 +537,7 @@ fun ContentSettings(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
     ) {
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.general),
             items = listOf(
                 Material3SettingsItem(
@@ -614,7 +613,7 @@ fun ContentSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.artist_page_settings),
             items = listOf(
                 Material3SettingsItem(
@@ -683,7 +682,7 @@ fun ContentSettings(
         Spacer(modifier = Modifier.height(27.dp))
 
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.proxy),
             items = buildList {
                 add(
@@ -722,7 +721,7 @@ fun ContentSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.lyrics),
             items = listOf(
                 Material3SettingsItem(
@@ -923,7 +922,7 @@ fun ContentSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = "Wrapped",
             items = listOf(
                 Material3SettingsItem(
@@ -951,7 +950,7 @@ fun ContentSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.misc),
             items = listOf(
                 Material3SettingsItem(
@@ -978,18 +977,5 @@ fun ContentSettings(
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    TopAppBar(
-        title = { Text(stringResource(R.string.content)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(
-                    painterResource(R.drawable.arrow_back),
-                    contentDescription = null,
-                )
-            }
-        }
-    )
+    SettingsHeader(title = stringResource(R.string.content), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
 }

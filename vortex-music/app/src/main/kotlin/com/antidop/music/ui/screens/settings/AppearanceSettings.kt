@@ -133,7 +133,6 @@ import com.antidop.music.constants.UseNewPlayerDesignKey
 import com.antidop.music.ui.component.DefaultDialog
 import com.antidop.music.ui.component.EnumDialog
 import com.antidop.music.ui.component.IconButton
-import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.component.PlayerSliderTrack
 import com.antidop.music.ui.component.SamsungSlider
@@ -1312,7 +1311,7 @@ fun AppearanceSettings(
     ) {
         val activeStyledTheme = com.antidop.music.ui.theme.LocalActiveStyledTheme.current
         val styledEffectsOn = com.antidop.music.ui.theme.LocalStyledThemeEffectEnabled.current
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.theme),
             items = listOf(
                 Material3SettingsItem(
@@ -1394,7 +1393,7 @@ fun AppearanceSettings(
             )
         }
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = "Dynamic Island",
             items = listOf(
                 Material3SettingsItem(
@@ -1435,7 +1434,7 @@ fun AppearanceSettings(
             defaultValue = false
         )
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(id = R.string.mini_player),
             items = buildList {
                 add(
@@ -1571,7 +1570,7 @@ fun AppearanceSettings(
 
         var showSensitivityDialog by rememberSaveable { mutableStateOf(false) }
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.player),
             items = listOf(
                 Material3SettingsItem(
@@ -1814,7 +1813,7 @@ fun AppearanceSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.lyrics),
             items = listOfNotNull(
                 Material3SettingsItem(
@@ -1998,7 +1997,7 @@ fun AppearanceSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.misc),
             items = listOf(
                 Material3SettingsItem(
@@ -2165,7 +2164,7 @@ fun AppearanceSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.auto_playlists),
             items = listOf(
                 Material3SettingsItem(
@@ -2277,7 +2276,7 @@ fun AppearanceSettings(
         val totalFontStorage = remember(downloadedCustomFonts) {
             downloadedCustomFonts.sumOf { it.totalSizeBytes }
         }
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.fonts),
             items = listOf(
                 Material3SettingsItem(
@@ -2496,20 +2495,7 @@ fun AppearanceSettings(
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    TopAppBar(
-        title = { Text(stringResource(R.string.appearance)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(
-                    painterResource(R.drawable.arrow_back),
-                    contentDescription = null,
-                )
-            }
-        }
-    )
+    SettingsHeader(title = stringResource(R.string.appearance), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
 }
 
 enum class DarkMode {

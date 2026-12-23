@@ -40,7 +40,6 @@ import com.antidop.music.constants.PauseListenHistoryKey
 import com.antidop.music.constants.PauseSearchHistoryKey
 import com.antidop.music.ui.component.DefaultDialog
 import com.antidop.music.ui.component.IconButton
-import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.utils.rememberPreference
@@ -153,7 +152,7 @@ fun PrivacySettings(
             )
         )
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.listen_history),
             items = listOf(
                 Material3SettingsItem(
@@ -186,7 +185,7 @@ fun PrivacySettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.search_history),
             items = listOf(
                 Material3SettingsItem(
@@ -219,7 +218,7 @@ fun PrivacySettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.misc),
             items = listOf(
                 Material3SettingsItem(
@@ -248,18 +247,5 @@ fun PrivacySettings(
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    TopAppBar(
-        title = { Text(stringResource(R.string.privacy)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(
-                    painterResource(R.drawable.arrow_back),
-                    contentDescription = null,
-                )
-            }
-        }
-    )
+    SettingsHeader(title = stringResource(R.string.privacy), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
 }

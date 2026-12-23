@@ -63,7 +63,6 @@ import com.antidop.music.db.entities.Song
 import com.antidop.music.streak.MusicJourneyManager
 import com.antidop.music.ui.component.HomeStreakCard
 import com.antidop.music.ui.component.IconButton
-import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.menu.AddToPlaylistDialogOnline
 import com.antidop.music.ui.menu.CsvColumnMappingDialog
@@ -483,7 +482,7 @@ fun BackupAndRestore(
             }
         }
 
-        Material3SettingsGroup(
+        SettingsGroup(
             items = listOf(
                 Material3SettingsItem(
                     title = { Text(stringResource(R.string.action_backup)) },
@@ -652,20 +651,7 @@ fun BackupAndRestore(
         Spacer(Modifier.height(24.dp))
     }
 
-    TopAppBar(
-        title = { Text(stringResource(R.string.backup_restore)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(
-                    painterResource(R.drawable.arrow_back),
-                    contentDescription = com.antidop.music.utils.AppLocaleManager.localized("Back", "Kembali"),
-                )
-            }
-        }
-    )
+    SettingsHeader(title = stringResource(R.string.backup_restore), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
 
     // Optional Passphrase Dialog when backing up login cookies
     if (showBackupPassphraseDialog) {

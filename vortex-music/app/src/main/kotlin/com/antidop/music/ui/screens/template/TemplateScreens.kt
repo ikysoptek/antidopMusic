@@ -2,7 +2,8 @@
  * Antidop Musik (C) 2026 - Mode Template "ANTIDOP CUTROOM".
  * Bahasa visual sendiri: editorial gelap hitam/kertas/merah sinyal, kartu asimetris
  * bernomor edisi, caption di bawah cover. Data native dari TemplateViralScraper
- * (JSON plain) — bukan WebView situs aslinya. Tombol export membuka halaman
+ * (JSON same-origin lewat WebView tersembunyi; UI-nya bukan WebView situs
+ * aslinya). Tombol export membuka halaman
  * template di browser.
  */
 package com.antidop.music.ui.screens.template
@@ -83,6 +84,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
 import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.template.ResolvedPreset
 import com.antidop.music.template.TemplateItem
@@ -103,6 +107,31 @@ internal object Cut {
     val Red = Color(0xFFFF3131)
     val Lime = Color(0xFFC8F542)
     val Line = Color(0xFF2B2B30)
+}
+
+/**
+ * Model cover Coil dengan header sesi WebView (UA + cookie) agar cover
+ * /api/t/<id>/cover tidak ditolak gerbang server; URL luar origin dimuat
+ * biasa. Di-remember per URL supaya request tak dibuat ulang tiap recompose.
+ */
+@Composable
+internal fun rememberTemplateImage(url: String): Any {
+    val context = LocalContext.current
+    return remember(url) {
+        val headers = TemplateViralScraper.mediaHeaders(url)
+        if (url.isBlank() || headers.isEmpty()) {
+            url
+        } else {
+            ImageRequest.Builder(context)
+                .data(url)
+                .httpHeaders(
+                    NetworkHeaders.Builder()
+                        .apply { headers.forEach { (k, v) -> set(k, v) } }
+                        .build()
+                )
+                .build()
+        }
+    }
 }
 
 internal fun fmtDuration(sec: Double?): String? {
@@ -278,6 +307,7 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
         ) {
             busy = true; result = null
             scope.launch {
+                TemplateViralScraper.init(context)
                 result = TemplateViralScraper.resolveLink(link)
                 busy = false
             }
@@ -300,7 +330,7 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
                 ) {
                     if (r.coverUrl.isNotEmpty()) {
                         AsyncImage(
-                            model = r.coverUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                            model = rememberTemplateImage(r.coverUrl), contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.size(width = 44.dp, height = 62.dp).clip(RoundedCornerShape(3.dp))
                                 .background(Cut.PanelHi),
                         )
@@ -344,6 +374,7 @@ private val SlotOptions = listOf<Int?>(null, 1, 2, 3, 4, 5, 6, 8, 10)
 
 @Composable
 fun TemplateHomeScreen(navController: NavController) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var debouncedQuery by remember { mutableStateOf("") }
     var appFilter by remember { mutableStateOf("") } // "" | capcut | alight-motion
@@ -372,6 +403,9 @@ fun TemplateHomeScreen(navController: NavController) {
     }
     LaunchedEffect(debouncedQuery, appFilter, ratioFilter, slotsFilter, reload) {
         loading = true; error = null
+        // Sesi WebView tersembunyi = jalur utama list/detail (server menolak
+        // HTTP client mentah); init idempoten + memanaskan halaman situs.
+        TemplateViralScraper.init(context)
         try {
             val page = TemplateViralScraper.listTemplates(
                 app = appFilter, ratio = ratioFilter, slots = slotsFilter,
@@ -637,7 +671,7 @@ private fun TemplateCard(t: TemplateItem, index: Int, hero: Boolean, onClick: ()
                 .background(Cut.PanelHi)
         ) {
             AsyncImage(
-                model = t.coverUrl, contentDescription = t.title,
+                model = rememberTemplateImage(t.coverUrl), contentDescription = t.title,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             )
             // Nomor edisi

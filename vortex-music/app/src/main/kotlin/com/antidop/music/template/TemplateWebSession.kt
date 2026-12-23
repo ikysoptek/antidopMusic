@@ -1,0 +1,376 @@
+/*
+ * Antidop Musik (C) 2026
+ * Sesi browser tersembunyi untuk TemplateViral — jalur UTAMA list/detail.
+ *
+ * Server menolak HTTP client mentah (403) walau header browser ditiru, jadi
+ * permintaan JSON dijalankan dari dalam WebView yang memuat halaman situsnya
+ * sendiri (https://templateviral.web.id): JS + DOM storage + cookie aktif,
+ * lalu fetch same-origin /api/... lewat evaluateJavascript dan hasilnya
+ * dikembalikan ke Kotlin lewat JavascriptInterface bridge. Ini jalur browser
+ * normal situsnya — tidak ada bypass CAPTCHA; bila situs menampilkan
+ * tantangan interaktif, fetch tetap ditolak dan pemanggil jatuh ke fallback
+ * plain/HPKE dengan pesan error manusiawi.
+ *
+ * Satu WebView dipakai ulang seumur proses, dibuat dari Application context
+ * (tidak menahan Activity), semua operasi WebView di main thread, request
+ * diantrekan dengan Mutex dan dibatasi timeout. Cookie + UA sesi ini juga
+ * diekspos untuk cover (Coil) dan pratinjau/unduhan (ExoPlayer/DownloadManager)
+ * supaya media memakai sesi yang sama dengan yang lolos gerbang server.
+ */
+package com.antidop.music.template
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+/** Kegagalan jalur WebView; pesannya selalu manusiawi (tanpa kode mentah). */
+class TemplateWebException(message: String) : Exception(message)
+
+object TemplateWebSession {
+    private const val ORIGIN = TemplateViralScraper.BASE
+    private const val HOST = "templateviral.web.id"
+    private const val BRIDGE = "AntidopTemplateBridge"
+    private const val REQUEST_TIMEOUT_MS = 45_000L
+    private const val SETTLE_MS = 1_200L
+
+    @Volatile private var appContext: Context? = null
+
+    /** UA asli WebView sesi ini; dipakai media agar konsisten dengan cookie. */
+    @Volatile var userAgent: String? = null
+        private set
+
+    // Diakses hanya dari main thread.
+    private var webView: WebView? = null
+    private var pageReady = false
+    private var pageLoading = false
+    private var loadGeneration = 0
+    private val readyWaiters = mutableListOf<CancellableContinuation<Boolean>>()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val requestMutex = Mutex()
+    private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    @Volatile private var warmStarted = false
+
+    private data class Raw(val status: Int, val body: String)
+    private val pending = ConcurrentHashMap<String, CancellableContinuation<Raw>>()
+
+    private val bridge = object {
+        /** Dipanggil dari thread JS bridge; id acak per request. */
+        @JavascriptInterface
+        fun onResult(id: String, status: Int, body: String) {
+            val cont = pending.remove(id) ?: return
+            if (cont.isActive) cont.resumeWith(Result.success(Raw(status, body)))
+        }
+    }
+
+    /**
+     * Simpan Application context dan panaskan sesi (muat halaman situs sekali)
+     * supaya request pertama tidak menunggu cold start. Aman dipanggil berulang
+     * dari layar mana pun; kegagalan pemanasan tidak dilempar ke UI.
+     */
+    fun init(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
+        if (!warmStarted) {
+            warmStarted = true
+            warmScope.launch {
+                runCatching { ensureReady(forceReload = false) }
+                    .onFailure { warmStarted = false }
+            }
+        }
+    }
+
+    /** Cookie sesi WebView untuk [url] (header Cookie utuh), null bila belum ada. */
+    fun cookieHeader(url: String): String? =
+        runCatching { CookieManager.getInstance().getCookie(url) }
+            .getOrNull()?.takeIf { it.isNotBlank() }
+
+    /**
+     * Header media (cover/pratinjau/unduhan) selaras sesi WebView: UA asli
+     * WebView + cookie-nya + Referer/Origin. URL di luar origin template
+     * dikembalikan kosong agar dimuat biasa tanpa header sesi.
+     */
+    fun headersFor(url: String): Map<String, String> {
+        if (!url.startsWith("$ORIGIN/") && url != ORIGIN) return emptyMap()
+        val headers = LinkedHashMap<String, String>()
+        userAgent?.let { headers["User-Agent"] = it }
+        cookieHeader(url)?.let { headers["Cookie"] = it }
+        headers["Referer"] = "$ORIGIN/"
+        headers["Origin"] = ORIGIN
+        headers["Accept-Language"] = "id-ID,id;q=0.9,en;q=0.8"
+        return headers
+    }
+
+    /**
+     * GET JSON same-origin lewat fetch di dalam halaman situs.
+     * Request diantrekan (satu WebView), total dibatasi [REQUEST_TIMEOUT_MS]
+     * termasuk antre + muat halaman + satu kali muat-ulang bila ditolak
+     * (401/403/gagal jaringan JS — mis. cookie tantangan kedaluwarsa).
+     * Melempar [TemplateWebException] berpesan manusiawi bila tetap gagal.
+     */
+    suspend fun fetchJson(pathOrUrl: String): JSONObject {
+        val path = normalizePath(pathOrUrl)
+            ?: throw TemplateWebException("Alamat template tidak valid.")
+        if (appContext == null) {
+            throw TemplateWebException("Sesi template belum siap. Coba lagi sebentar lagi.")
+        }
+        val result = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            requestMutex.withLock { fetchJsonLocked(path) }
+        }
+        if (result != null) return result
+        if (!currentCoroutineContext().isActive) throw CancellationException()
+        throw TemplateWebException(
+            "Server template terlalu lama merespons. Periksa koneksi internetmu lalu coba lagi."
+        )
+    }
+
+    private suspend fun fetchJsonLocked(path: String): JSONObject {
+        ensureReadyOrThrow(forceReload = false)
+        var raw = doFetch(path)
+        if (raw.status == 401 || raw.status == 403 || raw.status < 0) {
+            // Sesi mungkin basi/ditantang ulang: muat ulang halaman situsnya
+            // (jalur browser normal) lalu coba sekali lagi.
+            ensureReadyOrThrow(forceReload = true)
+            raw = doFetch(path)
+        }
+        return when {
+            raw.status in 200..299 -> {
+                val text = raw.body.trim()
+                if (!text.startsWith("{")) {
+                    throw TemplateWebException(
+                        "Server template sedang menolak permintaan. Coba lagi sebentar lagi."
+                    )
+                }
+                try {
+                    JSONObject(text)
+                } catch (e: org.json.JSONException) {
+                    throw TemplateWebException(
+                        "Server template mengembalikan data yang tidak bisa dibaca. Coba lagi sebentar lagi."
+                    )
+                }
+            }
+            raw.status == 404 ->
+                throw TemplateWebException("Template tidak ditemukan di server.")
+            raw.status == 429 -> throw TemplateWebException(
+                "Terlalu banyak permintaan ke server template. Tunggu sebentar lalu coba lagi."
+            )
+            raw.status >= 500 -> throw TemplateWebException(
+                "Server template sedang bermasalah. Coba lagi sebentar lagi."
+            )
+            raw.status < 0 -> throw TemplateWebException(
+                "Tidak bisa menghubungi server template. Periksa koneksi internetmu lalu coba lagi."
+            )
+            else -> throw TemplateWebException(
+                "Server template sedang menolak permintaan. Coba lagi sebentar lagi."
+            )
+        }
+    }
+
+    /** Hanya path same-origin yang boleh di-fetch dari halaman situs. */
+    private fun normalizePath(pathOrUrl: String): String? {
+        val v = pathOrUrl.trim()
+        return when {
+            v.startsWith("$ORIGIN/") -> v.removePrefix(ORIGIN)
+            v.startsWith("/") && !v.startsWith("//") -> v
+            else -> null
+        }
+    }
+
+    private suspend fun ensureReadyOrThrow(forceReload: Boolean) {
+        if (!ensureReady(forceReload)) {
+            throw TemplateWebException(
+                "Tidak bisa menghubungi server template. Periksa koneksi internetmu lalu coba lagi."
+            )
+        }
+    }
+
+    /**
+     * Pastikan halaman situs termuat dan JS-nya sempat jalan (settle singkat
+     * setelah onPageFinished, untuk cookie/token yang dipasang skrip halaman).
+     * True bila siap di-fetch. Semua sentuhan WebView di main thread.
+     */
+    private suspend fun ensureReady(forceReload: Boolean): Boolean =
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation {
+                mainHandler.post { readyWaiters.remove(cont) }
+            }
+            mainHandler.post {
+                val wv = obtainWebView()
+                if (wv == null) {
+                    if (cont.isActive) cont.resumeWith(Result.success(false))
+                    return@post
+                }
+                if (pageReady && !forceReload) {
+                    if (cont.isActive) cont.resumeWith(Result.success(true))
+                    return@post
+                }
+                readyWaiters += cont
+                if (forceReload || !pageLoading) {
+                    pageReady = false
+                    pageLoading = true
+                    wv.loadUrl("$ORIGIN/")
+                }
+            }
+        }
+
+    /** Jalankan fetch same-origin di halaman; hasil via bridge. */
+    private suspend fun doFetch(path: String): Raw =
+        suspendCancellableCoroutine { cont ->
+            val id = UUID.randomUUID().toString()
+            pending[id] = cont
+            cont.invokeOnCancellation { pending.remove(id) }
+            val script = """
+                (function(){
+                  var id=${JSONObject.quote(id)};
+                  var path=${JSONObject.quote(path)};
+                  try {
+                    fetch(path,{method:"GET",credentials:"same-origin",
+                      headers:{"Accept":"application/json"}})
+                      .then(function(r){return r.text().then(function(t){
+                        $BRIDGE.onResult(id,r.status,t);});})
+                      .catch(function(e){
+                        $BRIDGE.onResult(id,-1,String((e&&e.message)||e));});
+                  } catch(e) {
+                    $BRIDGE.onResult(id,-1,String((e&&e.message)||e));
+                  }
+                })();
+            """.trimIndent()
+            mainHandler.post {
+                val wv = webView
+                if (wv == null || !pageReady) {
+                    pending.remove(id)
+                    if (cont.isActive) cont.resumeWith(Result.success(Raw(-1, "page not ready")))
+                } else {
+                    wv.evaluateJavascript(script, null)
+                }
+            }
+        }
+
+    /** Buat WebView tersembunyi sekali (main thread); pakai ulang selamanya. */
+    private fun obtainWebView(): WebView? {
+        webView?.let { return it }
+        val ctx = appContext ?: return null
+        val wv = runCatching { WebView(ctx) }.getOrNull() ?: return null
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mediaPlaybackRequiresUserGesture = true
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        runCatching {
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(wv, true)
+            }
+        }
+        wv.webViewClient = client
+        wv.addJavascriptInterface(bridge, BRIDGE)
+        userAgent = wv.settings.userAgentString
+        // Ukuran viewport wajar walau tak terpasang ke window, agar layout/JS
+        // halaman berperilaku seperti browser ponsel biasa.
+        val spec = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+        val specH = View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        wv.measure(spec, specH)
+        wv.layout(0, 0, 1080, 1920)
+        wv.onResume()
+        webView = wv
+        return wv
+    }
+
+    private fun flushReadyWaiters(ok: Boolean) {
+        val waiters = readyWaiters.toList()
+        readyWaiters.clear()
+        for (w in waiters) if (w.isActive) w.resumeWith(Result.success(ok))
+    }
+
+    /** URL situs ini (termasuk subdomain, mis. redirect www) — fetch path
+     *  relatif tetap same-origin ke host tempat halaman berakhir. */
+    private fun isSiteUrl(url: String?): Boolean {
+        val host = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty()
+        return host == HOST || host.endsWith(".$HOST")
+    }
+
+    private val client = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            // Sesi dikunci ke origin situsnya; tautan keluar tidak diikuti
+            // (export memang membuka browser eksternal dari UI).
+            val host = request.url?.host.orEmpty()
+            return !(host == HOST || host.endsWith(".$HOST"))
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            if (isSiteUrl(url)) {
+                pageReady = false
+                pageLoading = true
+                loadGeneration++
+            }
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (!isSiteUrl(url)) return
+            val generation = loadGeneration
+            // Beri skrip halaman waktu memasang cookie/token sebelum fetch.
+            mainHandler.postDelayed({
+                if (webView !== view || generation != loadGeneration) return@postDelayed
+                pageLoading = false
+                pageReady = true
+                runCatching { CookieManager.getInstance().flush() }
+                flushReadyWaiters(true)
+            }, SETTLE_MS)
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            if (!request.isForMainFrame) return
+            pageLoading = false
+            pageReady = false
+            flushReadyWaiters(false)
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            // Proses render mati (mis. OOM): buang WebView, request berikut
+            // membuat yang baru. Pending fetch digagalkan agar tak menggantung.
+            if (webView === view) webView = null
+            pageLoading = false
+            pageReady = false
+            flushReadyWaiters(false)
+            val stuck = pending.values.toList()
+            pending.clear()
+            for (c in stuck) if (c.isActive) c.resumeWith(Result.success(Raw(-1, "render gone")))
+            runCatching { view.destroy() }
+            return true
+        }
+    }
+}

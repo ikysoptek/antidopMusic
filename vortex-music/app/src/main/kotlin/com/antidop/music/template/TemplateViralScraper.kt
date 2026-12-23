@@ -1,18 +1,24 @@
 /*
  * Antidop Musik (C) 2026
- * Antidop Template — jalur UTAMA plain JSON biasa (tanpa enkripsi):
+ * Antidop Template — jalur UTAMA WebView tersembunyi (TemplateWebSession):
+ * halaman situs dimuat di WebView lalu fetch same-origin JSON dari dalamnya,
+ * karena server menolak HTTP client mentah (403) walau header ditiru.
+ * Di belakangnya fallback plain JSON biasa (tanpa enkripsi):
  *   GET /api/templates?q=<query>&app=<app>  -> {items:[...], next:...}
  *   GET /api/t/<id>                         -> item + tiktokUsername, author, songs[], related[]
  *   cover /api/t/<id>/cover, preview /api/t/<id>/preview.mp4?v=<preview_v>, page /t/<id>
- * dengan header browser (UA Chrome desktop berganti-ganti, retry 3x pada 403/429/5xx).
- * Jalur lama terenkripsi HPKE-like (proto v2) hanya fallback: list/detail bila plain
- * gagal, dan job (schema slot/text) / resolveLink / watermark check yang memang
+ * dengan header browser (UA Chrome desktop berganti-ganti, retry 3x pada 403/429/5xx)
+ * + cookie sesi WebView bila ada.
+ * Jalur lama terenkripsi HPKE-like (proto v2) hanya fallback terakhir: list/detail
+ * bila WebView+plain gagal, dan job (schema slot/text) / resolveLink / watermark
+ * check yang memang
  * tidak punya padanan plain. Kegagalan fallback itu tidak memblokir list/detail.
  * Server tidak punya endpoint render kustom: export membuka halaman template
  * di browser, bukan render palsu di app.
  */
 package com.antidop.music.template
 
+import android.content.Context
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -162,7 +168,6 @@ object TemplateViralScraper {
     const val BASE_URL = "$BASE/id"
 
     private val INFO = "TemplateViral private JSON v2".toByteArray()
-    private val UA = "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -172,7 +177,24 @@ object TemplateViralScraper {
 
     private val rnd = SecureRandom()
     private val jar = LinkedHashMap<String, String>()
-    private fun cookieHeader() = jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+
+    /** Cookie jalur mentah; bila kosong, pinjam cookie sesi WebView. */
+    private fun cookieHeader(): String =
+        jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            .ifEmpty { TemplateWebSession.cookieHeader(BASE).orEmpty() }
+
+    /**
+     * Siapkan sesi WebView (Application context) + panaskan halamannya.
+     * Dipanggil layar template sebelum list/detail; aman berulang. Tanpa ini
+     * jalur WebView dilewati dan fallback plain/HPKE yang bekerja.
+     */
+    fun init(context: Context) = TemplateWebSession.init(context)
+
+    /**
+     * Header cover/pratinjau/unduhan selaras sesi WebView (UA + cookie +
+     * Referer/Origin); kosong untuk URL di luar origin template.
+     */
+    fun mediaHeaders(url: String): Map<String, String> = TemplateWebSession.headersFor(url)
     private fun storeCookies(r: okhttp3.Response) {
         for (c in r.headers.values("Set-Cookie")) {
             val pair = c.substringBefore(';')
@@ -194,9 +216,13 @@ object TemplateViralScraper {
         (System.currentTimeMillis() % BROWSER_UAS.size).toInt()
     )
 
-    /** UA browser berganti-ganti; juga dipakai pemutar pratinjau/unduhan di UI. */
+    /**
+     * UA untuk media/fallback: UA asli sesi WebView bila sudah ada (konsisten
+     * dengan cookie-nya), selain itu UA browser berganti-ganti per percobaan.
+     */
     fun browserUserAgent(): String =
-        BROWSER_UAS[Math.floorMod(uaCursor.getAndIncrement(), BROWSER_UAS.size)]
+        TemplateWebSession.userAgent
+            ?: BROWSER_UAS[Math.floorMod(uaCursor.getAndIncrement(), BROWSER_UAS.size)]
 
     /** Pesan error manusiawi — kode mentah (HTTP 403 dsb.) tidak pernah sampai ke UI. */
     private fun plainErrorMessage(code: Int): String = when {
@@ -280,6 +306,20 @@ object TemplateViralScraper {
         throw lastError ?: IllegalStateException(plainErrorMessage(0))
     }
 
+    /**
+     * GET JSON jalur utama: fetch same-origin dari WebView tersembunyi
+     * (TemplateWebSession); bila sesi itu gagal, fallback plain mentah.
+     * Kegagalan yang dilempar adalah pesan manusiawi dari jalur plain.
+     */
+    private suspend fun primaryGet(path: String): JSONObject =
+        try {
+            TemplateWebSession.fetchJson(path)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            plainGet(path)
+        }
+
     // ── HPKE-like primitives (fallback saja) ──
     private fun pair(n: Int) = byteArrayOf(((n shr 8) and 255).toByte(), (n and 255).toByte())
     private val KEM = "KEM".toByteArray() + pair(16)
@@ -352,7 +392,7 @@ object TemplateViralScraper {
     private suspend fun fetchServerKey(force: Boolean) = withContext(Dispatchers.IO) {
         if (serverPublic != null && !force) return@withContext
         val req = Request.Builder().url("$BASE/api/watermark/key")
-            .header("User-Agent", UA).header("x-tv-proto", "2").header("cookie", cookieHeader()).build()
+            .header("User-Agent", browserUserAgent()).header("x-tv-proto", "2").header("cookie", cookieHeader()).build()
         http.newCall(req).execute().use { r ->
             storeCookies(r)
             val text = r.body?.string().orEmpty().trim()
@@ -385,7 +425,7 @@ object TemplateViralScraper {
         val requestId = UUID.randomUUID().toString()
         val aadText = "$requestId|$method|$path|$replyId"
         val rb = Request.Builder().url(BASE + path)
-            .header("User-Agent", UA).header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
+            .header("User-Agent", browserUserAgent()).header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
             .header("Referer", "$BASE/").header("Origin", BASE)
             .header("sec-fetch-site", "same-origin").header("sec-fetch-mode", "cors").header("sec-fetch-dest", "empty")
             .header("x-tv-proto", "2").header("x-tv-reply", replyId).header("x-tv-request", requestId)
@@ -516,15 +556,15 @@ object TemplateViralScraper {
     }
 
     /**
-     * Daftar/cari template — jalur UTAMA plain:
+     * Daftar/cari template — jalur UTAMA WebView same-origin (fallback plain):
      * GET /api/templates?q=<q>&app=<app> -> {items, next}.
      * Server plain hanya mengenal q/app, jadi [ratio]/[slots] (dan app, untuk
      * berjaga-jaga bila server mengabaikannya) disaring client-side; saat filter
      * client aktif, halaman `next` diikuti (maks. 6 halaman) sampai terkumpul
      * [limit] item cocok atau halaman habis. [kind]/[seed] sisa jalur lama,
      * diabaikan jalur plain. [offset] adalah nextOffset dari halaman sebelumnya.
-     * Bila plain gagal total, dicoba fallback HPKE lama; bila itu pun gagal,
-     * yang dilempar pesan manusiawi dari jalur plain.
+     * Bila WebView+plain gagal total, dicoba fallback HPKE lama; bila itu pun
+     * gagal, yang dilempar pesan manusiawi dari jalur plain.
      */
     suspend fun listTemplates(
         kind: String = "all",
@@ -552,7 +592,7 @@ object TemplateViralScraper {
             var next = PlainNext(false, startOffset, null)
             var pages = 0
             while (path != null && pages < 6) {
-                val data = plainGet(path)
+                val data = primaryGet(path)
                 pages++
                 if (total == null) {
                     total = listOf("total", "total_count", "total_items", "count")
@@ -733,16 +773,16 @@ object TemplateViralScraper {
     }
 
     /**
-     * Detail template — jalur UTAMA plain GET /api/t/<id>
-     * (item + tiktokUsername, author, songs[], related[]);
-     * fallback HPKE lama bila plain gagal. Null bila keduanya gagal
+     * Detail template — jalur UTAMA WebView same-origin GET /api/t/<id>
+     * (item + tiktokUsername, author, songs[], related[]), fallback plain
+     * lalu HPKE lama. Null bila semuanya gagal
      * (UI menampilkan pesan manusiawi + tombol Coba Lagi).
      */
     suspend fun detail(idOrUrl: String): TemplateDetail? {
         val id = idOrUrl.trim().replace(Regex("^.*/t/"), "").split('/', '?', '#').firstOrNull().orEmpty()
         if (id.isEmpty() || !id.all { it.isDigit() }) return null
         val o = try {
-            plainGet("/api/t/$id")
+            primaryGet("/api/t/$id")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
