@@ -441,3 +441,5 @@ internal fun groupAccent(g: ToolGroup): Color = when (g) {
     ToolGroup.STALKER -> Color(0xFF8C9BFF)
     ToolGroup.PREMIUM -> Color(0xFFFFC53D)
 }
+
+// Antidop Tools hub UI.
