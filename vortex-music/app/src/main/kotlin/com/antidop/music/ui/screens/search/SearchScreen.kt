@@ -163,8 +163,8 @@ fun SearchScreen(
     val softInk = com.antidop.music.ui.theme.SoftPalette.ink(isDark)
     val logoTheme = com.antidop.music.ui.theme.LocalAppLogoTheme.current
     val cyanAccent = if (isDark) logoTheme.primaryColor else androidx.compose.ui.graphics.lerp(logoTheme.primaryColor, Color.Black, 0.25f)
-    val searchTextColor = if (isSoftSearch) softInk else if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
-    val searchMutedColor = if (isSoftSearch) softInk.copy(alpha = 0.65f) else if (isDark) AntidopObsidianGlass.MutedSlate else Color(0xFF64748B)
+    val searchTextColor = if (isSoftSearch) softInk else Color(0xFF0F172A)
+    val searchMutedColor = if (isSoftSearch) softInk.copy(alpha = 0.65f) else Color(0xFF64748B)
     var isSearchFocused by remember { mutableStateOf(false) }
     var searchFieldRevealed by remember { mutableStateOf(false) }
     var wasSearchFocused by remember { mutableStateOf(false) }
@@ -242,6 +242,7 @@ fun SearchScreen(
                                             null
                                         }
                                     )
+                                    .background(Color.White, searchBarShape) // kolom putih
                                     .then(
                                         if (focusBorderColor.alpha > 0f) {
                                             Modifier.border(
