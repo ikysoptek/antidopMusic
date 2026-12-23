@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import coil3.compose.AsyncImage
+import coil3.request.allowHardware
+import coil3.toBitmap
 import com.antidop.music.LocalPlayerConnection
 import com.antidop.music.lyrics.LyricsUtils
 import kotlinx.coroutines.delay
@@ -56,13 +58,27 @@ fun GlassCardPlayer() {
     var customBg by remember { mutableStateOf(prefs.getString("bg", null)) }
     var motion by remember { mutableStateOf(prefs.getBoolean("motion", true)) }
     var tab by remember { mutableIntStateOf(0) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             customBg = uri.toString()
             prefs.edit().putString("bg", customBg).apply()
         }
     }
+
+    val source: String? = customBg ?: meta?.thumbnailUrl
+    var accent by remember { mutableStateOf(Color(0xFF444A55)) }
+    LaunchedEffect(source) {
+        val result = coil3.SingletonImageLoader.get(context).execute(
+            coil3.request.ImageRequest.Builder(context).data(source).size(96).allowHardware(false).build()
+        )
+        result.image?.toBitmap()?.let { bitmap ->
+            val palette = androidx.palette.graphics.Palette.from(bitmap).generate()
+            accent = Color(palette.getVibrantColor(palette.getDominantColor(0xFF444A55.toInt())))
+        }
+    }
+    val tint by androidx.compose.animation.animateColorAsState(accent, label = "accent")
+    val glassy = GlassCardMode.glassy
 
     var tilt by remember { mutableStateOf(0f to 0f) }
     DisposableEffect(motion) {
@@ -83,11 +99,11 @@ fun GlassCardPlayer() {
         onDispose { manager.unregisterListener(listener) }
     }
 
-    val glass = Color.White.copy(alpha = 0.16f)
-    val rim = Color.White.copy(alpha = 0.30f)
+    val glass = androidx.compose.ui.graphics.lerp(Color.White, tint, 0.45f).copy(alpha = 0.24f)
+    val rim = Color.White.copy(alpha = 0.45f)
     Box(Modifier.fillMaxSize().clipToBounds()) {
         AsyncImage(
-            model = customBg ?: meta?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
+            model = source, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
                 .graphicsLayer {
                     scaleX = 1.15f
@@ -95,19 +111,34 @@ fun GlassCardPlayer() {
                     translationX = -tilt.first * size.width * 0.06f
                     translationY = tilt.second * size.height * 0.06f
                 }
-                .then(if (customBg == null) Modifier.blur(40.dp) else Modifier)
+                .then(if (customBg == null) Modifier.blur(if (glassy) 18.dp else 50.dp) else Modifier)
         )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    listOf(tint.copy(alpha = 0.35f), Color.Transparent, Color.Black.copy(alpha = 0.35f))
+                )
+            )
+        )
         Row(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            val shape = RoundedCornerShape(30.dp)
             Column(
-                Modifier.width(230.dp).fillMaxHeight().clip(RoundedCornerShape(26.dp))
-                    .background(glass).border(1.dp, rim, RoundedCornerShape(26.dp)).padding(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                Modifier.width(if (glassy) 250.dp else 210.dp).fillMaxHeight()
+                    .then(
+                        if (glassy) Modifier.shadow(18.dp, shape, clip = false).clip(shape)
+                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), glass, glass)))
+                            .border(1.5.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.8f), Color.White.copy(alpha = 0.1f), rim)), shape)
+                        else Modifier
+                    )
+                    .padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
+                if (glassy)
                 AsyncImage(
                     model = meta?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.weight(1f).aspectRatio(1f, matchHeightConstraintsFirst = true)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -131,6 +162,13 @@ fun GlassCardPlayer() {
                     GlassButton("⏭") { connection.seekToNext() }
                 }
             }
+            // mode klasik: cover besar di tengah
+            if (!glassy) AsyncImage(
+                model = meta?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.CenterVertically).fillMaxHeight(0.78f)
+                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                    .shadow(24.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
+            )
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Row(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(50)).background(glass).padding(3.dp)) {
                     listOf("Lirik", "Berikutnya").forEachIndexed { i, label ->
@@ -176,13 +214,26 @@ fun GlassCardPlayer() {
                         }
                     }
                 }
-                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassChip("Ganti foto") { picker.launch(arrayOf("image/*")) }
-                    if (customBg != null) GlassChip("Pakai sampul") {
+                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassRound("\u263E") {
+                        connection.service.sleepTimer.start(30)
+                        android.widget.Toast.makeText(context, "Timer tidur 30 menit", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    GlassRound("\uD83C\uDFA7") {
+                        runCatching { context.startActivity(Intent("android.settings.panel.action.VOLUME")) }
+                    }
+                    GlassRound("\u2934") {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${meta?.id}")
+                        context.startActivity(Intent.createChooser(send, "Bagikan"))
+                    }
+                    GlassRound("\u2630") { tab = 1 }
+                    GlassRound("\u25A3") { picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    if (customBg != null) GlassRound("\u21BA") {
                         customBg = null
                         prefs.edit().remove("bg").apply()
                     }
-                    GlassChip(if (motion) "Gerak 3D: on" else "Gerak 3D: off") {
+                    GlassRound(if (motion) "3D" else "2D") {
                         motion = !motion
                         prefs.edit().putBoolean("motion", motion).apply()
                     }
@@ -206,13 +257,56 @@ private fun GlassChip(label: String, onClick: () -> Unit) {
     )
 }
 
-/** Status buka/tutup disimpan global supaya tidak hilang saat layar diputar. */
+@Composable
+private fun GlassRound(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(42.dp).clip(RoundedCornerShape(50))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f))))
+            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+}
+
+/** Status disimpan global supaya tidak hilang saat layar diputar. */
 object GlassCardMode {
     var open by mutableStateOf(false)
+    var choosing by mutableStateOf(false)
+    var glassy by mutableStateOf(true)
 }
 
 @Composable
 fun GlassCardHost() {
+    if (GlassCardMode.choosing) AlertDialog(
+        onDismissRequest = { GlassCardMode.choosing = false },
+        confirmButton = {},
+        title = { Text("Tampilan pemutar") },
+        text = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                listOf("Tegak", "Klasik", "Kartu Kaca").forEachIndexed { i, name ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable {
+                            GlassCardMode.choosing = false
+                            GlassCardMode.glassy = i == 2
+                            GlassCardMode.open = i != 0
+                        }.padding(8.dp)
+                    ) {
+                        // gambar mini tata letak
+                        Box(
+                            Modifier.size(if (i == 0) 34.dp else 68.dp, if (i == 0) 62.dp else 40.dp)
+                                .border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(8.dp)).padding(5.dp),
+                            contentAlignment = if (i == 0) Alignment.TopCenter else if (i == 1) Alignment.Center else Alignment.CenterStart
+                        ) {
+                            Box(Modifier.size(if (i == 2) 26.dp else 22.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(name, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    )
     if (!GlassCardMode.open) return
     var ctx: Context = LocalContext.current
     while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext

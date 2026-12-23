@@ -10,6 +10,9 @@
 
 package com.antidop.music.ui.player
 
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -2307,16 +2310,6 @@ fun BottomSheetPlayer(
                                         color = if (isLyricsTabSelected) selectedTabFgColor else unselectedTabFgColor
                                     )
                                 }
-                                Text(
-                                    text = "Kartu Kaca",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = unselectedTabFgColor,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { GlassCardMode.open = true }
-                                        .padding(horizontal = 14.dp, vertical = 5.dp)
-                                )
                             }
 
                             Spacer(modifier = Modifier.height(6.dp))
@@ -2326,7 +2319,22 @@ fun BottomSheetPlayer(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth(),
+                                    .fillMaxWidth()
+                                    // tahan cover untuk memilih tampilan pemutar
+                                    .pointerInput(isLyricsTabSelected) {
+                                        if (isLyricsTabSelected) return@pointerInput
+                                        awaitEachGesture {
+                                            val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                                            awaitFirstDown(requireUnconsumed = false, pass = pass)
+                                            try {
+                                                withTimeout(viewConfiguration.longPressTimeoutMillis) {
+                                                    waitForUpOrCancellation(pass)
+                                                }
+                                            } catch (e: androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException) {
+                                                GlassCardMode.choosing = true
+                                            }
+                                        }
+                                    },
                             ) {
                                 val currentSliderPosition by rememberUpdatedState(sliderPosition)
                                 val sliderPositionProvider = remember { { currentSliderPosition } }
