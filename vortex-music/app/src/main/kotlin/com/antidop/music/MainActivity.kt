@@ -1118,6 +1118,30 @@ class MainActivity : ComponentActivity() {
                         launchSingleTop = true
                     }
                 }
+                // Mode tujuan dari activity terpisah (PersistentModeAccess di Anime/PineDrama/
+                // Melolo/Kompres HD): extra EXTRA_TARGET_MODE di intent awal / onNewIntent
+                // diterjemahkan ke switchExperienceMode agar Musik/Baca/Template bisa dibuka
+                // dari mana pun tanpa menumpuk MainActivity baru (singleTask + CLEAR_TOP).
+                val latestSwitchExperienceMode = androidx.compose.runtime.rememberUpdatedState(switchExperienceMode)
+                val applyTargetModeExtra: (Intent?) -> Unit = { source ->
+                    val target = source?.getStringExtra(com.antidop.music.ui.mode.EXTRA_TARGET_MODE)
+                    if (target != null) {
+                        source.removeExtra(com.antidop.music.ui.mode.EXTRA_TARGET_MODE)
+                        latestSwitchExperienceMode.value(
+                            when (target.lowercase()) {
+                                "story", "baca" -> com.antidop.music.webtoon.AppExperienceMode.STORY
+                                "template" -> com.antidop.music.webtoon.AppExperienceMode.TEMPLATE
+                                else -> com.antidop.music.webtoon.AppExperienceMode.MUSIC
+                            }
+                        )
+                    }
+                }
+                LaunchedEffect(Unit) { applyTargetModeExtra(intent) }
+                DisposableEffect(Unit) {
+                    val modeListener = java.util.function.Consumer<Intent> { applyTargetModeExtra(it) }
+                    addOnNewIntentListener(modeListener)
+                    onDispose { removeOnNewIntentListener(modeListener) }
+                }
                 val (dynamicIslandAutoMode, _) = rememberPreference(
                     com.antidop.music.constants.DynamicIslandAutoEnableOnStartKey,
                     defaultValue = false
@@ -1859,7 +1883,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Pill mode baca/musik (sisi kiri, tidak muncul saat pemutar penuh terbuka)
+                    // Pill pemilih mode (sisi kiri): selalu terlihat di mode Musik, Baca, dan
+                    // Template; hanya disembunyikan saat pemutar penuh terbuka / layar wrapped.
                     androidx.compose.foundation.layout.Box(
                         modifier = Modifier
                             .fillMaxSize()

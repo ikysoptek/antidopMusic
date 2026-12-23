@@ -62,6 +62,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.antidop.music.ui.mode.PersistentModeAccess
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -164,23 +165,9 @@ class CompressorActivity : ComponentActivity() {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            item {
-                                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(
-                                        Modifier.shadow(10.dp, RoundedCornerShape(50), clip = false)
-                                            .clip(RoundedCornerShape(50)).background(InnerWhite)
-                                            .border(1.dp, Color.White, RoundedCornerShape(50))
-                                            .padding(horizontal = 34.dp, vertical = 10.dp)
-                                    ) {
-                                        Text("ANTIDOP HD", color = BlueDeep, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text("Kompres Video HD buat status WhatsApp", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
                             item {
                                 GlassCard {
                                     Box(Modifier.align(Alignment.CenterHorizontally).offset(y = (-2).dp)) {
@@ -200,7 +187,7 @@ class CompressorActivity : ComponentActivity() {
                                                 video != null -> "READY"
                                                 else -> "STANDBY"
                                             },
-                                            modifier = Modifier.width(118.dp)
+                                            modifier = Modifier.width(132.dp)
                                         )
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             MeterRow("ORIGINAL", "${fmtMb(originalBytes)} (${fmtMbps(originalBytes, durationMs)})", if (video == null) "WAIT" else "READY", video != null)
@@ -397,19 +384,20 @@ class CompressorActivity : ComponentActivity() {
                         }
                         // Bottom bar kaca: lompat ke bagian layar.
                         Row(
-                            Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth()
+                            Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp).fillMaxWidth()
                                 .shadow(14.dp, RoundedCornerShape(28.dp), clip = false)
-                                .clip(RoundedCornerShape(28.dp)).background(CardWhite)
+                                .clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = 0.94f))
                                 .border(1.dp, Color.White, RoundedCornerShape(28.dp))
                                 .padding(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            BottomItem(Icons.Rounded.Download, "COMPRESS", true, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(3) } }
-                            BottomItem(Icons.Rounded.Tune, "PRESET", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(3) } }
-                            BottomItem(Icons.Rounded.AutoStories, "GUIDE", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(5) } }
-                            BottomItem(Icons.Rounded.Terminal, "LOG", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(4) } }
+                            BottomItem(Icons.Rounded.Download, "COMPRESS", true, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(2) } }
+                            BottomItem(Icons.Rounded.Tune, "PRESET", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(2) } }
+                            BottomItem(Icons.Rounded.AutoStories, "GUIDE", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(4) } }
+                            BottomItem(Icons.Rounded.Terminal, "LOG", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(3) } }
                         }
                     }
+                    PersistentModeAccess("hd")
                 }
             }
         }
@@ -546,9 +534,9 @@ private fun PillBadge(text: String) {
         Modifier.shadow(8.dp, RoundedCornerShape(50), clip = false)
             .clip(RoundedCornerShape(50))
             .background(Brush.horizontalGradient(listOf(Blue, BlueDeep)))
-            .padding(horizontal = 18.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
-        Text(text, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp)
+        Text(text, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp, maxLines = 1, softWrap = false)
     }
 }
 
@@ -561,14 +549,14 @@ private fun MeterRow(label: String, value: String, badge: String, ready: Boolean
     ) {
         Column(Modifier.weight(1f)) {
             Text(label, color = Muted, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-            Text(value, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            Text(value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(
             Modifier.clip(RoundedCornerShape(50))
                 .background(if (ready) Color(0xFFD9ECFF) else Color(0xFFE7EEF5))
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
-            Text(badge, color = if (ready) BlueDeep else Muted, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+            Text(badge, color = if (ready) BlueDeep else Muted, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -576,17 +564,20 @@ private fun MeterRow(label: String, value: String, badge: String, ready: Boolean
 @Composable
 private fun Gauge(fraction: Float, label: String, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.fillMaxWidth().height(64.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(76.dp)) {
             val stroke = 13f
-            val arcSize = Size(size.width - stroke, (size.width - stroke) * 2)
-            val topLeft = Offset(stroke / 2, stroke / 2)
+            // Radius dibatasi lebar DAN tinggi canvas agar busur setengah lingkaran
+            // utuh di dalam canvas, tidak terpotong di sisi/bawah.
+            val radius = minOf(size.width / 2f, size.height - stroke) - stroke / 2f
+            val center = Offset(size.width / 2f, size.height - stroke / 2f)
+            val topLeft = Offset(center.x - radius, center.y - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
             // Segmen merah (crush risk) -> biru -> hijau (safe zone)
             drawArc(Color(0xFFFF3B30), 180f, 55f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
             drawArc(Blue, 238f, 64f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
             drawArc(Color(0xFF1DB954), 305f, 55f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-            val center = Offset(size.width / 2, size.width / 2)
             val angle = Math.toRadians(180.0 + 180.0 * fraction.coerceIn(0f, 1f))
-            val len = size.width / 2 - 16f
+            val len = radius - 12f
             drawLine(
                 BlueDeep, center,
                 Offset(center.x + (cos(angle) * len).toFloat(), center.y + (sin(angle) * len).toFloat()),
@@ -595,11 +586,20 @@ private fun Gauge(fraction: Float, label: String, modifier: Modifier = Modifier)
             drawCircle(BlueDeep, 8f, center)
             drawCircle(Color.White, 3.5f, center)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("CRUSH RISK", color = Color(0xFFFF3B30), fontSize = 7.sp, fontWeight = FontWeight.ExtraBold)
-            Text("SAFE ZONE", color = Color(0xFF1DB954), fontSize = 7.sp, fontWeight = FontWeight.ExtraBold)
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "CRUSH RISK", color = Color(0xFFFF3B30), fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "SAFE ZONE", color = Color(0xFF1DB954), fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+                textAlign = TextAlign.End, modifier = Modifier.weight(1f)
+            )
         }
-        Text(label, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, maxLines = 1, softWrap = false)
     }
 }
 
@@ -731,7 +731,7 @@ private fun BottomItem(icon: ImageVector, label: String, active: Boolean, modifi
         modifier.clip(RoundedCornerShape(22.dp))
             .background(if (active) Color(0xFFD9ECFF) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, contentDescription = label, tint = if (active) BlueDeep else Muted, modifier = Modifier.size(21.dp))

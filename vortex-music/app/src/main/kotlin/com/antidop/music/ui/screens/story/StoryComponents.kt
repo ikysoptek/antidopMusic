@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -31,7 +34,11 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.OpenInFull
@@ -241,6 +248,8 @@ fun AppModeSwitcherDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -319,11 +328,14 @@ fun AppModeSwitcherDialog(
                 ModeChoiceCard(
                     title = "Mode Anime",
                     subtitle = "Katalog anime dan link nonton resmi",
-                    icon = Icons.Rounded.Movie,
+                    icon = Icons.Rounded.LiveTv,
                     selected = false,
                     accent = Color(0xFFC8A46A),
                     onClick = {
-                        animeContext.startActivity(android.content.Intent(animeContext, com.antidop.music.AnimeActivity::class.java))
+                        animeContext.startActivity(
+                            android.content.Intent(animeContext, com.antidop.music.AnimeActivity::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
                         onDismiss()
                     },
                 )
@@ -332,11 +344,32 @@ fun AppModeSwitcherDialog(
                 ModeChoiceCard(
                     title = "PineDrama",
                     subtitle = "Drama pendek, episode gratis",
-                    icon = Icons.Rounded.Movie,
+                    icon = Icons.Rounded.TheaterComedy,
                     selected = false,
-                    accent = Color(0xFFC8A46A),
+                    accent = Color(0xFFFF8A65),
                     onClick = {
-                        pineContext.startActivity(android.content.Intent(pineContext, com.antidop.music.PineDramaActivity::class.java))
+                        pineContext.startActivity(
+                            android.content.Intent(pineContext, com.antidop.music.PineDramaActivity::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
+                        onDismiss()
+                    },
+                )
+
+                val meloloContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "Melolo",
+                    subtitle = "Drama pendek Melolo",
+                    icon = Icons.Rounded.SmartDisplay,
+                    selected = false,
+                    accent = Color(0xFFEC407A),
+                    onClick = {
+                        // MeloloActivity dibuat terpisah; dirujuk via nama kelas.
+                        meloloContext.startActivity(
+                            android.content.Intent()
+                                .setClassName(meloloContext, "com.antidop.music.MeloloActivity")
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
                         onDismiss()
                     },
                 )
@@ -345,11 +378,14 @@ fun AppModeSwitcherDialog(
                 ModeChoiceCard(
                     title = AppLocaleManager.localized("HD Video Compressor", "Kompres Video HD"),
                     subtitle = AppLocaleManager.localized("Shrink videos for WhatsApp status", "Perkecil video untuk status WhatsApp"),
-                    icon = Icons.Rounded.Movie,
+                    icon = Icons.Rounded.Compress,
                     selected = false,
                     accent = Color(0xFF4FC3F7),
                     onClick = {
-                        context.startActivity(android.content.Intent(context, com.antidop.music.CompressorActivity::class.java))
+                        context.startActivity(
+                            android.content.Intent(context, com.antidop.music.CompressorActivity::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
                         onDismiss()
                     },
                 )

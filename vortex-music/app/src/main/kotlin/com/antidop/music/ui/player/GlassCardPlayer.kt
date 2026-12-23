@@ -2,10 +2,12 @@ package com.antidop.music.ui.player
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Headphones
@@ -37,14 +40,28 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.antidop.music.LocalPlayerConnection
 import com.antidop.music.lyrics.LyricsUtils
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
-/** Pemutar landscape "Kartu Kaca": kartu cover di kiri, lirik/antrean di kanan, latar paralaks. */
+private fun fmtClock(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(totalSec / 60, totalSec % 60)
+}
+
+/**
+ * Pemutar landscape mengikuti tata letak klasik: judul + kontrol di panel kiri,
+ * cover besar di tengah, lirik/antrean di kanan dengan pill Lirik/Berikutnya
+ * di kanan atas. Mode "Kartu Kaca" memakai susunan yang sama, hanya panel
+ * kirinya lebih ramping dan bergaya kaca (cover TIDAK lagi di dalam kartu).
+ */
 @Composable
 fun GlassCardPlayer() {
     val connection = LocalPlayerConnection.current ?: return
@@ -79,6 +96,15 @@ fun GlassCardPlayer() {
             prefs.edit().putString("bg", customBg).apply()
         }
     }
+
+    // Volume diatur di dalam aplikasi. Panel volume sistem
+    // ("android.settings.panel.action.VOLUME") adalah activity terpisah yang
+    // tampil portrait, sehingga layar terasa "balik portrait" saat ditekan;
+    // slider in-app ini tidak membuka activity apa pun, orientasi tetap landscape.
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var volumeLevel by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    var showVolume by remember { mutableStateOf(false) }
 
     val source: String? = customBg ?: meta?.thumbnailUrl
     var accent by remember { mutableStateOf(Color(0xFF444A55)) }
@@ -134,145 +160,200 @@ fun GlassCardPlayer() {
                 )
             )
         )
-        Row(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {
-            val shape = RoundedCornerShape(26.dp)
-            Column(
-                Modifier.width(if (glassy) 196.dp else 210.dp).then(if (glassy) Modifier.fillMaxHeight(0.94f) else Modifier.fillMaxHeight())
-                    .then(
-                        if (glassy) Modifier.shadow(18.dp, shape, clip = false).clip(shape)
-                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f), glass)))
-                            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.18f), rim)), shape)
-                        else Modifier
-                    )
-                    .padding(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                if (glassy) Spacer(Modifier.weight(1f))
-                if (glassy)
-                AsyncImage(
-                    model = meta?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                        .shadow(14.dp, RoundedCornerShape(18.dp), clip = false)
-                        .clip(RoundedCornerShape(18.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(meta?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(meta?.artists?.joinToString { it.name }.orEmpty(), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1)
-                    }
-                    Icon(
-                        if (song?.song?.liked == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = "Suka", tint = Color.White,
-                        modifier = Modifier.size(22.dp).clickable { connection.service.toggleLike() }.padding(2.dp)
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    color = Color.White, trackColor = rim
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    GlassButton(Icons.Rounded.SkipPrevious, "Sebelumnya") { connection.seekToPrevious() }
-                    Box(
-                        Modifier.size(46.dp).shadow(10.dp, RoundedCornerShape(50), clip = false)
-                            .clip(RoundedCornerShape(50))
-                            .background(Brush.verticalGradient(listOf(Color(0xFFFFB020), Color(0xFFF57C00))))
-                            .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(50))
-                            .clickable { connection.togglePlayPause() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playing) "Jeda" else "Putar",
-                            tint = Color.White, modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    GlassButton(Icons.Rounded.SkipNext, "Berikutnya") { connection.seekToNext() }
-                }
-                if (glassy) Spacer(Modifier.weight(1f))
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Cover besar di tengah, dibatasi lebar layar agar portrait sesaat
+            // (sebelum rotasi selesai) tidak membuat layout meluber.
+            val coverSize = minOf(maxHeight * (if (glassy) 0.86f else 0.80f), maxWidth * 0.36f)
+            val panelWidth = when {
+                maxWidth < 600.dp -> 150.dp
+                glassy -> 188.dp
+                else -> 212.dp
             }
-            // mode klasik: cover besar di tengah
-            if (!glassy) AsyncImage(
-                model = meta?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.align(Alignment.CenterVertically).fillMaxHeight(0.78f)
-                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                    .shadow(24.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
-            )
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Row(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(50)).background(glass).padding(3.dp)) {
-                    listOf("Lirik", "Berikutnya").forEachIndexed { i, label ->
-                        Text(
-                            label, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                            color = if (tab == i) Color.Black else Color.White,
-                            modifier = Modifier.clip(RoundedCornerShape(50))
-                                .background(if (tab == i) Color.White else Color.Transparent)
-                                .clickable { tab = i }.padding(horizontal = 16.dp, vertical = 6.dp)
+            val compact = maxWidth < 600.dp
+            Row(
+                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val shape = RoundedCornerShape(26.dp)
+                // Panel kontrol kiri: ramping + kaca di mode glass, polos di mode klasik.
+                Column(
+                    Modifier.width(panelWidth)
+                        .then(if (glassy) Modifier.fillMaxHeight(0.96f) else Modifier.fillMaxHeight())
+                        .then(
+                            if (glassy) Modifier.shadow(18.dp, shape, clip = false).clip(shape)
+                                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f), glass)))
+                                .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.18f), rim)), shape)
+                            else Modifier
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(meta?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(meta?.artists?.joinToString { it.name }.orEmpty(), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(
+                            if (song?.song?.liked == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Suka", tint = Color.White,
+                            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(50)).clickable { connection.service.toggleLike() }.padding(8.dp)
                         )
                     }
-                }
-                val listState = rememberLazyListState()
-                val active = lines.indexOfLast { it.time <= position }.coerceAtLeast(0)
-                LaunchedEffect(active, tab) {
-                    if (tab == 0 && lines.isNotEmpty()) listState.animateScrollToItem((active - 1).coerceAtLeast(0))
-                }
-                LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 10.dp)) {
-                    if (tab == 0) {
-                        itemsIndexed(lines) { i, line ->
-                            Text(
-                                line.text, fontSize = if (i == active) 27.sp else 19.sp, lineHeight = if (i == active) 34.sp else 26.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 10f)),
-                                color = Color.White.copy(alpha = if (i == active) 1f else 0.42f),
-                                modifier = Modifier.fillMaxWidth().clickable { connection.player.seekTo(line.time) }
-                                    .padding(vertical = 8.dp)
+                    LinearProgressIndicator(
+                        progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        color = Color.White, trackColor = rim
+                    )
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(fmtClock(position), color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                        Text(fmtClock(duration), color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        GlassButton(Icons.Rounded.SkipPrevious, "Sebelumnya") { connection.seekToPrevious() }
+                        Box(
+                            Modifier.size(52.dp).shadow(10.dp, RoundedCornerShape(50), clip = false)
+                                .clip(RoundedCornerShape(50))
+                                .background(Brush.verticalGradient(listOf(Color(0xFFFFB020), Color(0xFFF57C00))))
+                                .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(50))
+                                .clickable { connection.togglePlayPause() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playing) "Jeda" else "Putar",
+                                tint = Color.White, modifier = Modifier.size(28.dp)
                             )
                         }
-                    } else {
-                        items(queue.drop(currentIndex + 1)) { window ->
-                            val item = window.mediaItem.mediaMetadata
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-                                    .clickable { connection.player.seekToDefaultPosition(window.firstPeriodIndex) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AsyncImage(model = item.artworkUri, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
-                                Column(Modifier.padding(start = 10.dp)) {
-                                    Text(item.title?.toString().orEmpty(), color = Color.White, maxLines = 1)
-                                    Text(item.artist?.toString().orEmpty(), color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1)
+                        GlassButton(Icons.Rounded.SkipNext, "Berikutnya") { connection.seekToNext() }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassChip("Ganti foto") { picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        GlassChip(if (motion) "Gerak: nyala" else "Gerak: mati") {
+                            motion = !motion
+                            prefs.edit().putBoolean("motion", motion).apply()
+                        }
+                    }
+                }
+                // Cover besar di tengah (klasik & kaca sama).
+                AsyncImage(
+                    model = meta?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.CenterVertically).size(coverSize)
+                        .shadow(24.dp, RoundedCornerShape(22.dp), clip = false)
+                        .clip(RoundedCornerShape(22.dp))
+                        .then(
+                            if (glassy) Modifier.border(1.dp, Color.White.copy(alpha = 0.40f), RoundedCornerShape(22.dp))
+                            else Modifier
+                        )
+                )
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    // Pill Lirik/Berikutnya di kanan atas, seperti mode klasik.
+                    Row(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).background(glass).padding(3.dp)) {
+                        listOf("Lirik", "Berikutnya").forEachIndexed { i, label ->
+                            Text(
+                                label, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                color = if (tab == i) Color.Black else Color.White,
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (tab == i) Color.White else Color.Transparent)
+                                    .clickable { tab = i }.padding(horizontal = 16.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    val listState = rememberLazyListState()
+                    val active = lines.indexOfLast { it.time <= position }.coerceAtLeast(0)
+                    LaunchedEffect(active, tab) {
+                        if (tab == 0 && lines.isNotEmpty()) listState.animateScrollToItem((active - 1).coerceAtLeast(0))
+                    }
+                    LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 10.dp)) {
+                        if (tab == 0) {
+                            itemsIndexed(lines) { i, line ->
+                                Text(
+                                    line.text,
+                                    fontSize = if (compact) (if (i == active) 20.sp else 15.sp) else (if (i == active) 27.sp else 19.sp),
+                                    lineHeight = if (compact) (if (i == active) 26.sp else 21.sp) else (if (i == active) 34.sp else 26.sp),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 10f)),
+                                    color = Color.White.copy(alpha = if (i == active) 1f else 0.42f),
+                                    modifier = Modifier.fillMaxWidth().clickable { connection.player.seekTo(line.time) }
+                                        .padding(vertical = 8.dp)
+                                )
+                            }
+                        } else {
+                            items(queue.drop(currentIndex + 1)) { window ->
+                                val item = window.mediaItem.mediaMetadata
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color.White.copy(alpha = 0.12f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                                        .clickable { connection.player.seekToDefaultPosition(window.firstPeriodIndex) }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(model = item.artworkUri, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
+                                    Column(Modifier.padding(start = 10.dp)) {
+                                        Text(item.title?.toString().orEmpty(), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(item.artist?.toString().orEmpty(), color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlassRound(Icons.Rounded.Bedtime, "Timer tidur") {
-                        connection.service.sleepTimer.start(30)
-                        android.widget.Toast.makeText(context, "Timer tidur 30 menit", android.widget.Toast.LENGTH_SHORT).show()
+                    if (showVolume) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                                .clip(RoundedCornerShape(50)).background(glass)
+                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
+                                .padding(horizontal = 14.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Headphones, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            Slider(
+                                value = volumeLevel.toFloat(),
+                                onValueChange = { value ->
+                                    volumeLevel = value.roundToInt().coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volumeLevel, 0)
+                                },
+                                valueRange = 0f..maxVolume.toFloat(),
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = rim,
+                                )
+                            )
+                            Text(
+                                "${volumeLevel * 100 / maxVolume}%",
+                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
-                    GlassRound(Icons.Rounded.Headphones, "Volume") {
-                        runCatching { context.startActivity(Intent("android.settings.panel.action.VOLUME")) }
-                    }
-                    GlassRound(Icons.Rounded.Share, "Bagikan") {
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${meta?.id}")
-                        context.startActivity(Intent.createChooser(send, "Bagikan"))
-                    }
-                    GlassRound(Icons.Rounded.QueueMusic, "Antrean") { tab = 1 }
-                    GlassChip("Ganti foto") { picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                    if (customBg != null) GlassRound(Icons.Rounded.Refresh, "Reset latar") {
-                        customBg = null
-                        prefs.edit().remove("bg").apply()
-                    }
-                    GlassChip(if (motion) "Gerak: nyala" else "Gerak: mati") {
-                        motion = !motion
-                        prefs.edit().putBoolean("motion", motion).apply()
+                    Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlassRound(Icons.Rounded.Bedtime, "Timer tidur") {
+                            connection.service.sleepTimer.start(30)
+                            android.widget.Toast.makeText(context, "Timer tidur 30 menit", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        GlassRound(Icons.Rounded.Headphones, "Volume", active = showVolume) {
+                            // Segarkan level saat dibuka; slider in-app, tanpa activity
+                            // panel sistem yang portrait (penyebab layar balik portrait).
+                            volumeLevel = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            showVolume = !showVolume
+                        }
+                        GlassRound(Icons.Rounded.Share, "Bagikan") {
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${meta?.id}")
+                            context.startActivity(Intent.createChooser(send, "Bagikan"))
+                        }
+                        GlassRound(Icons.Rounded.QueueMusic, "Antrean") { tab = 1 }
+                        if (customBg != null) GlassRound(Icons.Rounded.Refresh, "Reset latar") {
+                            customBg = null
+                            prefs.edit().remove("bg").apply()
+                        }
                     }
                 }
             }
@@ -284,24 +365,35 @@ fun GlassCardPlayer() {
 private fun GlassButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Icon(
         icon, contentDescription = label, tint = Color.White,
-        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(50)).clickable(onClick = onClick).padding(5.dp)
+        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(50)).clickable(onClick = onClick).padding(7.dp)
     )
 }
 
 @Composable
 private fun GlassChip(label: String, onClick: () -> Unit) {
     Text(
-        label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.18f))
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp)
+            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(50))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp)
     )
 }
 
 @Composable
-private fun GlassRound(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+private fun GlassRound(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
     Box(
-        Modifier.size(42.dp).clip(RoundedCornerShape(50))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))))
+        Modifier.size(44.dp).clip(RoundedCornerShape(50))
+            .background(
+                Brush.verticalGradient(
+                    if (active) listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.30f))
+                    else listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))
+                )
+            )
             .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(50))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -332,13 +424,38 @@ fun GlassCardHost() {
                             GlassCardMode.open = i != 0
                         }.padding(8.dp)
                     ) {
-                        // gambar mini tata letak
+                        // Gambar mini tata letak: klasik & kaca sama-sama
+                        // panel kontrol kiri, cover tengah, lirik kanan.
                         Box(
                             Modifier.size(if (i == 0) 34.dp else 68.dp, if (i == 0) 62.dp else 40.dp)
                                 .border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(8.dp)).padding(5.dp),
-                            contentAlignment = if (i == 0) Alignment.TopCenter else if (i == 1) Alignment.Center else Alignment.CenterStart
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(Modifier.size(if (i == 2) 26.dp else 22.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)))
+                            if (i == 0) {
+                                Box(Modifier.size(22.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(5.dp)))
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        Modifier.size(width = 12.dp, height = 28.dp)
+                                            .background(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = if (i == 2) 0.35f else 0.75f),
+                                                RoundedCornerShape(3.dp)
+                                            )
+                                    )
+                                    Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)))
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        repeat(3) {
+                                            Box(
+                                                Modifier.size(width = 14.dp, height = 3.dp)
+                                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(name, fontSize = 12.sp)
@@ -351,12 +468,34 @@ fun GlassCardHost() {
     var ctx: Context = LocalContext.current
     while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext
     val activity = ctx as? android.app.Activity
-    LaunchedEffect(Unit) {
-        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    // Orientasi sebelum mode landscape dipaksa, untuk dipulihkan saat keluar.
+    val previousOrientation = remember {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
     val close = {
         GlassCardMode.open = false
-        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = previousOrientation
+    }
+    LaunchedEffect(Unit) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+    // Setelah kembali dari activity lain (bagikan / pemilih foto), tegaskan lagi
+    // landscape agar layar tidak tertinggal portrait.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && GlassCardMode.open) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (GlassCardMode.open) {
+                GlassCardMode.open = false
+                activity?.requestedOrientation = previousOrientation
+            }
+        }
     }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = close,
@@ -366,8 +505,25 @@ fun GlassCardHost() {
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             GlassCardPlayer()
-            Box(Modifier.align(Alignment.TopStart).systemBarsPadding().padding(4.dp)) {
-                GlassChip("✕", close)
+            // Tombol X keluar: lapisan paling atas (zIndex), area sentuh 56dp,
+            // tidak tertutup kartu/overlay mana pun.
+            Box(
+                Modifier.align(Alignment.TopStart).zIndex(10f)
+                    .systemBarsPadding().padding(10.dp)
+                    .size(56.dp)
+                    .shadow(10.dp, RoundedCornerShape(50), clip = false)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .clickable(onClick = close),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "Keluar dari tampilan landscape",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
             }
         }
     }

@@ -8,7 +8,6 @@
 package com.antidop.music.template
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,11 +21,9 @@ import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
-import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
-import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -110,6 +107,43 @@ data class TemplateJob(
     val durationS: Double?,
     val slots: List<TemplateSlot>,
     val texts: List<TemplateText>,
+)
+
+/** Satu halaman hasil /api/templates (offset/limit). */
+data class TemplatePage(
+    val items: List<TemplateItem>,
+    val total: Int?,
+    val hasMore: Boolean,
+    val nextOffset: Int,
+)
+
+/** Hasil POST /api/resolve-link: link TikTok/YouTube -> preset CapCut/Alight Motion. */
+data class ResolvedPreset(
+    val ok: Boolean,
+    val title: String,
+    val app: String,
+    val presetUrl: String,
+    val templateId: String?,
+    val coverUrl: String,
+    val pageUrl: String,
+    val message: String,
+) {
+    val appLabel: String
+        get() = when (app.lowercase().replace(" ", "").replace("-", "").replace("_", "")) {
+            "capcut" -> "CapCut"
+            "alightmotion", "alight" -> "Alight Motion"
+            "" -> "Preset"
+            else -> app.replaceFirstChar { it.uppercase() }
+        }
+}
+
+/** Hasil POST /api/watermark/export: cek apakah export template kena watermark. */
+data class WatermarkCheck(
+    val checked: Boolean,
+    val allowed: Boolean?,
+    val watermark: Boolean?,
+    val tier: String,
+    val message: String,
 )
 
 object TemplateViralScraper {
@@ -292,18 +326,142 @@ object TemplateViralScraper {
         )
     }
 
-    suspend fun search(query: String = "", app: String = ""): List<TemplateItem> {
-        val q = query.trim(); val a = app.trim()
-        if (q.isEmpty() && a.isEmpty()) return emptyList()
+    /**
+     * GET /api/templates — daftar/cari template dengan filter server-side.
+     * [app]: "capcut" / "alight-motion"; [ratio]: mis. "9:16"; [slots]: jumlah slot persis;
+     * [seed] menjaga urutan acak tetap stabil antar-halaman; [offset]/[limit] untuk load-more.
+     * Melempar IllegalStateException bila API gagal (UI menampilkan error + coba lagi).
+     */
+    suspend fun listTemplates(
+        kind: String = "all",
+        app: String = "",
+        ratio: String = "",
+        slots: Int? = null,
+        q: String = "",
+        seed: Int? = null,
+        offset: Int = 0,
+        limit: Int = 24,
+    ): TemplatePage {
+        val p = linkedMapOf<String, String>(
+            "kind" to kind.ifBlank { "all" }, "_tv" to "2",
+            "offset" to offset.coerceAtLeast(0).toString(), "limit" to limit.coerceIn(1, 60).toString(),
+        )
+        if (q.isNotBlank()) p["q"] = q.trim()
+        if (app.isNotBlank()) p["app"] = app.trim()
+        if (ratio.isNotBlank()) p["ratio"] = ratio.trim()
+        if (slots != null && slots > 0) p["slots"] = slots.toString()
+        if (seed != null) p["seed"] = seed.toString()
+        val qs = p.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
+        val data = api("/api/templates?$qs")
+        val arr = data.optJSONArray("items") ?: data.optJSONArray("templates") ?: JSONArray()
+        val items = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .map(::parseItem).filter { it.id.isNotEmpty() }
+        val total = listOf("total", "total_count", "total_items", "count")
+            .firstNotNullOfOrNull { k -> if (data.has(k) && !data.isNull(k)) data.optInt(k).takeIf { it > 0 } else null }
+        val explicitMore = when {
+            data.has("has_more") -> data.optBoolean("has_more")
+            data.has("hasMore") -> data.optBoolean("hasMore")
+            else -> null
+        }
+        val nextOffset = if (data.has("next_offset") && !data.isNull("next_offset")) data.optInt("next_offset")
+            else offset + items.size
+        val hasMore = explicitMore ?: (items.isNotEmpty() && items.size >= limit &&
+            (total == null || nextOffset < total))
+        return TemplatePage(items = items, total = total, hasMore = hasMore, nextOffset = nextOffset)
+    }
+
+    /** Pencarian teks bebas (halaman pertama); lihat [listTemplates] untuk filter lengkap. */
+    suspend fun searchTemplates(query: String, app: String = "", offset: Int = 0, limit: Int = 24): TemplatePage =
+        listTemplates(app = app, q = query, offset = offset, limit = limit)
+
+    suspend fun search(query: String = "", app: String = ""): List<TemplateItem> =
+        runCatching { listTemplates(app = app, q = query).items }.getOrDefault(emptyList())
+
+    // Objek bersarang yang mungkin membungkus payload (data/preset/template/result).
+    private fun JSONObject.scopes(): List<JSONObject> =
+        listOfNotNull(this, optJSONObject("data"), optJSONObject("preset"), optJSONObject("template"), optJSONObject("result"))
+
+    private fun JSONObject.pick(vararg keys: String): String {
+        for (scope in scopes()) for (k in keys) {
+            val v = scope.str(k).trim()
+            if (v.isNotEmpty() && v != "null") return v
+        }
+        return ""
+    }
+
+    private fun JSONObject.pickBool(vararg keys: String): Boolean? {
+        for (scope in scopes()) for (k in keys) {
+            if (scope.has(k) && !scope.isNull(k)) {
+                return when (val v = scope.opt(k)) {
+                    is Boolean -> v
+                    is Number -> v.toInt() != 0
+                    is String -> when (v.lowercase()) {
+                        "true", "yes", "1" -> true
+                        "false", "no", "0" -> false
+                        else -> null
+                    }
+                    else -> null
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * POST /api/resolve-link — tempel link TikTok/YouTube, dapat preset CapCut/Alight Motion.
+     * Tidak melempar: kegagalan server/jaringan dikembalikan sebagai [ResolvedPreset.ok] = false
+     * dengan pesan aslinya, supaya UI jujur menampilkan sebabnya.
+     */
+    suspend fun resolveLink(url: String): ResolvedPreset {
+        val link = url.trim()
+        if (!link.startsWith("http://") && !link.startsWith("https://")) {
+            return ResolvedPreset(false, "", "", "", null, "", "", "Link tidak valid — tempel link TikTok atau YouTube yang utuh.")
+        }
         return runCatching {
-            val p = JSONObject().put("kind", "all").put("_tv", 2).put("limit", 24)
-            if (q.isNotEmpty()) p.put("q", q)
-            if (a.isNotEmpty()) p.put("app", a)
-            val qs = p.keys().asSequence().joinToString("&") { "${enc(it)}=${enc(p.get(it).toString())}" }
-            val data = api("/api/templates?$qs")
-            val items = data.optJSONArray("items") ?: JSONArray()
-            (0 until items.length()).mapNotNull { items.optJSONObject(it) }.map(::parseItem).filter { it.id.isNotEmpty() }
-        }.getOrDefault(emptyList())
+            val o = api("/api/resolve-link", JSONObject().put("url", link))
+            val presetUrl = o.pick(
+                "preset_url", "presetUrl", "capcut_url", "alight_url", "deeplink", "deep_link",
+                "open_url", "link", "url",
+            )
+            val id = o.pick("template_id", "templateId", "id").filter { it.isDigit() }.ifEmpty { null }
+            ResolvedPreset(
+                ok = presetUrl.isNotEmpty() || id != null,
+                title = o.pick("title", "name"),
+                app = o.pick("app", "platform", "engine"),
+                presetUrl = presetUrl,
+                templateId = id,
+                coverUrl = o.pick("cover_url", "cover", "thumbnail", "thumb"),
+                pageUrl = o.pick("page_url", "pageUrl").ifEmpty { id?.let { "$BASE/t/$it" } ?: "" },
+                message = o.pick("message", "note", "error"),
+            )
+        }.getOrElse { e ->
+            ResolvedPreset(false, "", "", "", null, "", "", e.message?.takeIf { it.isNotBlank() } ?: "Gagal melacak preset dari link itu.")
+        }
+    }
+
+    /**
+     * POST /api/watermark/export — cek status watermark sebelum export.
+     * Ini hanya pengecekan; render/export sendiri berjalan di browser (WebCodecs), bukan di app.
+     */
+    suspend fun watermarkExportCheck(idOrUrl: String, res: String? = null, fps: Int = 60): WatermarkCheck {
+        val id = idOrUrl.trim().replace(Regex("^.*/t/"), "").split('/', '?', '#').firstOrNull().orEmpty()
+        if (id.isEmpty()) return WatermarkCheck(false, null, null, "", "ID template tidak valid.")
+        return runCatching {
+            val body = JSONObject()
+            if (id.all { it.isDigit() }) body.put("id", id.toLong()) else body.put("id", id)
+            if (!res.isNullOrBlank()) body.put("res", res)
+            body.put("fps", fps)
+            val o = api("/api/watermark/export", body)
+            WatermarkCheck(
+                checked = true,
+                allowed = o.pickBool("allowed", "can_export", "canExport", "export_allowed", "ok"),
+                watermark = o.pickBool("watermark", "has_watermark", "hasWatermark", "with_watermark"),
+                tier = o.pick("tier", "plan"),
+                message = o.pick("message", "note", "error", "reason"),
+            )
+        }.getOrElse { e ->
+            WatermarkCheck(false, null, null, "", e.message?.takeIf { it.isNotBlank() } ?: "Pengecekan watermark gagal.")
+        }
     }
 
     suspend fun detail(idOrUrl: String): TemplateDetail? {
