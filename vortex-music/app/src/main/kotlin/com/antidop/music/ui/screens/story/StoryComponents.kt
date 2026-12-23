@@ -314,6 +314,19 @@ fun AppModeSwitcherDialog(
                         onSelectMode(AppExperienceMode.TEMPLATE)
                     },
                 )
+
+                val context = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = AppLocaleManager.localized("HD Video Compressor", "Kompres Video HD"),
+                    subtitle = AppLocaleManager.localized("Shrink videos for WhatsApp status", "Perkecil video untuk status WhatsApp"),
+                    icon = Icons.Rounded.Movie,
+                    selected = false,
+                    accent = Color(0xFF4FC3F7),
+                    onClick = {
+                        context.startActivity(android.content.Intent(context, com.antidop.music.CompressorActivity::class.java))
+                        onDismiss()
+                    },
+                )
             }
         }
     }

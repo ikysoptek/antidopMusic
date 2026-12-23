@@ -775,6 +775,7 @@
             </intent-filter>
         </receiver>
 
+        <activity android:name=".CompressorActivity" android:exported="false" />
     </application>
 
 </manifest>
