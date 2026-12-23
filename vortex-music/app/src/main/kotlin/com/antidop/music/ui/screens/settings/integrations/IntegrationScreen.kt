@@ -4,6 +4,8 @@
 
 package com.antidop.music.ui.screens.settings.integrations
 
+import com.antidop.music.ui.screens.settings.SettingsHeader
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -60,18 +62,5 @@ fun IntegrationScreen(
         )
     }
 
-    TopAppBar(
-        title = { Text(stringResource(R.string.integrations)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(
-                    painterResource(R.drawable.arrow_back),
-                    contentDescription = null,
-                )
-            }
-        }
-    )
+    SettingsHeader(title = stringResource(R.string.integrations), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
 }

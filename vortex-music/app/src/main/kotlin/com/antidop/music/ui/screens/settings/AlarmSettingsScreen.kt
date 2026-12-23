@@ -355,18 +355,7 @@ fun AlarmSettingsScreen(
         )
     }
 
-    TopAppBar(
-        title = { Text(stringRes(R.string.alarm_title)) },
-        navigationIcon = {
-            MIconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(painterResource(R.drawable.arrow_back), contentDescription = null)
-            }
-        },
-        scrollBehavior = scrollBehavior,
-    )
+    SettingsHeader(title = stringRes(R.string.alarm_title), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
 }
 
 @Composable

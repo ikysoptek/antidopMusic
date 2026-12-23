@@ -107,7 +107,6 @@ import com.antidop.music.ui.component.DefaultDialog
 import com.antidop.music.ui.component.EnumDialog
 import com.antidop.music.ui.component.IconButton
 import com.antidop.music.ui.component.ListDialog
-import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.utils.rememberEnumPreference
@@ -362,7 +361,7 @@ fun PlayerSettings(
             )
         )
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.alarm_title),
             items = listOf(
                 Material3SettingsItem(
@@ -403,7 +402,7 @@ fun PlayerSettings(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.player),
             items = buildList {
                 add(Material3SettingsItem(
@@ -909,7 +908,7 @@ fun PlayerSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = "SponsorBlock",
             items = listOf(
                 Material3SettingsItem(
@@ -1106,7 +1105,7 @@ fun PlayerSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.queue),
             items = listOf(
                 Material3SettingsItem(
@@ -1303,7 +1302,7 @@ fun PlayerSettings(
 
         Spacer(modifier = Modifier.height(27.dp))
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.misc),
             items = listOf(
                 Material3SettingsItem(
@@ -1373,7 +1372,7 @@ fun PlayerSettings(
         // Voice Command Settings
         var showWakeWordDialog by rememberSaveable { mutableStateOf(false) }
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.voice_commands),
             items = listOf(
                 Material3SettingsItem(
@@ -1446,7 +1445,7 @@ fun PlayerSettings(
             }
         }
 
-        Material3SettingsGroup(
+        SettingsGroup(
             title = stringResource(R.string.voice_feedback),
             items = listOf(
                 Material3SettingsItem(
@@ -1637,20 +1636,7 @@ fun PlayerSettings(
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    TopAppBar(
-        title = { Text(stringResource(R.string.player_and_audio)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
-            ) {
-                Icon(
-                    painterResource(R.drawable.arrow_back),
-                    contentDescription = null
-                )
-            }
-        }
-    )
+    SettingsHeader(title = stringResource(R.string.player_and_audio), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
 }
 
 @Composable
