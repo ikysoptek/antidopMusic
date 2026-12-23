@@ -102,8 +102,15 @@ fun DataHubScreen(navController: NavController) {
         clearingLabel = label
         statusMessage = null
         scope.launch {
-            val result = runCatching { action() }
-                .getOrElse { CacheClearResult(0L, 0L, failures = 1) }
+            // action() adalah suspend fun; runCatching tidak bisa membungkusnya
+            // (lambda non-suspend), jadi pakai try/catch biasa.
+            val result = try {
+                action()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                CacheClearResult(0L, 0L, failures = 1)
+            }
             refreshSizes()
             val message = cacheClearMessage(label, result)
             statusMessage = message

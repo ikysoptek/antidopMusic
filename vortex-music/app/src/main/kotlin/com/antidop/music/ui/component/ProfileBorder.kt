@@ -442,10 +442,10 @@ private fun DrawScope.sparkle(scratch: Path, center: Offset, size: Float, color:
         scratch.reset()
         val w = size * 0.22f
         scratch.moveTo(center.x, center.y - size)
-        scratch.quadraticBezierTo(center.x + w, center.y - w, center.x + size, center.y)
-        scratch.quadraticBezierTo(center.x + w, center.y + w, center.x, center.y + size)
-        scratch.quadraticBezierTo(center.x - w, center.y + w, center.x - size, center.y)
-        scratch.quadraticBezierTo(center.x - w, center.y - w, center.x, center.y - size)
+        scratch.quadraticTo(center.x + w, center.y - w, center.x + size, center.y)
+        scratch.quadraticTo(center.x + w, center.y + w, center.x, center.y + size)
+        scratch.quadraticTo(center.x - w, center.y + w, center.x - size, center.y)
+        scratch.quadraticTo(center.x - w, center.y - w, center.x, center.y - size)
         scratch.close()
         drawPath(scratch, color, alpha = alpha)
     }
@@ -459,9 +459,9 @@ private fun DrawScope.flameTongue(
     rotate(deg + 90f, base) {
         scratch.reset()
         scratch.moveTo(base.x - width / 2, base.y)
-        scratch.quadraticBezierTo(base.x - width * 0.62f, base.y - length * 0.55f, base.x + sway, base.y - length)
-        scratch.quadraticBezierTo(base.x + width * 0.62f, base.y - length * 0.55f, base.x + width / 2, base.y)
-        scratch.quadraticBezierTo(base.x, base.y + width * 0.28f, base.x - width / 2, base.y)
+        scratch.quadraticTo(base.x - width * 0.62f, base.y - length * 0.55f, base.x + sway, base.y - length)
+        scratch.quadraticTo(base.x + width * 0.62f, base.y - length * 0.55f, base.x + width / 2, base.y)
+        scratch.quadraticTo(base.x, base.y + width * 0.28f, base.x - width / 2, base.y)
         scratch.close()
         drawPath(scratch, color, alpha = alpha)
     }
@@ -648,7 +648,7 @@ private fun DrawScope.dragon(
         drawCircle(accent, hs * 0.09f, Offset(headCenter.x + hs * 1.32f, headCenter.y - hs * 0.2f))
         scratch.reset()
         scratch.moveTo(headCenter.x + hs * 1.3f, headCenter.y + hs * 0.05f)
-        scratch.quadraticBezierTo(
+        scratch.quadraticTo(
             headCenter.x + hs * 0.7f, headCenter.y + hs * 0.75f,
             headCenter.x - hs * 0.15f, headCenter.y + hs * 0.95f,
         )

@@ -9,6 +9,8 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioManager
 import android.net.Uri
+import android.view.Surface
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -46,6 +48,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -64,7 +67,10 @@ import com.antidop.music.LocalPlayerConnection
 import com.antidop.music.lyrics.LyricsEntry
 import com.antidop.music.lyrics.LyricsUtils
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private fun fmtClock(ms: Long): String {
     val totalSec = (ms / 1000).coerceAtLeast(0)
@@ -72,18 +78,25 @@ private fun fmtClock(ms: Long): String {
 }
 
 /**
- * Pemutar landscape dua gaya mengikuti referensi pengguna:
- *  - Klasik: panel kontrol kiri tanpa kartu, cover besar membulat di tengah,
- *    lirik di kanan.
- *  - Kartu Kaca: kartu kaca ramping di kiri berisi cover + judul + progress +
- *    kontrol, lirik memenuhi sisa layar.
- * Keduanya: latar cover blur penuh warna (atau foto sendiri / warna polos),
- * pill Lirik/Berikutnya kanan atas, chip lingkaran + pill "Ganti foto" /
- * "Gerak" kanan bawah, dan sorotan lirik karaoke berjalan per kata
- * ([KaraokeLyricText]).
+ * Pemutar landscape dua gaya (layout ditukar dari versi sebelumnya):
+ *  - Kartu Kaca (layout bekas Klasik, proporsi referensi video): table kaca
+ *    kompak membulat di kiri berisi judul/artis + prev/pause/next + progress
+ *    + slider volume, cover ukuran sedang di tengah (chip Audio/Video di
+ *    bawahnya), lirik ukuran sedang di kanan. Latar foto sendiri / blur
+ *    sampul memenuhi layar, pill Lirik/Berikutnya kecil kanan atas, baris
+ *    ikon kecil kanan bawah.
+ *  - Klasik: kartu solid gelap di kiri berisi cover lebih besar + judul +
+ *    progress + kontrol (tanpa efek kaca/sheen), lirik mengisi sisa kanan.
+ * Keduanya: area lirik diberi strip cadangan atas/bawah sehingga pill, chip
+ * bawah, dan tombol X tidak pernah menimpa teks lirik; chrome (pill + chip +
+ * X) auto-hide ~3,6 detik dan muncul lagi saat layar disentuh. Gerak 3D:
+ * tilt kartu/cover + parallax berlapis (latar vs kartu vs lirik beda
+ * amplitudo) mengikuti sensor gravity/accelerometer dengan smoothing spring,
+ * highlight/sheen dan bayangan ikut bergerak; mati lewat chip "Gerak 3D".
+ * Sorotan lirik karaoke per kata tetap ([KaraokeLyricText]).
  */
 @Composable
-fun GlassCardPlayer() {
+fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     val connection = LocalPlayerConnection.current ?: return
     val context = LocalContext.current
     val meta by connection.mediaMetadata.collectAsState()
@@ -110,16 +123,27 @@ fun GlassCardPlayer() {
     }
 
     val prefs = remember { context.getSharedPreferences("glass_card_player", Context.MODE_PRIVATE) }
-    var customBg by remember { mutableStateOf(prefs.getString("bg", null)) }
-    var motion by remember { mutableStateOf(prefs.getBoolean("motion", true)) }
+    // State bersama dengan sheet "Tampilan pemutar" di GlassCardHost.
+    val customBg = GlassCardMode.customBg
+    val photoBg = GlassCardMode.photoBg
+    val motion = GlassCardMode.motion
+    val depth = GlassCardMode.depth
+    val usePhoto = customBg != null && photoBg
     var tab by remember { mutableIntStateOf(0) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            customBg = uri.toString()
-            prefs.edit().putString("bg", customBg).apply()
+            GlassCardMode.customBg = uri.toString()
+            GlassCardMode.photoBg = true
+            prefs.edit().putString("bg", uri.toString()).putBoolean("photo_bg", true).apply()
         }
     }
+    // Chrome (pill Lirik/Berikutnya, chip bawah, tombol X) auto-hide saat
+    // idle; sentuhan di mana pun (termasuk area kosong) memunculkannya lagi.
+    // Sentuhan diamati di pass Initial tanpa mengonsumsi event, jadi klik
+    // lirik/tombol/slider tetap berfungsi seperti biasa.
+    val chromeVisible = remember { mutableStateOf(true) }
+    val interactTick = remember { mutableIntStateOf(0) }
 
     // Volume diatur di dalam aplikasi. Panel volume sistem adalah activity
     // terpisah yang tampil portrait, sehingga layar terasa "balik portrait"
@@ -128,9 +152,16 @@ fun GlassCardPlayer() {
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volumeLevel by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
     var showVolume by remember { mutableStateOf(false) }
+    LaunchedEffect(interactTick.intValue, showVolume) {
+        chromeVisible.value = true
+        if (!showVolume) {
+            delay(3600)
+            chromeVisible.value = false
+        }
+    }
 
-    val plainBg = GlassCardMode.plainBg
-    val source: String? = customBg ?: meta?.thumbnailUrl
+    // Preferensi lama "plain_bg" diabaikan: latar default blur sampul.
+    val source: String? = if (usePhoto) customBg else meta?.thumbnailUrl
     var accent by remember { mutableStateOf(Color(0xFF444A55)) }
     LaunchedEffect(source) {
         val result = coil3.SingletonImageLoader.get(context).execute(
@@ -148,24 +179,93 @@ fun GlassCardPlayer() {
     val tint by animateColorAsState(accent, tween(600), label = "accent")
     val glassy = GlassCardMode.glassy
 
-    var tilt by remember { mutableStateOf(0f to 0f) }
+    // ── Gerak 3D ──────────────────────────────────────────────────────────
+    // Target tilt dari sensor (gravity lebih stabil, fallback accelerometer),
+    // dipetakan ke sumbu layar sesuai rotasi display dan dikalibrasi ke
+    // posisi pegang awal (baseline beradaptasi sangat lambat). Posisi aktual
+    // diintegrasikan dengan spring di frame loop; state hanya dibaca di
+    // graphicsLayer/drawBehind sehingga sensor tidak memicu recompose.
+    val tilt = remember { TiltState() }
+    val tiltTick = remember { mutableLongStateOf(0L) }
     DisposableEffect(motion) {
+        if (!motion) {
+            tilt.targetX = 0f
+            tilt.targetY = 0f
+        }
         val manager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        var baseX: Float? = null
+        var baseY: Float? = null
         val listener = object : SensorEventListener {
             override fun onSensorChanged(e: SensorEvent) {
-                val x = (e.values[1] / 9.8f).coerceIn(-1f, 1f)
-                val y = (e.values[0] / 9.8f - 0.6f).coerceIn(-1f, 1f)
-                tilt = (tilt.first * 0.9f + x * 0.1f) to (tilt.second * 0.9f + y * 0.1f)
+                val gx = e.values[0]
+                val gy = e.values[1]
+                @Suppress("DEPRECATION")
+                val rotation = windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_90
+                val mapped = when (rotation) {
+                    Surface.ROTATION_0 -> gx to gy
+                    Surface.ROTATION_90 -> gy to -gx
+                    Surface.ROTATION_180 -> -gx to -gy
+                    else -> -gy to gx
+                }
+                val bx = baseX
+                val by = baseY
+                if (bx == null || by == null) {
+                    baseX = mapped.first
+                    baseY = mapped.second
+                    return
+                }
+                var tx = ((mapped.first - bx) / 4.2f).coerceIn(-0.9f, 0.9f)
+                var ty = (-(mapped.second - by) / 4.2f).coerceIn(-0.9f, 0.9f)
+                if (abs(tx) < 0.03f) tx = 0f
+                if (abs(ty) < 0.03f) ty = 0f
+                tilt.targetX = tx
+                tilt.targetY = ty
+                baseX = bx + (mapped.first - bx) * 0.0015f
+                baseY = by + (mapped.second - by) * 0.0015f
             }
-            override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
         if (motion) {
-            manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-                manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
-            }
-        } else tilt = 0f to 0f
+            val sensor = manager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            sensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+        }
         onDispose { manager.unregisterListener(listener) }
     }
+    LaunchedEffect(motion) {
+        var lastFrame = 0L
+        while (true) {
+            val frame = withFrameMillis { it }
+            val dt = if (lastFrame == 0L) 0.016f
+            else ((frame - lastFrame) / 1000f).coerceIn(0.001f, 0.05f)
+            lastFrame = frame
+            // Drift lembut sangat kecil supaya kedalaman tetap terasa hidup
+            // walau HP diam; sensor tetap dominan saat HP dimiringkan.
+            val driftX = if (motion) sin(frame * 0.00035).toFloat() * 0.055f else 0f
+            val driftY = if (motion) cos(frame * 0.00027).toFloat() * 0.045f else 0f
+            val tx = if (motion) (tilt.targetX + driftX).coerceIn(-1f, 1f) else 0f
+            val ty = if (motion) (tilt.targetY + driftY).coerceIn(-1f, 1f) else 0f
+            // Spring semi-implicit: kaku secukupnya, damping di bawah kritis
+            // sedikit supaya gerakan natural, tidak kaku/patah.
+            tilt.velX += ((tx - tilt.curX) * 70f - tilt.velX * 13f) * dt
+            tilt.curX += tilt.velX * dt
+            tilt.velY += ((ty - tilt.curY) * 70f - tilt.velY * 13f) * dt
+            tilt.curY += tilt.velY * dt
+            tiltTick.longValue = frame
+            if (!motion && abs(tilt.curX) < 0.001f && abs(tilt.curY) < 0.001f &&
+                abs(tilt.velX) < 0.001f && abs(tilt.velY) < 0.001f
+            ) {
+                tilt.curX = 0f
+                tilt.curY = 0f
+                tilt.velX = 0f
+                tilt.velY = 0f
+                tiltTick.longValue = frame + 1
+                break
+            }
+        }
+    }
+    val depthFactor = if (depth) 1f else 0.25f
 
     val onSeek: (Long) -> Unit = { connection.player.seekTo(it) }
     val titleBlock: @Composable (Boolean) -> Unit = { inCard ->
@@ -194,66 +294,101 @@ fun GlassCardPlayer() {
         )
     }
 
-    Box(Modifier.fillMaxSize().clipToBounds()) {
-        // ── Latar ──────────────────────────────────────────────────────────
-        when {
-            plainBg -> Box(
+    val volumeRow: @Composable () -> Unit = {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Rounded.Headphones, contentDescription = null,
+                tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(17.dp),
+            )
+            Slider(
+                value = volumeLevel.toFloat(),
+                onValueChange = { value ->
+                    volumeLevel = value.roundToInt().coerceIn(0, maxVolume)
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volumeLevel, 0)
+                },
+                valueRange = 0f..maxVolume.toFloat(),
+                modifier = Modifier.weight(1f).height(30.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.32f),
+                ),
+            )
+            Text(
+                "${volumeLevel * 100 / maxVolume}%",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
+    }
+
+    Box(
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed && !it.previousPressed }) {
+                            chromeVisible.value = true
+                            interactTick.intValue++
+                        }
+                    }
+                }
+            }
+            .clipToBounds()
+    ) {
+        // ── Latar: lapisan parallax paling belakang (amplitudo terbesar,
+        // arah berlawanan dengan kartu/cover di depannya) ──
+        if (usePhoto) {
+            // Foto sendiri hampir tajam supaya subjeknya terasa terpisah dari
+            // kartu/lirik saat HP dimiringkan (efek kedalaman); digelapkan ke
+            // kanan agar lirik tetap terbaca.
+            AsyncImage(
+                model = customBg, contentDescription = null, contentScale = ContentScale.Crop,
+                colorFilter = vividCoverFilter(1.12f),
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        tiltTick.longValue
+                        scaleX = 1.10f; scaleY = 1.10f
+                        translationX = -tilt.curX * size.width * 0.030f * depthFactor
+                        translationY = -tilt.curY * size.height * 0.030f * depthFactor
+                    }
+                    .blur(if (depth) 2.dp else 5.dp)
+            )
+            Box(
                 Modifier.fillMaxSize().background(
-                    Brush.linearGradient(
-                        listOf(
-                            lerp(tint, Color.Black, 0.18f),
-                            lerp(tint, Color.Black, 0.48f),
-                            lerp(tint, Color.Black, 0.68f),
-                        ),
-                        start = Offset.Zero,
-                        end = Offset.Infinite,
+                    Brush.horizontalGradient(
+                        listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.44f))
                     )
                 )
             )
-            customBg != null -> {
-                // Foto sendiri tampil hampir tajam (efek kedalaman dari tilt),
-                // digelapkan ke kanan agar lirik tetap terbaca.
-                AsyncImage(
-                    model = customBg, contentDescription = null, contentScale = ContentScale.Crop,
-                    colorFilter = vividCoverFilter(1.12f),
-                    modifier = Modifier.fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1.08f; scaleY = 1.08f
-                            translationX = -tilt.first * size.width * 0.025f
-                            translationY = tilt.second * size.height * 0.025f
-                        }
-                        .blur(3.dp)
-                )
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.horizontalGradient(
-                            listOf(Color.Black.copy(alpha = 0.06f), Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.42f))
-                        )
+        } else {
+            // Blur sampul penuh warna (default): saturasi dinaikkan + overlay
+            // sangat tipis supaya tidak kusam.
+            AsyncImage(
+                model = source, contentDescription = null, contentScale = ContentScale.Crop,
+                colorFilter = vividCoverFilter(1.30f),
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        tiltTick.longValue
+                        scaleX = 1.35f; scaleY = 1.35f
+                        translationX = -tilt.curX * size.width * 0.045f * depthFactor
+                        translationY = -tilt.curY * size.height * 0.045f * depthFactor
+                    }
+                    .blur(72.dp)
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.horizontalGradient(
+                        listOf(tint.copy(alpha = 0.16f), Color.Transparent, Color.Black.copy(alpha = 0.22f))
                     )
                 )
-            }
-            else -> {
-                // Blur sampul penuh warna: saturasi dinaikkan + overlay sangat
-                // tipis supaya tidak kusam seperti versi sebelumnya.
-                AsyncImage(
-                    model = source, contentDescription = null, contentScale = ContentScale.Crop,
-                    colorFilter = vividCoverFilter(1.30f),
-                    modifier = Modifier.fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1.35f; scaleY = 1.35f
-                            translationX = -tilt.first * size.width * 0.05f
-                            translationY = tilt.second * size.height * 0.05f
-                        }
-                        .blur(72.dp)
-                )
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.horizontalGradient(
-                            listOf(tint.copy(alpha = 0.16f), Color.Transparent, Color.Black.copy(alpha = 0.20f))
-                        )
-                    )
-                )
-            }
+            )
         }
         // Vignette bawah halus untuk chip & teks.
         Box(
@@ -265,77 +400,173 @@ fun GlassCardPlayer() {
         )
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val compact = maxWidth < 620.dp || maxHeight < 340.dp
-            val lyricScale = (maxHeight / 380.dp).coerceIn(0.80f, 1.14f)
-            val panelWidth = if (glassy) {
-                (maxWidth * 0.215f).coerceIn(186.dp, 250.dp)
-            } else {
-                (maxWidth * 0.185f).coerceIn(154.dp, 218.dp)
-            }
-            val coverSize = minOf(maxHeight * 0.72f, maxWidth * 0.31f)
-            val cardCover = minOf(panelWidth - 32.dp, maxHeight * 0.42f)
+            val compact = maxWidth < 740.dp || maxHeight < 340.dp
+            // Lirik ukuran sedang: aktif ~25sp (kaca) / ~27sp (klasik) pada
+            // layar landscape umum, bukan 31sp seperti sebelumnya.
+            val lyricScale = ((maxHeight / 390.dp).coerceIn(0.82f, 1.05f)) *
+                (if (glassy) 0.82f else 0.90f)
+            val rowHeight = maxHeight - 24.dp
+            val glassPanel = (maxWidth * 0.26f).coerceIn(196.dp, 232.dp)
+            val classicPanel = (maxWidth * 0.30f).coerceIn(220.dp, 264.dp)
+            val centerCover = minOf(rowHeight * 0.56f, maxWidth * 0.235f)
+                .coerceAtLeast(118.dp)
+            val classicCover = minOf(classicPanel - 32.dp, (rowHeight - 212.dp).coerceAtLeast(84.dp))
+            val lyricFixedWidth = if (glassy && maxWidth >= 740.dp) maxWidth * 0.36f else null
 
             Row(
                 Modifier.fillMaxSize().systemBarsPadding()
-                    .padding(start = if (glassy) 30.dp else 26.dp, end = 26.dp, top = 16.dp, bottom = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (glassy) 32.dp else 30.dp),
+                    .padding(start = 60.dp, end = 22.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (glassy) {
-                    // ── Kartu kaca: cover + judul + progress + kontrol ──
-                    val shape = RoundedCornerShape(28.dp)
+                    // ── Kartu Kaca: table kaca kompak kiri + cover tengah ──
+                    val shape = RoundedCornerShape(26.dp)
+                    Box(Modifier.width(glassPanel)) {
+                        // Bayangan lembut yang bergeser berlawanan arah tilt.
+                        Box(
+                            Modifier.matchParentSize()
+                                .graphicsLayer {
+                                    tiltTick.longValue
+                                    translationX = -tilt.curX * 14f
+                                    translationY = 16f - tilt.curY * 10f
+                                }
+                                .blur(18.dp)
+                                .background(Color.Black.copy(alpha = 0.38f), shape)
+                        )
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .graphicsLayer {
+                                    tiltTick.longValue
+                                    rotationY = tilt.curX * 5f
+                                    rotationX = tilt.curY * 4f
+                                    cameraDistance = 14f * density
+                                    translationX = tilt.curX * 7f
+                                    translationY = tilt.curY * 5f
+                                }
+                                .clip(shape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.28f),
+                                            Color.White.copy(alpha = 0.12f),
+                                            lerp(Color.White, tint, 0.45f).copy(alpha = 0.15f),
+                                        )
+                                    )
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.80f),
+                                            Color.White.copy(alpha = 0.20f),
+                                            Color.White.copy(alpha = 0.42f),
+                                        )
+                                    ),
+                                    shape,
+                                )
+                                .padding(horizontal = 16.dp, vertical = 15.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            titleBlock(true)
+                            Spacer(Modifier.height(10.dp))
+                            controls(true)
+                            Spacer(Modifier.height(6.dp))
+                            seekBlock()
+                            Spacer(Modifier.height(6.dp))
+                            volumeRow()
+                        }
+                        // Sheen kaca: highlight diagonal mengikuti tilt.
+                        Box(
+                            Modifier.matchParentSize().clip(shape).drawBehind {
+                                tiltTick.longValue
+                                drawRect(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.16f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.08f),
+                                        ),
+                                        start = Offset(size.width * (0.05f + tilt.curX * 0.45f), 0f),
+                                        end = Offset(size.width * (0.85f + tilt.curX * 0.45f), size.height),
+                                    )
+                                )
+                            }
+                        )
+                    }
+                    Spacer(Modifier.width(20.dp))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CoverImage(
+                            meta?.thumbnailUrl,
+                            Modifier.size(centerCover)
+                                .graphicsLayer {
+                                    tiltTick.longValue
+                                    rotationY = tilt.curX * 9f
+                                    rotationX = tilt.curY * 7f
+                                    cameraDistance = 14f * density
+                                    translationX = tilt.curX * 11f
+                                    translationY = tilt.curY * 8f
+                                },
+                            radius = 20.dp,
+                            bordered = true,
+                            tilt = tilt,
+                            tiltTick = tiltTick,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        AudioVideoChip {
+                            android.widget.Toast.makeText(
+                                context, "Mode video belum tersedia di tampilan ini",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                    if (lyricFixedWidth != null) Spacer(Modifier.weight(1f))
+                    else Spacer(Modifier.width(18.dp))
+                } else {
+                    // ── Klasik: kartu solid kiri (bekas layout kaca) ──
+                    val shape = RoundedCornerShape(24.dp)
                     Column(
-                        Modifier.width(panelWidth).fillMaxHeight(0.95f)
-                            .shadow(28.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+                        Modifier.width(classicPanel).fillMaxHeight(0.97f)
+                            .shadow(
+                                24.dp, shape, clip = false,
+                                ambientColor = Color.Black.copy(alpha = 0.50f),
+                                spotColor = Color.Black.copy(alpha = 0.50f),
+                            )
                             .clip(shape)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.30f),
-                                        Color.White.copy(alpha = 0.13f),
-                                        lerp(Color.White, tint, 0.45f).copy(alpha = 0.16f),
+                                        Color(0xFF20242C).copy(alpha = 0.78f),
+                                        Color(0xFF101216).copy(alpha = 0.82f),
                                     )
                                 )
                             )
-                            .border(
-                                1.dp,
-                                Brush.linearGradient(
-                                    listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.45f))
-                                ),
-                                shape,
-                            )
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        CoverImage(meta?.thumbnailUrl, Modifier.size(cardCover), radius = 18.dp, bordered = true)
-                        Spacer(Modifier.height(14.dp))
+                        CoverImage(
+                            meta?.thumbnailUrl,
+                            Modifier.size(classicCover)
+                                .graphicsLayer {
+                                    tiltTick.longValue
+                                    rotationY = tilt.curX * 6f
+                                    rotationX = tilt.curY * 5f
+                                    cameraDistance = 14f * density
+                                },
+                            radius = 16.dp,
+                            bordered = false,
+                            tilt = tilt,
+                            tiltTick = tiltTick,
+                        )
+                        Spacer(Modifier.height(13.dp))
                         titleBlock(true)
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(9.dp))
                         seekBlock()
-                        Spacer(Modifier.height(8.dp))
-                        controls(true)
-                    }
-                } else {
-                    // ── Klasik: panel polos tanpa kartu ──
-                    Column(
-                        Modifier.width(panelWidth).fillMaxHeight(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Spacer(Modifier.weight(0.92f))
-                        titleBlock(false)
-                        Spacer(Modifier.height(14.dp))
-                        seekBlock()
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(7.dp))
                         controls(false)
-                        Spacer(Modifier.weight(1.08f))
                     }
-                    CoverImage(
-                        meta?.thumbnailUrl,
-                        Modifier.size(coverSize).align(Alignment.CenterVertically),
-                        radius = 22.dp,
-                        bordered = false,
-                    )
+                    Spacer(Modifier.width(24.dp))
                 }
 
                 // ── Lirik / antrean ──
@@ -352,9 +583,20 @@ fun GlassCardPlayer() {
                 }
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
+                    modifier = (if (lyricFixedWidth != null) Modifier.width(lyricFixedWidth)
+                    else Modifier.weight(1f))
+                        .fillMaxHeight()
+                        // Strip cadangan: pill (atas) dan chip (bawah) berada
+                        // di luar area lirik, jadi teks tidak pernah tertutup
+                        // chrome, baik saat chrome tampil maupun auto-hide.
+                        .padding(top = 54.dp, bottom = if (showVolume && !glassy) 108.dp else 70.dp, end = 2.dp)
+                        .graphicsLayer {
+                            tiltTick.longValue
+                            translationX = tilt.curX * 5f * depthFactor
+                            translationY = tilt.curY * 3f * depthFactor
+                        }
                         .onSizeChanged { listHeightPx = it.height },
-                    contentPadding = PaddingValues(top = 62.dp, bottom = 92.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
                 ) {
                     if (tab == 0) {
                         if (lines.isEmpty()) {
@@ -411,93 +653,113 @@ fun GlassCardPlayer() {
                 }
             }
 
-            // ── Pill Lirik / Berikutnya (kanan atas) ──
-            Row(
-                Modifier.align(Alignment.TopEnd).systemBarsPadding().padding(top = 18.dp, end = 26.dp)
-                    .shadow(14.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f))
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.22f))
-                    .border(1.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(50))
-                    .padding(4.dp),
+            // ── Chrome auto-hide: X, pill, chip. Semuanya di strip cadangan
+            // di luar area lirik; fade halus saat idle / disentuh lagi. ──
+            AnimatedVisibility(
+                visible = chromeVisible.value && onClose != null,
+                enter = fadeIn(tween(260)),
+                exit = fadeOut(tween(320)),
+                modifier = Modifier.align(Alignment.TopStart).zIndex(10f)
+                    .systemBarsPadding().padding(start = 12.dp, top = 12.dp),
             ) {
-                listOf("Lirik", "Berikutnya").forEachIndexed { i, label ->
-                    val selected = tab == i
-                    Text(
-                        label,
-                        fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.2).sp,
-                        color = if (selected) Color(0xFF14161A) else Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.clip(RoundedCornerShape(50))
-                            .background(if (selected) Color.White else Color.Transparent)
-                            .clickable { tab = i }
-                            .padding(horizontal = 19.dp, vertical = 8.dp),
+                Box(
+                    Modifier.size(44.dp)
+                        .shadow(10.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f))
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.24f))
+                        .border(1.dp, Color.White.copy(alpha = 0.50f), RoundedCornerShape(50))
+                        .clickable { onClose?.invoke() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Keluar dari tampilan landscape",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp),
                     )
                 }
             }
 
-            // ── Slider volume in-app (di atas baris chip) ──
+            // Pill Lirik / Berikutnya kecil (kanan atas, di strip cadangan)
             AnimatedVisibility(
-                visible = showVolume,
+                visible = chromeVisible.value,
+                enter = fadeIn(tween(260)),
+                exit = fadeOut(tween(320)),
+                modifier = Modifier.align(Alignment.TopEnd).systemBarsPadding()
+                    .padding(top = 13.dp, end = 22.dp),
+            ) {
+                Row(
+                    Modifier
+                        .shadow(12.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.32f), spotColor = Color.Black.copy(alpha = 0.32f))
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.20f))
+                        .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(50))
+                        .padding(3.dp),
+                ) {
+                    listOf("Lirik", "Berikutnya").forEachIndexed { i, label ->
+                        val selected = tab == i
+                        Text(
+                            label,
+                            fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.2).sp,
+                            color = if (selected) Color(0xFF14161A) else Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .background(if (selected) Color.White else Color.Transparent)
+                                .clickable { tab = i }
+                                .padding(horizontal = 15.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            // Slider volume in-app untuk Klasik (di Kaca slider ada di table).
+            // Panel volume sistem tidak dipakai: itu activity portrait.
+            AnimatedVisibility(
+                visible = showVolume && !glassy && chromeVisible.value,
                 enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
                 exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
                 modifier = Modifier.align(Alignment.BottomEnd).systemBarsPadding()
-                    .padding(end = 26.dp, bottom = 80.dp).width(330.dp),
+                    .padding(end = 22.dp, bottom = 62.dp).width(300.dp),
             ) {
-                Row(
+                Box(
                     Modifier.clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.22f))
-                        .border(1.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(50))
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Rounded.Headphones, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                    Slider(
-                        value = volumeLevel.toFloat(),
-                        onValueChange = { value ->
-                            volumeLevel = value.roundToInt().coerceIn(0, maxVolume)
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volumeLevel, 0)
-                        },
-                        valueRange = 0f..maxVolume.toFloat(),
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.35f),
-                        ),
-                    )
-                    Text(
-                        "${volumeLevel * 100 / maxVolume}%",
-                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
-                    )
-                }
+                        .background(Color.White.copy(alpha = 0.20f))
+                        .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 3.dp),
+                ) { volumeRow() }
             }
 
-            // ── Chip lingkaran + pill (kanan bawah) ──
-            Row(
-                Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 26.dp, bottom = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // Baris ikon kecil + pill (kanan bawah, di strip cadangan)
+            AnimatedVisibility(
+                visible = chromeVisible.value,
+                enter = fadeIn(tween(260)),
+                exit = fadeOut(tween(320)),
+                modifier = Modifier.align(Alignment.BottomEnd).systemBarsPadding()
+                    .padding(end = 22.dp, bottom = 13.dp),
             ) {
-                GlassRound(Icons.Rounded.Bedtime, "Timer tidur") {
-                    connection.service.sleepTimer.start(30)
-                    android.widget.Toast.makeText(context, "Timer tidur 30 menit", android.widget.Toast.LENGTH_SHORT).show()
-                }
-                GlassRound(Icons.Rounded.Headphones, "Volume", active = showVolume) {
-                    volumeLevel = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    showVolume = !showVolume
-                }
-                GlassRound(Icons.Rounded.Share, "Bagikan") {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${meta?.id}")
-                    context.startActivity(Intent.createChooser(send, "Bagikan"))
-                }
-                GlassRound(Icons.Rounded.QueueMusic, "Antrean", active = tab == 1) { tab = 1 }
-                if (customBg != null) GlassRound(Icons.Rounded.Refresh, "Reset latar") {
-                    customBg = null
-                    prefs.edit().remove("bg").apply()
-                }
-                if (!compact) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!compact) GlassRound(Icons.Rounded.Bedtime, "Timer tidur") {
+                        connection.service.sleepTimer.start(30)
+                        android.widget.Toast.makeText(context, "Timer tidur 30 menit", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    if (!glassy) GlassRound(Icons.Rounded.Headphones, "Volume", active = showVolume) {
+                        volumeLevel = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        showVolume = !showVolume
+                    }
+                    if (!compact) GlassRound(Icons.Rounded.Share, "Bagikan") {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${meta?.id}")
+                        context.startActivity(Intent.createChooser(send, "Bagikan"))
+                    }
+                    GlassRound(Icons.Rounded.QueueMusic, "Antrean", active = tab == 1) { tab = 1 }
+                    if (usePhoto && !compact) GlassRound(Icons.Rounded.Refresh, "Hapus foto") {
+                        GlassCardMode.customBg = null
+                        GlassCardMode.photoBg = false
+                        prefs.edit().remove("bg").putBoolean("photo_bg", false).apply()
+                    }
                     GlassPill("Ganti foto") {
                         picker.launch(
                             androidx.activity.result.PickVisualMediaRequest(
@@ -505,9 +767,9 @@ fun GlassCardPlayer() {
                             )
                         )
                     }
-                    GlassPill(if (motion) "Gerak: nyala" else "Gerak: mati") {
-                        motion = !motion
-                        prefs.edit().putBoolean("motion", motion).apply()
+                    GlassPill(if (motion) "Gerak 3D: nyala" else "Gerak 3D: mati") {
+                        GlassCardMode.motion = !motion
+                        prefs.edit().putBoolean("motion", GlassCardMode.motion).apply()
                     }
                 }
             }
@@ -527,9 +789,9 @@ private fun LyricLineRow(
 ) {
     val isActive = distance == 0
     val targetSize = (when {
-        isActive -> 31f
-        distance == -1 || distance == 1 -> 20.5f
-        else -> 19.5f
+        isActive -> 30.5f
+        distance == -1 || distance == 1 -> 19.5f
+        else -> 18.5f
     }) * scale
     val targetAlpha = when {
         isActive -> 1f
@@ -541,7 +803,7 @@ private fun LyricLineRow(
     val alpha by animateFloatAsState(targetAlpha, tween(380, easing = FastOutSlowInEasing), label = "lyricAlpha")
     Box(
         Modifier.fillMaxWidth().clickable(onClick = onClick)
-            .padding(vertical = if (isActive) 11.dp else 9.dp),
+            .padding(vertical = if (isActive) 9.dp else 7.dp),
     ) {
         if (isActive) {
             val words = remember(line, nextStartMs) { karaokeWords(line, nextStartMs) }
@@ -569,16 +831,68 @@ private fun LyricLineRow(
 }
 
 @Composable
-private fun CoverImage(url: String?, modifier: Modifier, radius: Dp, bordered: Boolean) {
+private fun CoverImage(
+    url: String?,
+    modifier: Modifier,
+    radius: Dp,
+    bordered: Boolean,
+    tilt: TiltState,
+    tiltTick: MutableLongState,
+) {
     val shape = RoundedCornerShape(radius)
-    AsyncImage(
-        model = url, contentDescription = null, contentScale = ContentScale.Crop,
-        modifier = modifier
-            .shadow(30.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
+    Box(
+        modifier
+            .shadow(28.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.52f), spotColor = Color.Black.copy(alpha = 0.52f))
             .clip(shape)
             .background(Color.White.copy(alpha = 0.10f))
-            .then(if (bordered) Modifier.border(1.dp, Color.White.copy(alpha = 0.45f), shape) else Modifier),
-    )
+            .then(if (bordered) Modifier.border(1.dp, Color.White.copy(alpha = 0.42f), shape) else Modifier),
+    ) {
+        AsyncImage(
+            model = url, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Highlight/sheen diagonal yang bergerak mengikuti tilt cover.
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                tiltTick.longValue
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.18f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.10f),
+                        ),
+                        start = Offset(size.width * (0.02f + tilt.curX * 0.55f), 0f),
+                        end = Offset(size.width * (0.82f + tilt.curX * 0.55f), size.height),
+                    )
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun AudioVideoChip(onVideoClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.34f))
+            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(50))
+            .padding(3.dp),
+    ) {
+        Text(
+            "Audio",
+            color = Color(0xFF14161A), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+        )
+        Text(
+            "Video",
+            color = Color.White.copy(alpha = 0.90f), fontSize = 11.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onVideoClick)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+        )
+    }
 }
 
 @Composable
@@ -674,17 +988,23 @@ private fun TransportControls(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
 ) {
-    val playSize = if (compact) 54.dp else 58.dp
+    val playSize = if (compact) 52.dp else 56.dp
+    val sideSize = if (compact) 44.dp else 48.dp
     val playScale by animateFloatAsState(if (playing) 1f else 0.94f, tween(220), label = "playScale")
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            Icons.Rounded.SkipPrevious, contentDescription = "Sebelumnya", tint = Color.White,
-            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(onClick = onPrev).padding(10.dp),
-        )
+        Box(
+            Modifier.size(sideSize).clip(RoundedCornerShape(50)).clickable(onClick = onPrev),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.SkipPrevious, contentDescription = "Sebelumnya",
+                tint = Color.White, modifier = Modifier.size(26.dp),
+            )
+        }
         Box(
             Modifier.size(playSize)
                 .graphicsLayer { scaleX = playScale; scaleY = playScale }
@@ -698,26 +1018,31 @@ private fun TransportControls(
             Icon(
                 if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (playing) "Jeda" else "Putar",
-                tint = Color.White, modifier = Modifier.size(28.dp),
+                tint = Color.White, modifier = Modifier.size(27.dp),
             )
         }
-        Icon(
-            Icons.Rounded.SkipNext, contentDescription = "Berikutnya", tint = Color.White,
-            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(onClick = onNext).padding(10.dp),
-        )
+        Box(
+            Modifier.size(sideSize).clip(RoundedCornerShape(50)).clickable(onClick = onNext),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.SkipNext, contentDescription = "Berikutnya",
+                tint = Color.White, modifier = Modifier.size(26.dp),
+            )
+        }
     }
 }
 
 @Composable
 private fun GlassPill(label: String, onClick: () -> Unit) {
     Text(
-        label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+        label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-0.2).sp, maxLines = 1,
-        modifier = Modifier.height(46.dp).clip(RoundedCornerShape(50))
+        modifier = Modifier.height(40.dp).clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = 0.22f))
             .border(1.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp)
+            .padding(horizontal = 15.dp)
             .wrapContentHeight(Alignment.CenterVertically),
     )
 }
@@ -730,7 +1055,7 @@ private fun GlassRound(
     onClick: () -> Unit,
 ) {
     Box(
-        Modifier.size(46.dp)
+        Modifier.size(40.dp)
             .shadow(10.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.30f), spotColor = Color.Black.copy(alpha = 0.30f))
             .clip(RoundedCornerShape(50))
             .background(
@@ -742,7 +1067,7 @@ private fun GlassRound(
             .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(50))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp)) }
+    ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(18.dp)) }
 }
 
 /** Status disimpan global supaya tidak hilang saat layar diputar. */
@@ -750,14 +1075,51 @@ object GlassCardMode {
     var open by mutableStateOf(false)
     var choosing by mutableStateOf(false)
     var glassy by mutableStateOf(true)
+    // Preferensi lama; tidak dipakai lagi (latar default blur sampul),
+    // dibiarkan ada supaya tidak ada migrasi/crash.
     var plainBg by mutableStateOf(false)
+    var customBg by mutableStateOf<String?>(null)
+    var photoBg by mutableStateOf(false)
+    var motion by mutableStateOf(true)
+    var depth by mutableStateOf(true)
+}
+
+/** Target + posisi tilt saat ini; ditulis sensor/frame loop, dibaca saat draw. */
+private class TiltState {
+    var targetX = 0f
+    var targetY = 0f
+    var curX = 0f
+    var curY = 0f
+    var velX = 0f
+    var velY = 0f
 }
 
 @Composable
 fun GlassCardHost() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("glass_card_player", Context.MODE_PRIVATE) }
-    LaunchedEffect(Unit) { GlassCardMode.plainBg = prefs.getBoolean("plain_bg", false) }
+    LaunchedEffect(Unit) {
+        val savedBg = prefs.getString("bg", null)
+        GlassCardMode.customBg = savedBg
+        GlassCardMode.photoBg = prefs.getBoolean("photo_bg", savedBg != null)
+        GlassCardMode.motion = prefs.getBoolean("motion", true)
+        GlassCardMode.depth = prefs.getBoolean("depth", true)
+        // "plain_bg" lama sengaja tidak dibaca: latar default blur sampul.
+    }
+    val sheetPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            GlassCardMode.customBg = uri.toString()
+            GlassCardMode.photoBg = true
+            prefs.edit().putString("bg", uri.toString()).putBoolean("photo_bg", true).apply()
+        }
+    }
 
     if (GlassCardMode.choosing) {
         androidx.compose.ui.window.Dialog(
@@ -769,84 +1131,155 @@ fun GlassCardHost() {
                 GlassCardMode.glassy -> 2
                 else -> 1
             }
+            val sheetShape = RoundedCornerShape(30.dp)
             Column(
-                Modifier.padding(horizontal = 24.dp).widthIn(max = 540.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Color(0xFF171A21).copy(alpha = 0.96f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
-                    .padding(22.dp),
+                Modifier.padding(horizontal = 22.dp, vertical = 18.dp)
+                    .widthIn(max = 560.dp).fillMaxWidth()
+                    .heightIn(max = 640.dp)
+                    .shadow(32.dp, sheetShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
+                    .clip(sheetShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF1D212A), Color(0xFF12151C))
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f))
+                        ),
+                        sheetShape,
+                    )
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
             ) {
                 Text(
                     "Tampilan pemutar", color = Color.White,
-                    fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp,
+                    fontSize = 19.sp, fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp,
                 )
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     listOf("Tegak", "Klasik", "Kartu Kaca").forEachIndexed { i, name ->
                         val selected = current == i
+                        val cardShape = RoundedCornerShape(18.dp)
                         Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable {
-                                GlassCardMode.choosing = false
-                                GlassCardMode.glassy = i == 2
-                                GlassCardMode.open = i != 0
-                            }.padding(8.dp),
-                        ) {
-                            LayoutPreview(i, selected)
-                            Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(
-                                    Modifier.size(15.dp).clip(RoundedCornerShape(50))
-                                        .background(if (selected) Color(0xFF2ECC71) else Color.Transparent)
-                                        .border(1.5.dp, if (selected) Color(0xFF2ECC71) else Color.White.copy(alpha = 0.45f), RoundedCornerShape(50)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (selected) Icon(
-                                        Icons.Rounded.Check, contentDescription = null,
-                                        tint = Color.White, modifier = Modifier.size(10.dp),
-                                    )
-                                }
-                                Text(
-                                    name, color = Color.White, fontSize = 12.5.sp,
-                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            Modifier.weight(1f)
+                                .clip(cardShape)
+                                .background(
+                                    if (selected) Color.White.copy(alpha = 0.09f)
+                                    else Color.White.copy(alpha = 0.03f)
                                 )
+                                .border(
+                                    if (selected) 1.5.dp else 1.dp,
+                                    if (selected) Color.White.copy(alpha = 0.85f)
+                                    else Color.White.copy(alpha = 0.12f),
+                                    cardShape,
+                                )
+                                .clickable {
+                                    GlassCardMode.choosing = false
+                                    GlassCardMode.glassy = i == 2
+                                    GlassCardMode.open = i != 0
+                                }
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(Modifier.fillMaxWidth().height(64.dp)) {
+                                LayoutPreview(i)
+                                if (selected) {
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd).size(18.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color(0xFF2ECC71)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Check, contentDescription = null,
+                                            tint = Color.White, modifier = Modifier.size(11.dp),
+                                        )
+                                    }
+                                }
                             }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                name,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(22.dp))
                 Text(
-                    "Latar pemutar", color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    "Latar kartu", color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 14.sp, fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.10f)).padding(4.dp),
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+                        .padding(4.dp),
                 ) {
-                    listOf("Kabur sampul" to false, "Warna polos" to true).forEach { (label, plain) ->
-                        val selected = GlassCardMode.plainBg == plain
+                    listOf("Sampul" to false, "Foto sendiri" to true).forEach { (label, photo) ->
+                        val selected = (GlassCardMode.photoBg && GlassCardMode.customBg != null) == photo
                         Text(
                             label,
-                            color = if (selected) Color(0xFF14161A) else Color.White.copy(alpha = 0.85f),
+                            color = if (selected) Color(0xFF14161A) else Color.White.copy(alpha = 0.78f),
                             fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(50))
                                 .background(if (selected) Color.White else Color.Transparent)
                                 .clickable {
-                                    GlassCardMode.plainBg = plain
-                                    prefs.edit().putBoolean("plain_bg", plain).apply()
+                                    if (!photo) {
+                                        GlassCardMode.photoBg = false
+                                        prefs.edit().putBoolean("photo_bg", false).apply()
+                                    } else if (GlassCardMode.customBg != null) {
+                                        GlassCardMode.photoBg = true
+                                        prefs.edit().putBoolean("photo_bg", true).apply()
+                                    } else {
+                                        sheetPicker.launch(
+                                            androidx.activity.result.PickVisualMediaRequest(
+                                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                                            )
+                                        )
+                                    }
                                 }
-                                .padding(vertical = 9.dp)
-                                .wrapContentWidth(Alignment.CenterHorizontally),
+                                .padding(vertical = 9.dp),
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    if (GlassCardMode.plainBg) "Latar gradasi warna sampul, tanpa gambar."
-                    else "Warna sampul yang diburamkan memenuhi layar.",
-                    color = Color.White.copy(alpha = 0.55f), fontSize = 11.5.sp,
-                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SheetActionPill("Ganti foto") {
+                        sheetPicker.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                            )
+                        )
+                    }
+                    if (GlassCardMode.customBg != null) SheetActionPill("Hapus foto") {
+                        GlassCardMode.customBg = null
+                        GlassCardMode.photoBg = false
+                        prefs.edit().remove("bg").putBoolean("photo_bg", false).apply()
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                SheetToggleRow("Efek kedalaman", GlassCardMode.depth) { value ->
+                    GlassCardMode.depth = value
+                    prefs.edit().putBoolean("depth", value).apply()
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                SheetToggleRow("Gerak 3D", GlassCardMode.motion) { value ->
+                    GlassCardMode.motion = value
+                    prefs.edit().putBoolean("motion", value).apply()
+                }
             }
         }
     }
@@ -890,42 +1323,58 @@ fun GlassCardHost() {
         )
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            GlassCardPlayer()
-            // Tombol X keluar: lapisan paling atas (zIndex), area sentuh 48dp,
-            // kaca putih translusen seperti referensi.
-            Box(
-                Modifier.align(Alignment.TopStart).zIndex(10f)
-                    .systemBarsPadding().padding(12.dp)
-                    .size(48.dp)
-                    .shadow(10.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f))
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.24f))
-                    .border(1.dp, Color.White.copy(alpha = 0.50f), RoundedCornerShape(50))
-                    .clickable(onClick = close),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.Close,
-                    contentDescription = "Keluar dari tampilan landscape",
-                    tint = Color.White,
-                    modifier = Modifier.size(23.dp),
-                )
-            }
+            // Tombol X ada di dalam GlassCardPlayer supaya ikut auto-hide
+            // bersama pill/chip; tetap mudah ditekan saat chrome tampil.
+            GlassCardPlayer(onClose = close)
         }
     }
 }
 
-/** Gambar mini tata letak pada pemilih tampilan. */
 @Composable
-private fun LayoutPreview(kind: Int, selected: Boolean) {
-    val frame = Modifier
-        .border(
-            if (selected) 2.dp else 1.dp,
-            if (selected) Color.White else Color.White.copy(alpha = 0.35f),
-            RoundedCornerShape(10.dp),
+private fun SheetActionPill(label: String, onClick: () -> Unit) {
+    Text(
+        label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun SheetToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label, color = Color.White, fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
         )
-        .background(Color(0xFF232833), RoundedCornerShape(10.dp))
-        .padding(6.dp)
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF2ECC71),
+                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
+                uncheckedTrackColor = Color.White.copy(alpha = 0.18f),
+                uncheckedBorderColor = Color.Transparent,
+            ),
+        )
+    }
+}
+
+/**
+ * Gambar mini tata letak pada pemilih tampilan, mengikuti hasil tukaran:
+ * Klasik = kartu solid kiri (cover+judul+progress+kontrol) + lirik kanan;
+ * Kartu Kaca = table kaca kompak kiri + cover tengah + lirik kanan.
+ */
+@Composable
+private fun LayoutPreview(kind: Int) {
     @Composable
     fun block(w: Dp, h: Dp, alpha: Float, radius: Dp = 3.dp) {
         Box(Modifier.size(w, h).background(Color.White.copy(alpha = alpha), RoundedCornerShape(radius)))
@@ -934,51 +1383,67 @@ private fun LayoutPreview(kind: Int, selected: Boolean) {
     fun lyricLines(w: Dp) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             block(w, 4.dp, 0.95f, 50.dp)
-            block(w * 0.8f, 3.dp, 0.45f, 50.dp)
-            block(w * 0.65f, 3.dp, 0.45f, 50.dp)
+            block(w * 0.78f, 3.dp, 0.42f, 50.dp)
+            block(w * 0.6f, 3.dp, 0.42f, 50.dp)
         }
     }
-    when (kind) {
-        0 -> Column(
-            frame.size(width = 52.dp, height = 84.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            block(34.dp, 34.dp, 0.9f, 6.dp)
-            lyricLines(34.dp)
-            block(12.dp, 12.dp, 1f, 50.dp)
-        }
-        1 -> Row(
-            frame.size(width = 92.dp, height = 58.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                block(16.dp, 3.dp, 0.9f, 50.dp)
-                block(16.dp, 2.dp, 0.5f, 50.dp)
-                block(9.dp, 9.dp, 1f, 50.dp)
-            }
-            block(30.dp, 30.dp, 0.9f, 5.dp)
-            lyricLines(24.dp)
-        }
-        else -> Row(
-            frame.size(width = 92.dp, height = 58.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                Modifier.clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.20f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-                    .padding(4.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        when (kind) {
+            0 -> Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                block(20.dp, 20.dp, 0.9f, 4.dp)
-                block(18.dp, 2.dp, 0.7f, 50.dp)
-                block(8.dp, 8.dp, 1f, 50.dp)
+                block(30.dp, 30.dp, 0.92f, 7.dp)
+                lyricLines(30.dp)
+                block(11.dp, 11.dp, 1f, 50.dp)
             }
-            lyricLines(38.dp)
+            1 -> Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                        .padding(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    block(24.dp, 24.dp, 0.92f, 5.dp)
+                    block(22.dp, 3.dp, 0.75f, 50.dp)
+                    block(22.dp, 2.dp, 0.40f, 50.dp)
+                    block(9.dp, 9.dp, 1f, 50.dp)
+                }
+                lyricLines(34.dp)
+            }
+            else -> Row(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.34f),
+                                    Color.White.copy(alpha = 0.12f),
+                                )
+                            )
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 5.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    block(18.dp, 3.dp, 0.90f, 50.dp)
+                    block(14.dp, 2.dp, 0.50f, 50.dp)
+                    block(9.dp, 9.dp, 1f, 50.dp)
+                    block(18.dp, 2.dp, 0.55f, 50.dp)
+                    block(18.dp, 2.dp, 0.35f, 50.dp)
+                }
+                block(30.dp, 30.dp, 0.92f, 7.dp)
+                lyricLines(28.dp)
+            }
         }
     }
 }

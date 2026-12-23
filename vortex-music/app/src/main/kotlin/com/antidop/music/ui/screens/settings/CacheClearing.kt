@@ -189,7 +189,15 @@ internal suspend fun clearImageCache(context: Context): CacheClearResult =
         val loader = context.imageLoader
         if (runCatching { loader.diskCache?.clear() }.isFailure) failures++
         if (runCatching { loader.memoryCache?.clear() }.isFailure) failures++
-        if (runCatching { CanvasArtRepository.clearCache(context) }.isFailure) failures++
+        // clearCache() adalah suspend fun, jadi tidak bisa dibungkus runCatching
+        // (lambda-nya non-suspend); pakai try/catch biasa.
+        try {
+            CanvasArtRepository.clearCache(context)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            failures++
+        }
         delay(200)
         CacheClearResult(before, imageCacheSizeBytes(context), failures)
     }

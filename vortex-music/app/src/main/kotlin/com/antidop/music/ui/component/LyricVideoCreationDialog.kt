@@ -4,9 +4,13 @@
 
 package com.antidop.music.ui.component
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.BorderStroke
@@ -15,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,11 +72,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,6 +121,13 @@ import com.antidop.music.lyricvideo.LyricVideoRenderer
 import com.antidop.music.lyricvideo.LyricVideoShareUtils
 import com.antidop.music.lyricvideo.QrBarcodeGenerator
 import com.antidop.music.models.MediaMetadata
+import com.antidop.music.tools.AudioSegment
+import com.antidop.music.tools.LyricTiming
+import com.antidop.music.tools.MotionAssets
+import com.antidop.music.tools.MotionExporter
+import com.antidop.music.tools.MotionPainter
+import com.antidop.music.tools.MotionParams
+import com.antidop.music.tools.MotionStyle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -215,6 +230,101 @@ fun LyricVideoCreationDialog(
     var waveAmplitudePercent by rememberPreference(VideoLyricsWaveAmplitudePercentKey, defaultValue = 100)
     var waveSpeedPercent by rememberPreference(VideoLyricsWaveSpeedPercentKey, defaultValue = 100)
 
+    // --- Opsi Code Studio, kini inline di sheet yang sama saat gaya LyricsCode dipilih ---
+    // Dulu state ini hidup di halaman terpisah MotionPosterScreen (codeOnly = true) yang dibuka
+    // dari sheet; sekarang panelnya expand di dalam sheet dan Mulai Render menjalankan render
+    // yang sama persis (MotionExporter + MotionParams style CODE) dengan opsi di bawah ini.
+    // Mulai/Durasi/Rentang memakai startTimeSec/endTimeSec yang sama dengan gaya lain.
+    var codeWideRatio by remember { mutableStateOf(true) }
+    var codeTheme by remember { mutableStateOf(0) }
+    var codeKeySound by remember { mutableStateOf(true) }
+    var codeTitle by remember { mutableStateOf(mediaMetadata.title) }
+    var codeArtist by remember { mutableStateOf(artistNames) }
+    var codeMediaId by remember { mutableStateOf<String?>(mediaMetadata.id) }
+    var codeAudioUri by remember { mutableStateOf<Uri?>(null) }
+    var codeCover by remember { mutableStateOf<Bitmap?>(null) }
+    var codeLyrics by remember {
+        mutableStateOf(
+            (lyrics ?: emptyList())
+                .filter { it.text.isNotBlank() && !it.isInstrumental }
+                .map { it.time to it.text }
+        )
+    }
+    var codeTotalMs by remember { mutableLongStateOf(songDurationSec.toLong() * 1000L) }
+    var codeHd by remember { mutableStateOf(true) }
+    var codeStatus by remember { mutableStateOf<String?>(null) }
+    var codeShowSongSearch by remember { mutableStateOf(false) }
+    var codeSongQuery by remember { mutableStateOf("") }
+    var codeSongSearching by remember { mutableStateOf(false) }
+    var codeSongResults by remember {
+        mutableStateOf<List<com.antidop.innertube.models.SongItem>>(emptyList())
+    }
+
+    // Terapkan rentang klip Code Studio ke start/end bersama, selalu di dalam durasi lagu terpilih.
+    fun codeApplyRange(newStartSec: Float, newDurSec: Float) {
+        val totalSecF = (codeTotalMs / 1000f).coerceAtLeast(1f)
+        val dur = newDurSec.coerceIn(1f, totalSecF)
+        val start = newStartSec.coerceIn(0f, (totalSecF - dur).coerceAtLeast(0f))
+        startTimeSec = start
+        endTimeSec = start + dur
+    }
+
+    // Ganti lagu dari file HP (sama seperti tombol "File HP" di halaman Code Studio lama).
+    val codeAudioPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                codeAudioUri = uri
+                codeMediaId = null
+                val meta = withContext(Dispatchers.IO) {
+                    try {
+                        val retriever = android.media.MediaMetadataRetriever()
+                        retriever.setDataSource(context, uri)
+                        val fileTitle = retriever.extractMetadata(
+                            android.media.MediaMetadataRetriever.METADATA_KEY_TITLE
+                        )
+                        val fileArtist = retriever.extractMetadata(
+                            android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST
+                        )
+                        val embedded = retriever.embeddedPicture?.let { picture ->
+                            BitmapFactory.decodeByteArray(picture, 0, picture.size)
+                        }
+                        retriever.release()
+                        Triple(fileTitle, fileArtist, embedded)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                meta?.first?.let { codeTitle = it }
+                meta?.second?.let { codeArtist = it }
+                if (meta != null) codeCover = meta.third
+                val durationMs = AudioSegment.durationMs(context, uri)
+                if (durationMs > 0L) {
+                    val keepDurSec = (endTimeSec - startTimeSec).coerceAtLeast(3f)
+                    codeTotalMs = durationMs
+                    codeApplyRange(0f, keepDurSec)
+                }
+            }
+        }
+    }
+
+    // Setelah "Ganti lagu" rentang bisa melebihi durasi lagu asal; jepit lagi saat pindah
+    // ke gaya lain agar RangeSlider & render gaya lain tetap memakai rentang yang valid.
+    LaunchedEffect(cardStyle) {
+        if (cardStyle != VideoLyricsCardStyle.LYRICS_CODE) {
+            val maxSec = songDurationSec.toFloat()
+            if (endTimeSec > maxSec || startTimeSec >= maxSec) {
+                val dur = (endTimeSec - startTimeSec)
+                    .coerceIn(minOf(3f, maxSec), maxSec)
+                startTimeSec = startTimeSec.coerceIn(0f, (maxSec - dur).coerceAtLeast(0f))
+                endTimeSec = startTimeSec + dur
+            }
+        }
+    }
+
     // Live 16:9 canvas preview state
     var coverBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val caseBitmap = remember {
@@ -282,7 +392,9 @@ fun LyricVideoCreationDialog(
     // Real-audio sub-bass amplitudes pre-analyzed for 100% bass-accurate live preview
     var previewAmplitudes by remember { mutableStateOf<FloatArray?>(null) }
 
-    LaunchedEffect(mediaMetadata.id, effectiveClipStartMs, effectiveClipDurationMs, activeAudioStyle, activeEqTag) {
+    LaunchedEffect(mediaMetadata.id, effectiveClipStartMs, effectiveClipDurationMs, activeAudioStyle, activeEqTag, cardStyle) {
+        // Pratinjau LyricsCode digambar MotionPainter (render Code Studio), bukan amplitudo ini.
+        if (cardStyle == VideoLyricsCardStyle.LYRICS_CODE) return@LaunchedEffect
         val startMs = effectiveClipStartMs
         val durMs = effectiveClipDurationMs
         previewRenderer.clipStartTimeMs = startMs
@@ -372,6 +484,13 @@ fun LyricVideoCreationDialog(
     fun formatTime(sec: Float): String {
         val totalSec = sec.toInt().coerceAtLeast(0)
         return "%02d:%02d".format(totalSec / 60, totalSec % 60)
+    }
+
+    // Sampul untuk pratinjau/render LyricsCode: sampul lagu asal hanya selama lagu belum diganti.
+    val codeEffectiveCover = if (codeMediaId == mediaMetadata.id && codeAudioUri == null) {
+        codeCover ?: coverBitmap
+    } else {
+        codeCover
     }
 
     Dialog(
@@ -1033,7 +1152,16 @@ fun LyricVideoCreationDialog(
                                         VideoLyricsCardStyle.KINETIC -> "Kinetic Typography"
                                     }
                                     val renderStyleSummary = when (cardStyle) {
-                                        VideoLyricsCardStyle.LYRICS_CODE -> "LyricsCode Style • Dark IDE Neon"
+                                        VideoLyricsCardStyle.LYRICS_CODE -> "LyricsCode • " + when {
+                                            codeTheme == 0 -> "Neon Code Cyber"
+                                            codeTheme == 1 -> "Neon Code Warm"
+                                            codeTheme == 2 -> "Pastel Light"
+                                            codeTheme == 3 -> "Dark Neon Glow"
+                                            codeTheme == MotionParams.AMBER_CODE_3D -> "Code 3D Amber Gold"
+                                            codeTheme == MotionParams.ANTIDOP_CYAN_3D -> "Code 3D Antidop Cyan"
+                                            codeTheme == MotionParams.SAKURA_SYNTH_3D -> "Code 3D Sakura Synth"
+                                            else -> "JS Live Typing"
+                                        } + if (codeWideRatio) " • 16:9" else " • 9:16"
                                         VideoLyricsCardStyle.CYBER_ORBIT -> "Cyber Orbit HUD • 3D Grid & RGB Glitch"
                                         VideoLyricsCardStyle.GOOGLE_LYRICS,
                                         VideoLyricsCardStyle.TERMINAL_V2,
@@ -1096,7 +1224,13 @@ fun LyricVideoCreationDialog(
                             Spacer(Modifier.height(12.dp))
 
                             Text(
-                                text = "Merender video 720p HD secara lokal di perangkat Anda. Mohon tunggu sebentar...",
+                                text = if (cardStyle == VideoLyricsCardStyle.LYRICS_CODE) {
+                                    "Merender LyricsCode ${if (codeHd) "1080p" else "720p"} " +
+                                        "${if (codeWideRatio) "16:9" else "9:16"} secara lokal di " +
+                                        "perangkat Anda. Jangan tutup aplikasi."
+                                } else {
+                                    "Merender video 720p HD secara lokal di perangkat Anda. Mohon tunggu sebentar..."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -1112,7 +1246,26 @@ fun LyricVideoCreationDialog(
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // 1. Live 16:9 Interactive Canvas Preview
+                            // 1. Live Interactive Canvas Preview.
+                            // LyricsCode memakai pratinjau Code Studio (MotionPainter) agar rasio,
+                            // tema, varian, judul/artis, dan rentang lirik terlihat apa adanya;
+                            // gaya lain tetap pratinjau 16:9 yang lama.
+                            if (cardStyle == VideoLyricsCardStyle.LYRICS_CODE) {
+                                CodeStudioInlinePreview(
+                                    wideRatio = codeWideRatio,
+                                    codeTheme = codeTheme,
+                                    keySound = codeKeySound,
+                                    title = codeTitle,
+                                    artist = codeArtist,
+                                    lyrics = codeLyrics,
+                                    cover = codeEffectiveCover,
+                                    startMs = (startTimeSec * 1000f).toLong().coerceAtLeast(0L),
+                                    durMs = ((endTimeSec - startTimeSec) * 1000f).toLong()
+                                        .coerceAtLeast(1000L),
+                                    totalMs = codeTotalMs,
+                                    previewTimeMs = previewClockMs
+                                )
+                            } else {
                             LyricVideoLivePreview(
                                 renderer = previewRenderer,
                                 cardStyle = cardStyle,
@@ -1152,6 +1305,7 @@ fun LyricVideoCreationDialog(
                                     }
                                 }
                             )
+                            }
 
                             // 2. Gaya Tampilan & Efek Animasi Video
                             Column(
@@ -1290,7 +1444,7 @@ fun LyricVideoCreationDialog(
                                                 }
                                             }
                                             Text(
-                                                text = "Editor kode gelap • Kursor merah & kamera halus",
+                                                text = "Code Studio (JS Live Typing) • opsi tampil di sheet ini",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (isLyricsCodeSelected) {
                                                     Color(0xFF9AA3B5)
@@ -1317,6 +1471,509 @@ fun LyricVideoCreationDialog(
                                                 color = Color(0xFFF5B041),
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                             )
+                                        }
+                                    }
+                                }
+
+                                // Opsi Code Studio expand inline di sheet ini (bukan halaman/dialog
+                                // terpisah). Semua state di panel ini diteruskan ke render yang sama
+                                // seperti halaman Code Studio lama saat Mulai Render ditekan.
+                                if (isLyricsCodeSelected) {
+                                    val isCode3D = codeTheme == MotionParams.AMBER_CODE_3D ||
+                                        codeTheme == MotionParams.ANTIDOP_CYAN_3D ||
+                                        codeTheme == MotionParams.SAKURA_SYNTH_3D
+                                    val codeDurSecF = (endTimeSec - startTimeSec).coerceAtLeast(1f)
+                                    val codeMaxStartSec = ((codeTotalMs / 1000f) - codeDurSecF)
+                                        .coerceAtLeast(0.1f)
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                            .copy(alpha = 0.45f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            Color(0xFFFF2942).copy(alpha = 0.35f)
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "Opsi Code Studio",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+
+                                            // Ganti lagu: cari di Antidop Musik (inline) atau file HP.
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(
+                                                    rememberScrollState()
+                                                ),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                CodeOptionChip(
+                                                    label = if (codeAudioUri == null &&
+                                                        codeMediaId == null
+                                                    ) {
+                                                        "Pilih lagu"
+                                                    } else {
+                                                        "Ganti lagu"
+                                                    },
+                                                    selected = codeShowSongSearch,
+                                                    onClick = {
+                                                        codeShowSongSearch = !codeShowSongSearch
+                                                    }
+                                                )
+                                                CodeOptionChip(
+                                                    label = "File HP",
+                                                    selected = false,
+                                                    onClick = { codeAudioPicker.launch("audio/*") }
+                                                )
+                                            }
+                                            if (codeShowSongSearch) {
+                                                Column(
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .background(
+                                                                    MaterialTheme.colorScheme.surface
+                                                                )
+                                                                .border(
+                                                                    1.dp,
+                                                                    MaterialTheme.colorScheme
+                                                                        .outlineVariant
+                                                                        .copy(alpha = 0.5f),
+                                                                    RoundedCornerShape(12.dp)
+                                                                )
+                                                                .padding(
+                                                                    horizontal = 12.dp,
+                                                                    vertical = 10.dp
+                                                                )
+                                                        ) {
+                                                            if (codeSongQuery.isEmpty()) {
+                                                                Text(
+                                                                    text = "Ketik judul / artis...",
+                                                                    style = MaterialTheme.typography
+                                                                        .bodyMedium,
+                                                                    color = MaterialTheme.colorScheme
+                                                                        .onSurfaceVariant
+                                                                )
+                                                            }
+                                                            BasicTextField(
+                                                                value = codeSongQuery,
+                                                                onValueChange = { codeSongQuery = it },
+                                                                singleLine = true,
+                                                                textStyle = TextStyle(
+                                                                    color = MaterialTheme.colorScheme
+                                                                        .onSurface,
+                                                                    fontSize = 14.sp
+                                                                ),
+                                                                cursorBrush = SolidColor(
+                                                                    MaterialTheme.colorScheme.primary
+                                                                ),
+                                                                modifier = Modifier.fillMaxWidth()
+                                                            )
+                                                        }
+                                                        CodeOptionChip(
+                                                            label = if (codeSongSearching) {
+                                                                "..."
+                                                            } else {
+                                                                "Cari"
+                                                            },
+                                                            selected = true,
+                                                            onClick = {
+                                                                val query = codeSongQuery.trim()
+                                                                if (query.isNotEmpty() &&
+                                                                    !codeSongSearching
+                                                                ) {
+                                                                    codeSongSearching = true
+                                                                    scope.launch {
+                                                                        codeSongResults = try {
+                                                                            withContext(Dispatchers.IO) {
+                                                                                com.antidop.innertube.YouTube
+                                                                                    .search(
+                                                                                        query,
+                                                                                        com.antidop.innertube
+                                                                                            .YouTube.SearchFilter
+                                                                                            .FILTER_SONG
+                                                                                    )
+                                                                                    .getOrNull()?.items
+                                                                                    ?.filterIsInstance<
+                                                                                        com.antidop.innertube
+                                                                                            .models.SongItem
+                                                                                        >()
+                                                                                    .orEmpty()
+                                                                            }
+                                                                        } catch (ce: CancellationException) {
+                                                                            throw ce
+                                                                        } catch (_: Exception) {
+                                                                            emptyList()
+                                                                        }
+                                                                        codeSongSearching = false
+                                                                    }
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                    codeSongResults.take(8).forEach { item ->
+                                                        val artName = item.artists
+                                                            .joinToString(", ") { it.name }
+                                                            .ifBlank { "Artis" }
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .background(
+                                                                    MaterialTheme.colorScheme.surface
+                                                                        .copy(alpha = 0.8f)
+                                                                )
+                                                                .clickable {
+                                                                    val keepDurSec =
+                                                                        (endTimeSec - startTimeSec)
+                                                                            .coerceAtLeast(3f)
+                                                                    codeMediaId = item.id
+                                                                    codeAudioUri = null
+                                                                    codeTitle = item.title
+                                                                    codeArtist = artName
+                                                                    codeCover = null
+                                                                    codeTotalMs =
+                                                                        ((item.duration ?: 180)
+                                                                            .toLong() * 1000L)
+                                                                            .coerceAtLeast(30_000L)
+                                                                    codeApplyRange(0f, keepDurSec)
+                                                                    codeShowSongSearch = false
+                                                                    codeStatus =
+                                                                        "Memuat sampul & lirik tersinkron…"
+                                                                    scope.launch {
+                                                                        val thumb = item.thumbnail
+                                                                        if (thumb.isNotBlank()) {
+                                                                            val fetchedCover = try {
+                                                                                withContext(Dispatchers.IO) {
+                                                                                    java.net.URL(thumb)
+                                                                                        .openStream()
+                                                                                        .use { stream ->
+                                                                                            BitmapFactory
+                                                                                                .decodeStream(stream)
+                                                                                        }
+                                                                                }
+                                                                            } catch (ce: CancellationException) {
+                                                                                throw ce
+                                                                            } catch (_: Exception) {
+                                                                                null
+                                                                            }
+                                                                            if (fetchedCover != null) {
+                                                                                codeCover = fetchedCover
+                                                                            }
+                                                                        }
+                                                                        val fetchedLyrics = try {
+                                                                            withContext(Dispatchers.IO) {
+                                                                                val raw = com.antidop.music
+                                                                                    .lyrics
+                                                                                    .LrcLibLyricsProvider
+                                                                                    .getLyrics(
+                                                                                        item.id,
+                                                                                        item.title,
+                                                                                        artName,
+                                                                                        item.duration ?: 180,
+                                                                                        null
+                                                                                    )
+                                                                                    .getOrNull().orEmpty()
+                                                                                com.antidop.music.lyrics
+                                                                                    .LyricsUtils
+                                                                                    .parseLyrics(raw)
+                                                                                    .filter {
+                                                                                        it.text.isNotBlank() &&
+                                                                                            !it.isInstrumental
+                                                                                    }
+                                                                                    .map { it.time to it.text }
+                                                                            }
+                                                                        } catch (ce: CancellationException) {
+                                                                            throw ce
+                                                                        } catch (_: Exception) {
+                                                                            emptyList()
+                                                                        }
+                                                                        codeLyrics = fetchedLyrics
+                                                                        codeStatus =
+                                                                            if (fetchedLyrics.isNotEmpty()) {
+                                                                                "Lagu & ${fetchedLyrics.size} baris lirik siap!"
+                                                                            } else {
+                                                                                "Lagu siap (lirik tersinkron tidak ditemukan)."
+                                                                            }
+                                                                    }
+                                                                }
+                                                                .padding(
+                                                                    horizontal = 10.dp,
+                                                                    vertical = 8.dp
+                                                                )
+                                                        ) {
+                                                            Text(
+                                                                text = item.title,
+                                                                style = MaterialTheme.typography
+                                                                    .bodyMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme
+                                                                    .onSurface,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = artName,
+                                                                style = MaterialTheme.typography
+                                                                    .bodySmall,
+                                                                color = MaterialTheme.colorScheme
+                                                                    .onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Rasio + tema + suara ketik (sama seperti Code Studio lama).
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(
+                                                    rememberScrollState()
+                                                ),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                CodeOptionChip(
+                                                    "16:9 Layar Lebar", codeWideRatio
+                                                ) { codeWideRatio = true }
+                                                CodeOptionChip(
+                                                    "9:16 Vertikal", !codeWideRatio
+                                                ) { codeWideRatio = false }
+                                                CodeOptionChip(
+                                                    "Neon Code", codeTheme <= 1
+                                                ) { if (codeTheme > 1) codeTheme = 0 }
+                                                CodeOptionChip(
+                                                    "Pastel Light", codeTheme == 2
+                                                ) { codeTheme = 2 }
+                                                CodeOptionChip(
+                                                    "Dark Neon Glow", codeTheme == 3
+                                                ) { codeTheme = 3 }
+                                                CodeOptionChip("Code 3D", isCode3D) {
+                                                    if (!isCode3D) {
+                                                        codeTheme = MotionParams.AMBER_CODE_3D
+                                                    }
+                                                }
+                                                CodeOptionChip(
+                                                    "JS Live Typing",
+                                                    codeTheme == MotionParams.JS_LIVE_TYPING
+                                                ) {
+                                                    codeTheme = MotionParams.JS_LIVE_TYPING
+                                                    codeWideRatio = false
+                                                }
+                                                CodeOptionChip(
+                                                    if (codeKeySound) {
+                                                        "Suara Ketik: ON"
+                                                    } else {
+                                                        "Suara Ketik: OFF"
+                                                    },
+                                                    codeKeySound
+                                                ) { codeKeySound = !codeKeySound }
+                                            }
+                                            if (codeTheme <= 1) {
+                                                Row(
+                                                    modifier = Modifier.horizontalScroll(
+                                                        rememberScrollState()
+                                                    ),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    CodeOptionChip(
+                                                        "Varian: Cyber", codeTheme == 0
+                                                    ) { codeTheme = 0 }
+                                                    CodeOptionChip(
+                                                        "Varian: Warm", codeTheme == 1
+                                                    ) { codeTheme = 1 }
+                                                }
+                                            }
+                                            if (isCode3D) {
+                                                Row(
+                                                    modifier = Modifier.horizontalScroll(
+                                                        rememberScrollState()
+                                                    ),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    CodeOptionChip(
+                                                        "Amber Gold",
+                                                        codeTheme == MotionParams.AMBER_CODE_3D
+                                                    ) { codeTheme = MotionParams.AMBER_CODE_3D }
+                                                    CodeOptionChip(
+                                                        "Antidop Cyan",
+                                                        codeTheme == MotionParams.ANTIDOP_CYAN_3D
+                                                    ) { codeTheme = MotionParams.ANTIDOP_CYAN_3D }
+                                                    CodeOptionChip(
+                                                        "Sakura Synth",
+                                                        codeTheme == MotionParams.SAKURA_SYNTH_3D
+                                                    ) { codeTheme = MotionParams.SAKURA_SYNTH_3D }
+                                                }
+                                            }
+
+                                            CodeOptionField("Judul", codeTitle) { codeTitle = it }
+                                            CodeOptionField("Artis", codeArtist) { codeArtist = it }
+
+                                            // Pilih Rentang Lirik (Mulai → Sampai) per baris lirik.
+                                            if (codeLyrics.isNotEmpty()) {
+                                                val startIdx = codeLyrics.indexOfLast {
+                                                    it.first <= (startTimeSec * 1000f).toLong() + 300L
+                                                }.coerceAtLeast(0)
+                                                val endIdx = codeLyrics.indexOfLast {
+                                                    it.first <= (endTimeSec * 1000f).toLong()
+                                                }.coerceAtLeast(startIdx)
+                                                Column(
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Pilih Rentang Lirik (Mulai → Sampai)",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        CodeOptionChip("◀", false) {
+                                                            val prev = (startIdx - 1).coerceAtLeast(0)
+                                                            codeApplyRange(
+                                                                codeLyrics[prev].first / 1000f,
+                                                                codeDurSecF
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = "Mulai #${startIdx + 1}: " +
+                                                                codeLyrics[startIdx].second.take(28),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        CodeOptionChip("▶", false) {
+                                                            val next = (startIdx + 1)
+                                                                .coerceAtMost(codeLyrics.lastIndex)
+                                                            codeApplyRange(
+                                                                codeLyrics[next].first / 1000f,
+                                                                codeDurSecF
+                                                            )
+                                                        }
+                                                    }
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        CodeOptionChip("◀", false) {
+                                                            val prev = (endIdx - 1)
+                                                                .coerceAtLeast(startIdx)
+                                                            val targetEndSec =
+                                                                (codeLyrics.getOrNull(prev + 1)?.first
+                                                                    ?: (codeLyrics[prev].first + 3500L)) / 1000f
+                                                            codeApplyRange(
+                                                                startTimeSec,
+                                                                (targetEndSec - startTimeSec)
+                                                                    .coerceIn(4f, 60f)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = "Sampai #${endIdx + 1}: " +
+                                                                codeLyrics[endIdx].second.take(28),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme
+                                                                .onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        CodeOptionChip("▶", false) {
+                                                            val next = (endIdx + 1)
+                                                                .coerceAtMost(codeLyrics.lastIndex)
+                                                            val targetEndSec =
+                                                                (codeLyrics.getOrNull(next + 1)?.first
+                                                                    ?: (codeLyrics[next].first + 3500L)) / 1000f
+                                                            codeApplyRange(
+                                                                startTimeSec,
+                                                                (targetEndSec - startTimeSec)
+                                                                    .coerceIn(4f, 60f)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            CodeOptionSlider(
+                                                label = "Mulai",
+                                                value = startTimeSec,
+                                                min = 0f,
+                                                max = codeMaxStartSec,
+                                                shown = "${startTimeSec.toInt()} dtk"
+                                            ) { codeApplyRange(it, codeDurSecF) }
+                                            CodeOptionSlider(
+                                                label = "Durasi",
+                                                value = codeDurSecF,
+                                                min = 3f,
+                                                max = (codeTotalMs / 1000f).coerceAtLeast(4f),
+                                                shown = "${codeDurSecF.toInt()} dtk"
+                                            ) { codeApplyRange(startTimeSec, it) }
+
+                                            // Kualitas render.
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Kualitas render",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    CodeOptionChip("Cepat 720p", !codeHd) {
+                                                        codeHd = false
+                                                    }
+                                                    CodeOptionChip("HD 1080p", codeHd) {
+                                                        codeHd = true
+                                                    }
+                                                }
+                                                Text(
+                                                    text = if (codeHd) {
+                                                        "HD: lebih tajam, kira-kira 2–4 menit " +
+                                                            "(tergantung HP). Jangan tutup aplikasi."
+                                                    } else {
+                                                        "Cepat: kira-kira 1–2 menit. " +
+                                                            "Jangan tutup aplikasi saat merender."
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            codeStatus?.let { statusText ->
+                                                Text(
+                                                    text = statusText,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (codeAudioUri == null && codeMediaId == null) {
+                                                Text(
+                                                    text = "Tanpa lagu: video dibuat bisu.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1459,8 +2116,10 @@ fun LyricVideoCreationDialog(
                                     )
                                 }
 
-                                // Studio lengkap (pratinjau + semua opsi) dibuka di atas dialog ini; dialog tetap terbuka di bawahnya
-                                val openStudioEditor: (Boolean) -> Unit = { codeOnly ->
+                                // Poster Bergerak tetap membuka studio lengkapnya di atas dialog ini.
+                                // Code Studio TIDAK lagi dibuka dari sheet: opsinya expand inline
+                                // di bawah kartu LyricsCode Style di atas.
+                                val openPosterEditor: () -> Unit = {
                                     val parsedLyr = (lyrics ?: emptyList())
                                         .filter { it.text.isNotBlank() && !it.isInstrumental }
                                         .map { it.time to it.text }
@@ -1474,7 +2133,7 @@ fun LyricVideoCreationDialog(
                                             durationMs = (mediaMetadata.duration.toLong() * 1000L).takeIf { it > 0 } ?: 180_000L,
                                             startSec = startTimeSec,
                                             durSec = (endTimeSec - startTimeSec).coerceAtLeast(3f),
-                                            codeOnly = codeOnly,
+                                            codeOnly = false,
                                         )
                                     )
                                 }
@@ -1482,13 +2141,7 @@ fun LyricVideoCreationDialog(
                                     title = "Poster Bergerak",
                                     subtitle = "Poster kaca & sinema \u2022 pratinjau dan ekspor lengkap",
                                     badge = "MOTION",
-                                    onClick = { openStudioEditor(false) }
-                                )
-                                StudioLaunchRow(
-                                    title = "Code Studio (JS Live Typing)",
-                                    subtitle = "Lirik ketik kode \u2022 suara ketikan & audio asli",
-                                    badge = "js()",
-                                    onClick = { openStudioEditor(true) }
+                                    onClick = { openPosterEditor() }
                                 )
 
                                 Spacer(Modifier.height(2.dp))
@@ -1778,7 +2431,11 @@ fun LyricVideoCreationDialog(
                                 }
                             }
 
-                            // 3. Durasi & Rentang Waktu Klip
+                            // 3. Durasi & Rentang Waktu Klip.
+                            // Untuk LyricsCode, Mulai/Durasi/Rentang Lirik ada di panel Code Studio
+                            // inline di atas (state start/end yang sama), jadi seksi ini disembunyikan
+                            // agar tidak dobel dan tidak terikat durasi lagu asal setelah Ganti lagu.
+                            if (cardStyle != VideoLyricsCardStyle.LYRICS_CODE) {
                             val selDurationSec = (endTimeSec - startTimeSec).toInt().coerceAtLeast(1)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1975,6 +2632,7 @@ fun LyricVideoCreationDialog(
                                     }
                                 }
                             }
+                            }
 
                             // 4. Error message (if any)
                             if (errorMessage != null) {
@@ -2035,6 +2693,131 @@ fun LyricVideoCreationDialog(
                                         playerConnection?.player?.pause()
                                         isAudioPreviewPlaying = false
                                     }
+                                    if (cardStyle == VideoLyricsCardStyle.LYRICS_CODE) {
+                                        // Render Code Studio yang sama seperti halaman lama
+                                        // (MotionExporter), dengan semua opsi dari panel inline.
+                                        isGenerating = true
+                                        errorMessage = null
+                                        currentStage = "Menyiapkan render LyricsCode…"
+                                        currentProgress = 0f
+                                        codeStatus = null
+                                        // Snapshot opsi agar tidak berubah selama render berjalan.
+                                        val exportAudioUri = codeAudioUri
+                                        val exportMediaId = codeMediaId
+                                        val exportStartMs = (startTimeSec * 1000f).toLong()
+                                            .coerceAtLeast(0L)
+                                        val exportDurMs = ((endTimeSec - startTimeSec) * 1000f)
+                                            .toLong().coerceAtLeast(1000L)
+                                        val exportTotalMs = codeTotalMs
+                                        val exportWideRatio = codeWideRatio
+                                        val exportHd = codeHd
+                                        val exportTheme = codeTheme
+                                        val exportAssets = MotionAssets(codeEffectiveCover, null)
+                                        val exportParams = MotionParams(
+                                            title = codeTitle.ifBlank { "Judul Lagu" },
+                                            artist = codeArtist.ifBlank { "Artis" },
+                                            style = MotionStyle.CODE,
+                                            keySound = codeKeySound &&
+                                                exportTheme <= MotionParams.JS_LIVE_TYPING,
+                                            codeTheme = exportTheme,
+                                            lyrics = codeLyrics.toList()
+                                        )
+                                        scope.launch {
+                                            try {
+                                                context.dataStore.edit { prefs ->
+                                                    prefs[VideoLyricsCardStyleKey] =
+                                                        VideoLyricsCardStyle.LYRICS_CODE.name
+                                                }
+                                                // Lagu streaming: klip audio lewat resolver yang
+                                                // sama dengan halaman Code Studio lama.
+                                                val clip = if (exportAudioUri == null &&
+                                                    exportMediaId != null
+                                                ) {
+                                                    currentStage = "Menyiapkan audio lagu… " +
+                                                        "(bisa 10–60 dtk kalau lagu belum tersimpan)"
+                                                    try {
+                                                        LyricVideoShareUtils.resolveAudioClip(
+                                                            context = context,
+                                                            mediaId = exportMediaId,
+                                                            startTimeMs = exportStartMs,
+                                                            durationMs = exportDurMs +
+                                                                LyricTiming.EXTRA_MS,
+                                                            downloadCache = downloadCache,
+                                                            playerCache = playerCache
+                                                        )
+                                                    } catch (ce: CancellationException) {
+                                                        throw ce
+                                                    } catch (t: Throwable) {
+                                                        throw Exception(
+                                                            "Audio lagu belum bisa diambil " +
+                                                                "(${t.message ?: "cek koneksi"}). " +
+                                                                "Putar lagunya sebentar lalu coba " +
+                                                                "lagi, atau pilih file lagu."
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                }
+                                                currentStage = "Merender LyricsCode…"
+                                                val exportW = if (exportWideRatio) {
+                                                    if (exportHd) 1920 else 1280
+                                                } else {
+                                                    if (exportHd) 1080 else 720
+                                                }
+                                                val exportH = if (exportWideRatio) {
+                                                    if (exportHd) 1080 else 720
+                                                } else {
+                                                    if (exportHd) 1920 else 1280
+                                                }
+                                                val uri = MotionExporter.export(
+                                                    context,
+                                                    MotionPainter(context),
+                                                    exportAssets,
+                                                    exportParams,
+                                                    exportAudioUri,
+                                                    exportStartMs,
+                                                    exportDurMs,
+                                                    exportTotalMs,
+                                                    w = exportW,
+                                                    h = exportH,
+                                                    audioClip = clip
+                                                ) { progressValue ->
+                                                    mainHandler.post {
+                                                        currentProgress = progressValue
+                                                        currentStage = "Merender LyricsCode " +
+                                                            "${(progressValue * 100).toInt().coerceIn(0, 100)}%…"
+                                                    }
+                                                }
+                                                isGenerating = false
+                                                codeStatus = "Tersimpan di galeri (Movies/Antidop)"
+                                                Toast.makeText(
+                                                    context,
+                                                    "Tersimpan di galeri (Movies/Antidop)",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                context.startActivity(
+                                                    Intent.createChooser(
+                                                        Intent(Intent.ACTION_SEND).apply {
+                                                            type = "video/mp4"
+                                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                                            addFlags(
+                                                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                                            )
+                                                        },
+                                                        "Bagikan video lirik"
+                                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            } catch (ce: CancellationException) {
+                                                isGenerating = false
+                                                throw ce
+                                            } catch (t: Throwable) {
+                                                isGenerating = false
+                                                errorMessage = "Gagal membuat video: " +
+                                                    (t.message ?: t.javaClass.simpleName)
+                                                codeStatus = errorMessage
+                                            }
+                                        }
+                                    } else {
                                     isGenerating = true
                                     errorMessage = null
 
@@ -2106,6 +2889,7 @@ fun LyricVideoCreationDialog(
                                             isGenerating = false
                                             errorMessage = "Gagal membuat video: ${e.message}"
                                         }
+                                    }
                                     }
                                 },
                                 modifier = Modifier
@@ -3033,5 +3817,206 @@ private fun StudioLaunchRow(
                 )
             }
         }
+    }
+}
+
+/**
+ * Pratinjau inline Code Studio di dalam sheet Video Lirik: menggambar frame yang sama
+ * dengan render-nya (MotionPainter + MotionParams style CODE) pada rasio terpilih.
+ */
+@Composable
+private fun CodeStudioInlinePreview(
+    wideRatio: Boolean,
+    codeTheme: Int,
+    keySound: Boolean,
+    title: String,
+    artist: String,
+    lyrics: List<Pair<Long, String>>,
+    cover: Bitmap?,
+    startMs: Long,
+    durMs: Long,
+    totalMs: Long,
+    previewTimeMs: Long
+) {
+    val context = LocalContext.current
+    val painter = remember { MotionPainter(context) }
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = if (wideRatio) 500.dp else 240.dp)
+                .fillMaxWidth()
+                .aspectRatio(if (wideRatio) 16f / 9f else 9f / 16f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.Black)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(16.dp)
+                )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val widthPx = size.width.toInt()
+                val heightPx = size.height.toInt()
+                if (widthPx > 0 && heightPx > 0) {
+                    val params = MotionParams(
+                        title = title.ifBlank { "Judul Lagu" },
+                        artist = artist.ifBlank { "Artis" },
+                        style = MotionStyle.CODE,
+                        keySound = keySound && codeTheme <= MotionParams.JS_LIVE_TYPING,
+                        codeTheme = codeTheme,
+                        lyrics = lyrics
+                    )
+                    val elapsedMs = (previewTimeMs - startMs)
+                        .coerceIn(0L, durMs.coerceAtLeast(1L))
+                        .toFloat()
+                    drawIntoCanvas { canvas ->
+                        painter.draw(
+                            canvas.nativeCanvas,
+                            widthPx,
+                            heightPx,
+                            elapsedMs,
+                            durMs,
+                            startMs,
+                            totalMs,
+                            MotionAssets(cover, null),
+                            params
+                        )
+                    }
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Black.copy(alpha = 0.65f),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f))
+            ) {
+                Text(
+                    text = if (wideRatio) "PRATINJAU 16:9" else "PRATINJAU 9:16",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(50),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = if (selected) {
+            null
+        } else {
+            BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+        }
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun CodeOptionField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit
+) {
+    val foreground = MaterialTheme.colorScheme.onSurface
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = foreground
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    RoundedCornerShape(12.dp)
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = true,
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth(),
+                textStyle = TextStyle(
+                    color = foreground,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun CodeOptionSlider(
+    label: String,
+    value: Float,
+    min: Float,
+    max: Float,
+    shown: String,
+    onChange: (Float) -> Unit
+) {
+    Column {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = shown,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Slider(
+            value = value.coerceIn(min, max),
+            onValueChange = onChange,
+            valueRange = min..max
+        )
     }
 }

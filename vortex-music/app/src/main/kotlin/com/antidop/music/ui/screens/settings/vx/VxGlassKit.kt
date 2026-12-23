@@ -261,22 +261,36 @@ fun VxHoldToDeleteButton(
                 awaitPointerEventScope {
                     while (true) {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val startUptime = down.uptimeMillis
                         val startPosition = down.position
                         var completed = false
                         var movedTooFar = false
-                        val fillJob = scope.launch {
-                            progress.animateTo(
-                                1f,
-                                tween(holdMillis, easing = androidx.compose.animation.core.LinearEasing),
-                            )
-                        }
-                        while (true) {
-                            val event = kotlinx.coroutines.withTimeoutOrNull(50L) {
-                                awaitPointerEvent()
+                        // awaitPointerEventScope adalah @RestrictsSuspension: di dalamnya
+                        // hanya suspend milik scope itu yang boleh dipanggil, jadi
+                        // delay/withTimeoutOrNull/Animatable.snapTo ilegal di sini.
+                        // Timer + animasi isi karena itu jalan di scope.launch (unrestricted);
+                        // loop di bawah hanya menunggu jari diangkat / bergeser keluar.
+                        // Keduanya di main thread, jadi urutan "timer penuh" vs "jari lepas"
+                        // deterministik: yang duluan menang, onConfirmed/hint tidak dobel.
+                        val holdJob = scope.launch {
+                            val fillJob = launch {
+                                progress.animateTo(
+                                    1f,
+                                    tween(holdMillis, easing = androidx.compose.animation.core.LinearEasing),
+                                )
                             }
-                            val change = event?.changes?.firstOrNull { it.id == down.id }
-                            if (change != null) {
+                            delay(holdMillis.toLong())
+                            completed = true
+                            fillJob.cancel()
+                            progress.snapTo(1f)
+                            currentOnConfirmed()
+                            delay(350)
+                            progress.animateTo(0f, tween(220))
+                        }
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: continue
                                 if (!change.pressed) break
                                 if ((change.position - startPosition).getDistance() >
                                     viewConfiguration.touchSlop * 2f
@@ -286,31 +300,23 @@ fun VxHoldToDeleteButton(
                                 }
                                 change.consume()
                             }
-                            if (android.os.SystemClock.uptimeMillis() - startUptime >= holdMillis) {
-                                completed = true
-                                break
-                            }
+                        } finally {
+                            // pointerInput dibatalkan di tengah tahan (mis. enabled
+                            // berubah) tidak boleh tetap mengeksekusi onConfirmed.
+                            if (!completed) holdJob.cancel()
                         }
-                        fillJob.cancel()
-                        if (completed) {
-                            progress.snapTo(1f)
-                            currentOnConfirmed()
-                            scope.launch {
-                                delay(350)
-                                progress.animateTo(0f, tween(220))
-                            }
-                            // Tunggu jari diangkat agar tidak langsung terpicu lagi.
-                            var stillPressed = true
-                            while (stillPressed) {
-                                val event = awaitPointerEvent()
-                                stillPressed = event.changes.any { it.pressed }
-                            }
-                        } else {
+                        if (!completed) {
+                            // Lepas/geser sebelum penuh = batal. Geser keluar tidak
+                            // memicu hint, sama seperti perilaku sebelumnya.
+                            holdJob.cancel()
                             if (!movedTooFar) currentOnReleasedEarly?.invoke()
                             scope.launch {
                                 progress.animateTo(0f, spring(0.45f, Spring.StiffnessMedium))
                             }
                         }
+                        // Bila completed, holdJob dibiarkan menyelesaikan jeda +
+                        // animasi kembali ke 0; loop luar menunggu down berikutnya,
+                        // jadi jari yang masih menekan tidak langsung terpicu lagi.
                     }
                 }
             },
