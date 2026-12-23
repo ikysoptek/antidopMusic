@@ -315,6 +315,19 @@ fun AppModeSwitcherDialog(
                     },
                 )
 
+                val animeContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "Mode Anime",
+                    subtitle = "Katalog anime dan link nonton resmi",
+                    icon = Icons.Rounded.Movie,
+                    selected = false,
+                    accent = Color(0xFFC8A46A),
+                    onClick = {
+                        animeContext.startActivity(android.content.Intent(animeContext, com.antidop.music.AnimeActivity::class.java))
+                        onDismiss()
+                    },
+                )
+
                 val pineContext = androidx.compose.ui.platform.LocalContext.current
                 ModeChoiceCard(
                     title = "PineDrama",
