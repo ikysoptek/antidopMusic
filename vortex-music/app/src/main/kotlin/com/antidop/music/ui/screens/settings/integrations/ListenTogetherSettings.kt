@@ -4,8 +4,6 @@
 
 package com.antidop.music.ui.screens.settings.integrations
 
-import com.antidop.music.ui.screens.settings.SettingsHeader
-
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -808,7 +806,20 @@ fun ListenTogetherSettings(
         Spacer(modifier = Modifier.height(16.dp))
     }
 
-    SettingsHeader(title = stringResource(R.string.listen_together), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.listen_together)) },
+        navigationIcon = {
+            IconButton(
+                onClick = navController::navigateUp,
+                onLongClick = navController::backToMain,
+            ) {
+                Icon(
+                    painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
 }
 
 @Composable

@@ -61,6 +61,8 @@ import com.antidop.music.constants.VisitorDataKey
 import com.antidop.music.constants.YtmSyncKey
 import com.antidop.music.notifications.NewReleaseNotificationScheduler
 import com.antidop.music.ui.component.InfoLabel
+import com.antidop.music.ui.component.PreferenceEntry
+import com.antidop.music.ui.component.SwitchPreference
 import com.antidop.music.ui.component.TextFieldDialog
 import com.antidop.music.utils.Updater
 import com.antidop.music.utils.rememberPreference
@@ -219,7 +221,7 @@ fun AccountSettings(
             )
         }
 
-        CleanPreferenceEntry(
+        PreferenceEntry(
             title = {
                 Text(
                     when {
@@ -244,7 +246,7 @@ fun AccountSettings(
         Spacer(Modifier.height(4.dp))
 
         if (isLoggedIn) {
-            CleanSwitchPreference(
+            SwitchPreference(
                 title = { Text(stringResource(R.string.more_content)) },
                 description = null,
                 icon = { Icon(painterResource(R.drawable.add_circle), null) },
@@ -261,7 +263,7 @@ fun AccountSettings(
   
             Spacer(Modifier.height(4.dp))
 
-            CleanSwitchPreference(
+            SwitchPreference(
                 title = { Text(stringResource(R.string.yt_sync)) },
                 icon = { Icon(painterResource(R.drawable.cached), null) },
                 checked = ytmSync,
@@ -274,7 +276,7 @@ fun AccountSettings(
 
             Spacer(Modifier.height(4.dp))
 
-            CleanSwitchPreference(
+            SwitchPreference(
                 title = { Text(stringResource(R.string.new_release_notifications)) },
                 icon = { Icon(painterResource(R.drawable.notification), null) },
                 checked = newReleaseNotifications,
@@ -300,7 +302,7 @@ fun AccountSettings(
                 .clip(RoundedCornerShape(16.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer)
         ) {
-            CleanPreferenceEntry(
+            PreferenceEntry(
                 title = { Text(stringResource(R.string.integrations)) },
                 icon = { Icon(painterResource(R.drawable.integration), null) },
                 onClick = {
@@ -314,7 +316,7 @@ fun AccountSettings(
 
             Spacer(Modifier.height(4.dp))
 
-            CleanPreferenceEntry(
+            PreferenceEntry(
                 title = { Text(stringResource(R.string.settings)) },
                 icon = {
                     BadgedBox(
@@ -340,7 +342,7 @@ fun AccountSettings(
 
             val cachedUpdate = remember(latestVersionName) { Updater.getCachedUpdateInfo() }
             if (cachedUpdate != null && Updater.isUpdateAvailable(cachedUpdate, Updater.getInstalledVersionCode(context))) {
-                CleanPreferenceEntry(
+                PreferenceEntry(
                     title = {
                         Text(text = stringResource(R.string.new_version_available))
                     },

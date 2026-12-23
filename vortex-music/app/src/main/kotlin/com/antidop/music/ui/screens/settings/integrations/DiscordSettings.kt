@@ -4,12 +4,6 @@
 
 package com.antidop.music.ui.screens.settings.integrations
 
-import com.antidop.music.ui.screens.settings.SettingsHeader
-
-import com.antidop.music.ui.screens.settings.CleanSwitchPreference
-import com.antidop.music.ui.screens.settings.CleanPreferenceEntry
-import com.antidop.music.ui.screens.settings.CleanPreferenceGroupTitle
-
 import android.app.Activity
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
@@ -76,6 +70,9 @@ import com.antidop.music.constants.EnableDiscordRPCKey
 import com.antidop.music.db.entities.Song
 import com.antidop.music.discord.DiscordRpcManager
 import com.antidop.music.ui.component.IconButton
+import com.antidop.music.ui.component.PreferenceEntry
+import com.antidop.music.ui.component.PreferenceGroupTitle
+import com.antidop.music.ui.component.SwitchPreference
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.utils.makeTimeString
 import com.antidop.music.utils.rememberPreference
@@ -210,11 +207,11 @@ fun DiscordSettings(
             }
         }
 
-        CleanPreferenceGroupTitle(
+        PreferenceGroupTitle(
             title = stringResource(R.string.account),
         )
 
-        CleanPreferenceEntry(
+        PreferenceEntry(
             title = {
                 Text(
                     text = accountTitle,
@@ -266,18 +263,18 @@ fun DiscordSettings(
             },
         )
 
-        CleanPreferenceGroupTitle(
+        PreferenceGroupTitle(
             title = stringResource(R.string.options),
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.enable_discord_rpc)) },
             checked = discordRPC,
             onCheckedChange = onDiscordRPCChange,
             isEnabled = isLoggedIn,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.discord_use_details)) },
             description = stringResource(R.string.discord_use_details_description),
             checked = useDetails,
@@ -285,14 +282,27 @@ fun DiscordSettings(
             isEnabled = isLoggedIn && discordRPC,
         )
 
-        CleanPreferenceGroupTitle(
+        PreferenceGroupTitle(
             title = stringResource(R.string.preview),
         )
 
         RichPresence(song, position)
     }
 
-    SettingsHeader(title = stringResource(R.string.discord_integration), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.discord_integration)) },
+        navigationIcon = {
+            IconButton(
+                onClick = navController::navigateUp,
+                onLongClick = navController::backToMain,
+            ) {
+                Icon(
+                    painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
 }
 
 @Composable

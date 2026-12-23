@@ -39,6 +39,8 @@ import com.antidop.music.constants.LyricsRomanizeSerbianKey
 import com.antidop.music.constants.LyricsRomanizeUkrainianKey
 import com.antidop.music.ui.component.ActionPromptDialog
 import com.antidop.music.ui.component.IconButton
+import com.antidop.music.ui.component.PreferenceGroupTitle
+import com.antidop.music.ui.component.SwitchPreference
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.utils.rememberPreference
 
@@ -71,94 +73,94 @@ fun RomanizationSettings(
             .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
             .verticalScroll(rememberScrollState()),
     ) {
-        CleanPreferenceGroupTitle(title = stringResource(R.string.general))
+        PreferenceGroupTitle(title = stringResource(R.string.general))
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_as_main)) },
             icon = { Icon(painterResource(R.drawable.lyrics), null) },
             checked = lyricsRomanizeAsMain,
             onCheckedChange = onLyricsRomanizeAsMainChange,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_japanese)) },
             icon = { Icon(painterResource(R.drawable.language_japanese_latin), null) },
             checked = lyricsRomanizeJapanese,
             onCheckedChange = onLyricsRomanizeJapaneseChange,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_korean)) },
             icon = { Icon(painterResource(R.drawable.language_korean_latin), null) },
             checked = lyricsRomanizeKorean,
             onCheckedChange = onLyricsRomanizeKoreanChange,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_chinese)) },
             icon = { Icon(painterResource(R.drawable.language), null) },
             checked = lyricsRomanizeChinese,
             onCheckedChange = onLyricsRomanizeChineseChange,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_hindi)) },
             icon = { Icon(painterResource(R.drawable.language), null) },
             checked = lyricsRomanizeHindi,
             onCheckedChange = onLyricsRomanizeHindiChange,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_punjabi)) },
             icon = { Icon(painterResource(R.drawable.language), null) },
             checked = lyricsRomanizePunjabi,
             onCheckedChange = onLyricsRomanizePunjabiChange,
         )
 
-        CleanPreferenceGroupTitle(title = stringResource(R.string.lyrics_romanization_cyrillic))
-        CleanSwitchPreference(
+        PreferenceGroupTitle(title = stringResource(R.string.lyrics_romanization_cyrillic))
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_russian)) },
             icon = { Icon(painterResource(R.drawable.alphabet_cyrillic), null) },
             checked = lyricsRomanizeRussian,
             onCheckedChange = onLyricsRomanizeRussianChange,
         )
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_ukrainian)) },
             icon = { Icon(painterResource(R.drawable.alphabet_cyrillic), null) },
             checked = lyricsRomanizeUkrainian,
             onCheckedChange = onLyricsRomanizeUkrainianChange,
         )
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_serbian)) },
             icon = { Icon(painterResource(R.drawable.alphabet_cyrillic), null) },
             checked = lyricsRomanizeSerbian,
             onCheckedChange = onLyricsRomanizeSerbianChange,
         )
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_bulgarian)) },
             icon = { Icon(painterResource(R.drawable.alphabet_cyrillic), null) },
             checked = lyricsRomanizeBulgarian,
             onCheckedChange = onLyricsRomanizeBulgarianChange,
         )
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_belarusian)) },
             icon = { Icon(painterResource(R.drawable.alphabet_cyrillic), null) },
             checked = lyricsRomanizeBelarusian,
             onCheckedChange = onLyricsRomanizeBelarusianChange,
         )
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_kyrgyz)) },
             icon = { Icon(painterResource(R.drawable.alphabet_cyrillic), null) },
             checked = lyricsRomanizeKyrgyz,
             onCheckedChange = onLyricsRomanizeKyrgyzChange,
         )
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lyrics_romanize_macedonian)) },
             icon = { Icon(painterResource(R.drawable.alphabet_cyrillic), null) },
             checked = lyricsRomanizeMacedonian,
             onCheckedChange = onLyricsRomanizeMacedonianChange,
         )
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.line_by_line_option_title)) },
             icon = { Icon(painterResource(R.drawable.warning), null) },
             description = stringResource(R.string.line_by_line_option_desc),
@@ -187,5 +189,18 @@ fun RomanizationSettings(
         }
     }
 
-    SettingsHeader(title = stringResource(R.string.lyrics_romanize_title), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.lyrics_romanize_title)) },
+        navigationIcon = {
+            IconButton(
+                onClick = navController::navigateUp,
+                onLongClick = navController::backToMain,
+            ) {
+                Icon(
+                    painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
 }

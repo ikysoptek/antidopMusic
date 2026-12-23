@@ -4,12 +4,6 @@
 
 package com.antidop.music.ui.screens.settings.integrations
 
-import com.antidop.music.ui.screens.settings.SettingsHeader
-
-import com.antidop.music.ui.screens.settings.CleanSwitchPreference
-import com.antidop.music.ui.screens.settings.CleanPreferenceEntry
-import com.antidop.music.ui.screens.settings.CleanPreferenceGroupTitle
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,6 +60,9 @@ import com.antidop.music.constants.ScrobbleDelaySecondsKey
 import com.antidop.music.constants.ScrobbleMinSongDurationKey
 import com.antidop.music.ui.component.DefaultDialog
 import com.antidop.music.ui.component.IconButton
+import com.antidop.music.ui.component.PreferenceEntry
+import com.antidop.music.ui.component.PreferenceGroupTitle
+import com.antidop.music.ui.component.SwitchPreference
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.utils.makeTimeString
 import com.antidop.music.utils.rememberPreference
@@ -287,11 +284,11 @@ fun LastFMSettings(
             )
         )
 
-        CleanPreferenceGroupTitle(
+        PreferenceGroupTitle(
             title = stringResource(R.string.account),
         )
 
-        CleanPreferenceEntry(
+        PreferenceEntry(
             title = {
                 Text(
                     text = if (isLoggedIn) lastfmUsername else stringResource(R.string.not_logged_in),
@@ -318,25 +315,25 @@ fun LastFMSettings(
             },
         )
 
-        CleanPreferenceGroupTitle(
+        PreferenceGroupTitle(
             title = stringResource(R.string.options),
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.enable_scrobbling)) },
             checked = lastfmScrobbling,
             onCheckedChange = onlastfmScrobblingChange,
             isEnabled = isLoggedIn,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.lastfm_now_playing)) },
             checked = useNowPlaying,
             onCheckedChange = onUseNowPlayingChange,
             isEnabled = isLoggedIn && lastfmScrobbling,
         )
 
-        CleanSwitchPreference(
+        SwitchPreference(
             title = { Text(stringResource(R.string.last_fm_send_likes)) },
             description = stringResource(R.string.last_fm_send_likes_description),
             checked = useSendLikes,
@@ -344,7 +341,7 @@ fun LastFMSettings(
             isEnabled = isLoggedIn,
         )
 
-        CleanPreferenceGroupTitle(
+        PreferenceGroupTitle(
             title = stringResource(R.string.scrobbling_configuration)
         )
 
@@ -413,7 +410,7 @@ fun LastFMSettings(
             }
         }
 
-        CleanPreferenceEntry(
+        PreferenceEntry(
             title = { Text(stringResource(R.string.scrobble_min_track_duration)) },
             description = makeTimeString((minTrackDuration * 1000).toLong()),
             onClick = { showMinTrackDurationDialog = true }
@@ -484,7 +481,7 @@ fun LastFMSettings(
             }
         }
 
-        CleanPreferenceEntry(
+        PreferenceEntry(
             title = { Text(stringResource(R.string.scrobble_delay_percent)) },
             description = stringResource(R.string.sensitivity_percentage, (scrobbleDelayPercent * 100).roundToInt()),
             onClick = { showScrobbleDelayPercentDialog = true }
@@ -555,12 +552,25 @@ fun LastFMSettings(
             }
         }
 
-        CleanPreferenceEntry(
+        PreferenceEntry(
             title = { Text(stringResource(R.string.scrobble_delay_minutes)) },
             description = makeTimeString((scrobbleDelaySeconds * 1000).toLong()),
             onClick = { showScrobbleDelaySecondsDialog = true }
         )
     }
 
-    SettingsHeader(title = stringResource(R.string.lastfm_integration), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.lastfm_integration)) },
+        navigationIcon = {
+            IconButton(
+                onClick = navController::navigateUp,
+                onLongClick = navController::backToMain,
+            ) {
+                Icon(
+                    painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
 }

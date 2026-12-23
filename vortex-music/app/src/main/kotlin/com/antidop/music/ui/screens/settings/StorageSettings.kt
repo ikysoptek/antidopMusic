@@ -51,6 +51,7 @@ import com.antidop.music.constants.MaxSongCacheSizeKey
 import com.antidop.music.extensions.tryOrNull
 import com.antidop.music.ui.component.ActionPromptDialog
 import com.antidop.music.ui.component.IconButton
+import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.ui.utils.formatFileSize
@@ -262,7 +263,7 @@ fun StorageSettings(
                 )
             )
         )
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = stringResource(R.string.storage),
                 items = listOf(
                     Material3SettingsItem(
@@ -282,7 +283,7 @@ fun StorageSettings(
                 )
             )
 
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = stringResource(R.string.song_cache),
                 items = listOf(
                     Material3SettingsItem(
@@ -352,7 +353,7 @@ fun StorageSettings(
                 )
             )
 
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = stringResource(R.string.image_cache),
                 items = listOf(
                     Material3SettingsItem(
@@ -414,5 +415,18 @@ fun StorageSettings(
             )
     }
 
-    SettingsHeader(title = stringResource(R.string.storage), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.storage)) },
+        navigationIcon = {
+            IconButton(
+                onClick = navController::navigateUp,
+                onLongClick = navController::backToMain,
+            ) {
+                Icon(
+                    painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
 }

@@ -269,7 +269,20 @@ fun AboutScreen(
         }
     }
 
-    SettingsHeader(title = stringResource(R.string.about), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.about)) },
+        navigationIcon = {
+            com.antidop.music.ui.component.IconButton(
+                onClick = { navController.navigateUp() },
+                onLongClick = { navController.backToMain() },
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
 }
 
 @OptIn(UnstableApi::class)

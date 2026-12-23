@@ -40,6 +40,7 @@ import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.R
 import com.antidop.music.constants.CheckForUpdatesKey
 import com.antidop.music.ui.component.IconButton
+import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.component.UpdateAvailableDialog
 import com.antidop.music.ui.utils.backToMain
@@ -130,7 +131,7 @@ fun UpdaterScreen(
         Spacer(Modifier.height(4.dp))
 
         // Current Version Info
-        SettingsGroup(
+        Material3SettingsGroup(
             title = localized("Current Version", "Versi Saat Ini"),
             items = listOf(
                 Material3SettingsItem(
@@ -158,7 +159,7 @@ fun UpdaterScreen(
         Spacer(Modifier.height(16.dp))
 
         // Auto Update Settings
-        SettingsGroup(
+        Material3SettingsGroup(
             title = localized("Update Settings", "Pengaturan Pembaruan"),
             items = listOf(
                 Material3SettingsItem(
@@ -186,7 +187,7 @@ fun UpdaterScreen(
         Spacer(Modifier.height(16.dp))
 
         // Manual Check
-        SettingsGroup(
+        Material3SettingsGroup(
             title = localized("Check for Updates", "Periksa Pembaruan"),
             items = buildList {
                 add(
@@ -271,5 +272,18 @@ fun UpdaterScreen(
         Spacer(Modifier.height(32.dp))
     }
 
-    SettingsHeader(title = stringResource(R.string.updater), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.updater)) },
+        navigationIcon = {
+            IconButton(
+                onClick = navController::navigateUp,
+                onLongClick = navController::backToMain,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.arrow_back),
+                    contentDescription = null,
+                )
+            }
+        }
+    )
 }

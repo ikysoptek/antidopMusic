@@ -56,6 +56,7 @@ import com.antidop.music.constants.LyricsTranslationProviderKey
 import com.antidop.music.ui.component.DefaultDialog
 import com.antidop.music.ui.component.EditTextPreference
 import com.antidop.music.ui.component.EnumDialog
+import com.antidop.music.ui.component.Material3SettingsGroup
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.component.TextFieldDialog
 import com.antidop.music.utils.rememberPreference
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextDecoration
@@ -325,7 +327,7 @@ fun AiSettings(
                 )
             )
         )
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = com.antidop.music.utils.AppLocaleManager.localized("Lyrics Translation Provider", "Penyedia Terjemahan Lirik"),
                 items = listOf(
                     Material3SettingsItem(
@@ -356,7 +358,7 @@ fun AiSettings(
 
             Spacer(modifier = Modifier.height(27.dp))
 
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = stringResource(R.string.ai_provider),
                 items = listOf(
                     Material3SettingsItem(
@@ -385,7 +387,7 @@ fun AiSettings(
 
             Spacer(modifier = Modifier.height(27.dp))
 
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = stringResource(R.string.ai_setup_guide),
                 items = listOfNotNull(
                     Material3SettingsItem(
@@ -447,7 +449,7 @@ fun AiSettings(
 
             Spacer(modifier = Modifier.height(27.dp))
 
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = stringResource(R.string.ai_auto_translate),
                 items = listOf(
                     Material3SettingsItem(
@@ -504,7 +506,7 @@ fun AiSettings(
 
             Spacer(modifier = Modifier.height(27.dp))
 
-            SettingsGroup(
+            Material3SettingsGroup(
                 title = stringResource(R.string.ai_translation_mode),
                 items = listOf(
                     Material3SettingsItem(
@@ -537,5 +539,15 @@ fun AiSettings(
             Spacer(modifier = Modifier.height(16.dp))
     }
 
-    SettingsHeader(title = stringResource(R.string.ai_lyrics_translation), onBack = { navController.navigateUp() })
+    TopAppBar(
+        title = { Text(stringResource(R.string.ai_lyrics_translation)) },
+        navigationIcon = {
+            androidx.compose.material3.IconButton(onClick = { navController.navigateUp() }) {
+                androidx.compose.material3.Icon(
+                    painterResource(R.drawable.arrow_back),
+                    contentDescription = null
+                )
+            }
+        }
+    )
 }
