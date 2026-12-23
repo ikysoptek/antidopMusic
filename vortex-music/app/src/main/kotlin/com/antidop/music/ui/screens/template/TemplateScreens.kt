@@ -2,9 +2,8 @@
  * Antidop Musik (C) 2026 - Mode Template "ANTIDOP CUTROOM".
  * Bahasa visual sendiri: editorial gelap hitam/kertas/merah sinyal, kartu asimetris
  * bernomor edisi, caption di bawah cover. Data native dari TemplateViralScraper
- * (API terenkripsi) — bukan WebView situs aslinya.
- * Render/export TIDAK berjalan di app: tombol export selalu membuka halaman
- * template di browser secara eksplisit (render guest = WebCodecs di browser).
+ * (JSON plain) — bukan WebView situs aslinya. Tombol export membuka halaman
+ * template di browser.
  */
 package com.antidop.music.ui.screens.template
 
@@ -117,6 +116,15 @@ internal fun openExternal(context: Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure { Toast.makeText(context, "Tidak ada aplikasi untuk membuka link itu", Toast.LENGTH_SHORT).show() }
+}
+
+/** Pesan error untuk pengguna: singkat, manusiawi, tanpa kode mentah. */
+internal fun humanTemplateError(e: Exception): String {
+    val m = e.message?.trim().orEmpty()
+    if (m.isEmpty() || Regex("(?i)KEY_ERROR|API_ERROR|HTTP\\s*\\d{3}").containsMatchIn(m)) {
+        return "Server template sedang tidak bisa dihubungi. Coba lagi sebentar lagi."
+    }
+    return m
 }
 
 /** Label mono huruf kapital ala keterangan foto majalah. */
@@ -375,7 +383,7 @@ fun TemplateHomeScreen(navController: NavController) {
             throw e
         } catch (e: Exception) {
             items = emptyList(); hasMore = false
-            error = e.message?.takeIf { it.isNotBlank() } ?: "Gagal memuat template"
+            error = humanTemplateError(e)
         }
         loading = false
     }
@@ -396,7 +404,7 @@ fun TemplateHomeScreen(navController: NavController) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message?.takeIf { it.isNotBlank() } ?: "Gagal memuat halaman berikutnya"
+                error = humanTemplateError(e)
             }
             loadingMore = false
         }
@@ -489,7 +497,7 @@ fun TemplateHomeScreen(navController: NavController) {
             }
         }
 
-        // Filter aplikasi / rasio / slot (server-side via /api/templates)
+        // Filter aplikasi (server plain) / rasio / slot (client-side)
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -553,11 +561,6 @@ fun TemplateHomeScreen(navController: NavController) {
                     CutLabel("Gagal memuat", color = Cut.Red, size = 11)
                     Spacer(Modifier.height(6.dp))
                     Text(error.orEmpty(), color = Cut.Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Server template tidak menjawab. Periksa koneksi lalu coba lagi — tidak ada data contoh yang ditampilkan.",
-                        color = Cut.Muted, fontSize = 12.sp,
-                    )
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CutButton("Coba lagi", modifier = Modifier.weight(1f)) { reload++ }
@@ -616,22 +619,6 @@ fun TemplateHomeScreen(navController: NavController) {
             }
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                    .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
-                    .padding(14.dp),
-            ) {
-                CutLabel("Catatan redaksi", color = Cut.Lime, size = 11)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Di sini kamu bisa mencari template, melihat pratinjau, slot foto/video, dan teksnya. " +
-                        "Render/export hasil akhir tidak berjalan di dalam app — tombol export di halaman detail " +
-                        "membuka halaman template di browser, tempat render-nya memang berjalan.",
-                    color = Cut.Muted, fontSize = 12.sp, lineHeight = 17.sp,
-                )
-            }
-        }
     }
 }
 
@@ -719,11 +706,7 @@ private fun SkeletonCard() {
 
 // ───────────────────────── Tab Lacak (pengganti editor WebView) ─────────────────────────
 
-/**
- * Dulu layar ini memuat situs template di WebView. Sekarang native:
- * lacak preset dari link + jalan keluar eksplisit ke browser untuk render/export.
- * Signature dipertahankan untuk NavigationBuilder (startUrl = halaman asal).
- */
+/** Lacak preset dari link + tombol membuka halaman template di browser untuk export. */
 @Composable
 fun TemplateWebScreen(navController: NavController, startUrl: String, isTab: Boolean = false) {
     val context = LocalContext.current
@@ -760,35 +743,13 @@ fun TemplateWebScreen(navController: NavController, startUrl: String, isTab: Boo
         ResolvePanel(openDetail)
         Spacer(Modifier.height(20.dp))
 
-        SectionHead("01", "Cara kerjanya")
-        Spacer(Modifier.height(10.dp))
-        listOf(
-            "01" to "Tempel link video TikTok / YouTube yang template-nya kamu mau.",
-            "02" to "Antidop melacak preset CapCut / Alight Motion di balik video itu.",
-            "03" to "Buka preset-nya, atau lihat detail template (slot, teks, pratinjau) di Cutroom.",
-        ).forEach { (n, text) ->
-            Row(Modifier.padding(vertical = 5.dp)) {
-                Text(n, color = Cut.Red, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.width(12.dp))
-                Text(text, color = Cut.Paper.copy(alpha = 0.85f), fontSize = 13.sp, lineHeight = 18.sp)
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-
-        SectionHead("02", "Soal render & export")
+        SectionHead("01", "Render & export")
         Spacer(Modifier.height(10.dp))
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
                 .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
                 .padding(14.dp)
         ) {
-            Text(
-                "Mengisi foto lalu me-render video tidak berjalan di dalam app ini. " +
-                    "Render untuk pengguna guest berjalan di browser (WebCodecs), jadi tombol di bawah " +
-                    "membuka halaman template di browser kamu — bukan render tersembunyi di app.",
-                color = Cut.Muted, fontSize = 12.sp, lineHeight = 17.sp,
-            )
-            Spacer(Modifier.height(14.dp))
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(Cut.Red)
                     .clickable { openExternal(context, startUrl) }

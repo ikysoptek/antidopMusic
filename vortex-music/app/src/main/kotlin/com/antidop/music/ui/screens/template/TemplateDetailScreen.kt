@@ -1,8 +1,8 @@
 /*
  * Antidop Musik (C) 2026 - Detail template Cutroom:
  * pratinjau video (Media3), info, slot foto/video + teks (job), lagu,
- * cek watermark, template terkait. Render/export tidak di app — tombolnya
- * membuka halaman template di browser secara eksplisit.
+ * cek watermark, template terkait. Tombol export membuka halaman
+ * template di browser. Kegagalan job/watermark tidak memblokir detail.
  */
 package com.antidop.music.ui.screens.template
 
@@ -81,7 +81,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
@@ -99,6 +101,8 @@ import kotlinx.coroutines.launch
 private fun downloadPreview(context: Context, url: String, name: String) {
     runCatching {
         val req = DownloadManager.Request(Uri.parse(url))
+            .addRequestHeader("User-Agent", TemplateViralScraper.browserUserAgent())
+            .addRequestHeader("Referer", "${TemplateViralScraper.BASE}/")
             .setMimeType("video/mp4")
             .setTitle(name)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -334,7 +338,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                     Spacer(Modifier.height(10.dp))
                     if (j == null || (j.slots.isEmpty() && j.texts.isEmpty())) {
                         Text(
-                            "Schema slot/teks tidak tersedia untuk template ini dari server.",
+                            "Slot/teks belum bisa dimuat untuk template ini. Pratinjau dan export tetap bisa dipakai.",
                             color = Cut.Muted, fontSize = 12.sp,
                         )
                     } else {
@@ -416,13 +420,6 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                 fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
                             )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Pengecekan ini menanyakan server apakah export template ini kena watermark. " +
-                                "Render-nya sendiri tidak berjalan di app — untuk mengisi foto dan export, " +
-                                "halaman template dibuka di browser (render guest berjalan di sana via WebCodecs).",
-                            color = Cut.Muted, fontSize = 12.sp, lineHeight = 17.sp,
-                        )
                         Spacer(Modifier.height(12.dp))
                         CutButton(
                             label = if (wmBusy) "Mengecek…" else "Cek watermark export",
@@ -568,7 +565,21 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 private fun PreviewPlayer(url: String, muted: Boolean, playing: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val player = remember(url) {
-        ExoPlayer.Builder(context.applicationContext).build().apply {
+        ExoPlayer.Builder(context.applicationContext)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    DefaultHttpDataSource.Factory()
+                        .setUserAgent(TemplateViralScraper.browserUserAgent())
+                        .setDefaultRequestProperties(
+                            mapOf(
+                                "Referer" to "${TemplateViralScraper.BASE}/",
+                                "Origin" to TemplateViralScraper.BASE,
+                                "Accept-Language" to "id-ID,id;q=0.9",
+                            )
+                        )
+                )
+            )
+            .build().apply {
             setMediaItem(MediaItem.fromUri(url))
             repeatMode = Player.REPEAT_MODE_ONE
             volume = 0f

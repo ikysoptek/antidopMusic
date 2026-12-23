@@ -12,13 +12,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.TheaterComedy
@@ -87,6 +89,7 @@ private val modeEntries = listOf(
     ModeEntry("anime", "Mode Anime", "Katalog anime dan link nonton resmi", Icons.Rounded.LiveTv, Color(0xFFC8A46A)),
     ModeEntry("pine", "PineDrama", "Drama pendek, episode gratis", Icons.Rounded.TheaterComedy, Color(0xFFFF8A65)),
     ModeEntry("melolo", "Melolo", "Drama pendek Melolo", Icons.Rounded.SmartDisplay, Color(0xFFEC407A)),
+    ModeEntry("hatsu", "Hatsu", "Baca komik & manhwa", Icons.Rounded.MenuBook, Color(0xFF2E9BFF)),
     ModeEntry("hd", "Kompres Video HD", "Perkecil video untuk status WhatsApp", Icons.Rounded.Compress, Color(0xFF4FC3F7)),
 )
 
@@ -94,6 +97,7 @@ private val modeEntries = listOf(
 private fun normalizeMode(current: String): String {
     val c = current.lowercase()
     return when {
+        "hatsu" in c -> "hatsu"
         "melolo" in c -> "melolo"
         "anime" in c -> "anime"
         "pine" in c -> "pine"
@@ -116,6 +120,7 @@ private fun openMode(context: Context, targetId: String) {
         // MeloloActivity dibuat terpisah; dirujuk via nama kelas agar file ini
         // tetap terkompilasi walau activity-nya belum/baru ditambahkan.
         "melolo" -> Intent().setClassName(context, "com.antidop.music.MeloloActivity")
+        "hatsu" -> Intent().setClassName(context, "com.antidop.music.HatsuActivity")
         "hd" -> Intent(context, CompressorActivity::class.java)
         // Musik / Baca / Template hidup di MainActivity: titip mode tujuan via extra.
         else -> Intent(context, MainActivity::class.java).putExtra(EXTRA_TARGET_MODE, targetId)
@@ -133,10 +138,10 @@ private fun openMode(context: Context, targetId: String) {
  * Pasang sebagai anak TERAKHIR dari Box root layar, setelah konten utama.
  *
  * [current] = mode yang sedang aktif: "music", "story", "template",
- * "anime", "pine", "melolo", atau "hd".
+ * "anime", "pine", "melolo", "hatsu", atau "hd".
  *
  * Pill ramping di tepi kiri tengah (bisa digeser naik/turun), tidak menimpa
- * bottom bar. Ketuk untuk membuka picker 7 mode yang bisa di-scroll.
+ * bottom bar. Ketuk untuk membuka picker 8 mode yang bisa di-scroll.
  */
 @Composable
 fun PersistentModeAccess(current: String) {
@@ -146,7 +151,8 @@ fun PersistentModeAccess(current: String) {
     var offsetY by remember { mutableFloatStateOf(0f) }
 
     Box(
-        modifier = Modifier.fillMaxSize().zIndex(80f),
+        // Strip kiri saja (bukan selayar penuh) agar tidak menutupi tab/konten di bawahnya.
+        modifier = Modifier.fillMaxHeight().width(30.dp).zIndex(80f),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
@@ -254,7 +260,7 @@ private fun ModePickerDialog(
                     }
                 }
 
-                // 7 mode: daftar di-scroll agar tidak terpotong di layar pendek/landscape.
+                // 8 mode: daftar di-scroll agar tidak terpotong di layar pendek/landscape.
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -368,6 +369,23 @@ fun AppModeSwitcherDialog(
                         meloloContext.startActivity(
                             android.content.Intent()
                                 .setClassName(meloloContext, "com.antidop.music.MeloloActivity")
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
+                        onDismiss()
+                    },
+                )
+
+                val hatsuContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "Hatsu",
+                    subtitle = "Baca komik & manhwa",
+                    icon = Icons.Rounded.MenuBook,
+                    selected = false,
+                    accent = Color(0xFF2E9BFF),
+                    onClick = {
+                        hatsuContext.startActivity(
+                            android.content.Intent()
+                                .setClassName(hatsuContext, "com.antidop.music.HatsuActivity")
                                 .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         )
                         onDismiss()

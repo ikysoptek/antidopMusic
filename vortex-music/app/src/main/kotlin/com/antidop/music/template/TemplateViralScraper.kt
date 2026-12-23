@@ -1,13 +1,22 @@
 /*
  * Antidop Musik (C) 2026
- * Antidop Template — client API privat terenkripsi (proto v2 / "v3").
- * Port Kotlin dari client JS v3: HPKE-like (ECDH secp256r1 + HKDF-SHA256 + AES-256-GCM).
- * Aksi: search/list, detail, job (schema slot/text), resolveLink, export (pratinjau).
- * Render foto->video TIDAK di sini: itu layer browser (WebCodecs/WebGL/CapCut WASM) atau cloud Pro.
+ * Antidop Template — jalur UTAMA plain JSON biasa (tanpa enkripsi):
+ *   GET /api/templates?q=<query>&app=<app>  -> {items:[...], next:...}
+ *   GET /api/t/<id>                         -> item + tiktokUsername, author, songs[], related[]
+ *   cover /api/t/<id>/cover, preview /api/t/<id>/preview.mp4?v=<preview_v>, page /t/<id>
+ * dengan header browser (UA Chrome desktop berganti-ganti, retry 3x pada 403/429/5xx).
+ * Jalur lama terenkripsi HPKE-like (proto v2) hanya fallback: list/detail bila plain
+ * gagal, dan job (schema slot/text) / resolveLink / watermark check yang memang
+ * tidak punya padanan plain. Kegagalan fallback itu tidak memblokir list/detail.
+ * Server tidak punya endpoint render kustom: export membuka halaman template
+ * di browser, bukan render palsu di app.
  */
 package com.antidop.music.template
 
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -172,7 +181,106 @@ object TemplateViralScraper {
         }
     }
 
-    // ── HPKE-like primitives ──
+    // ── Jalur plain (utama): GET JSON biasa dengan header browser ──
+    private val BROWSER_UAS = listOf(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    )
+    private val uaCursor = java.util.concurrent.atomic.AtomicInteger(
+        (System.currentTimeMillis() % BROWSER_UAS.size).toInt()
+    )
+
+    /** UA browser berganti-ganti; juga dipakai pemutar pratinjau/unduhan di UI. */
+    fun browserUserAgent(): String =
+        BROWSER_UAS[Math.floorMod(uaCursor.getAndIncrement(), BROWSER_UAS.size)]
+
+    /** Pesan error manusiawi — kode mentah (HTTP 403 dsb.) tidak pernah sampai ke UI. */
+    private fun plainErrorMessage(code: Int): String = when {
+        code == 403 -> "Server template sedang menolak permintaan. Coba lagi sebentar lagi."
+        code == 404 -> "Template tidak ditemukan di server."
+        code == 429 -> "Terlalu banyak permintaan ke server template. Tunggu sebentar lalu coba lagi."
+        code >= 500 -> "Server template sedang bermasalah. Coba lagi sebentar lagi."
+        else -> "Server template tidak bisa dihubungi. Coba lagi sebentar lagi."
+    }
+
+    /** Saring pesan dari jalur lama/server: kode mentah diganti [fallback]. */
+    private fun humanize(raw: String?, fallback: String): String {
+        val m = raw?.trim().orEmpty()
+        if (m.isEmpty()) return fallback
+        if (Regex("(?i)KEY_ERROR|API_ERROR|HTTP\\s*\\d{3}").containsMatchIn(m)) return fallback
+        return m
+    }
+
+    /**
+     * GET plain JSON. Retry total 3x dengan UA berganti + jeda naik
+     * (700ms, 1800ms) pada 403/429/5xx, respons bukan JSON, atau jaringan putus.
+     * Melempar IllegalStateException berpesan manusiawi bila tetap gagal.
+     */
+    private suspend fun plainGet(pathOrUrl: String): JSONObject {
+        val url = if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+            pathOrUrl
+        } else {
+            BASE + pathOrUrl
+        }
+        var lastError: IllegalStateException? = null
+        for (attempt in 0 until 3) {
+            if (attempt > 0) delay(if (attempt == 1) 700L else 1800L)
+            try {
+                val (code, text) = withContext(Dispatchers.IO) {
+                    val rb = Request.Builder().url(url)
+                        .header("User-Agent", browserUserAgent())
+                        .header("Accept", "application/json")
+                        .header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
+                        .header("Referer", "$BASE/")
+                        .header("Origin", BASE)
+                        .header("Sec-Fetch-Dest", "empty")
+                        .header("Sec-Fetch-Mode", "cors")
+                        .header("Sec-Fetch-Site", "same-origin")
+                    val cookies = cookieHeader()
+                    if (cookies.isNotEmpty()) rb.header("Cookie", cookies)
+                    http.newCall(rb.build()).execute().use { r ->
+                        storeCookies(r)
+                        r.code to r.body?.string().orEmpty()
+                    }
+                }
+                when {
+                    code in 200..299 -> {
+                        val trimmed = text.trim()
+                        if (trimmed.startsWith("{")) {
+                            try {
+                                return JSONObject(trimmed)
+                            } catch (e: org.json.JSONException) {
+                                lastError = IllegalStateException(
+                                    "Server template mengembalikan data yang tidak bisa dibaca. Coba lagi sebentar lagi."
+                                )
+                            }
+                        } else {
+                            // 200 tapi HTML (mis. halaman tantangan) — perlakukan seperti penolakan, retry.
+                            lastError = IllegalStateException(plainErrorMessage(403))
+                        }
+                    }
+                    code == 403 || code == 429 || code >= 500 ->
+                        lastError = IllegalStateException(plainErrorMessage(code))
+                    else -> throw IllegalStateException(plainErrorMessage(code))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                throw e
+            } catch (e: IOException) {
+                lastError = IllegalStateException(
+                    "Tidak bisa menghubungi server template. Periksa koneksi internetmu lalu coba lagi."
+                )
+            }
+        }
+        throw lastError ?: IllegalStateException(plainErrorMessage(0))
+    }
+
+    // ── HPKE-like primitives (fallback saja) ──
     private fun pair(n: Int) = byteArrayOf(((n shr 8) and 255).toByte(), (n and 255).toByte())
     private val KEM = "KEM".toByteArray() + pair(16)
     private val HPKE = "HPKE".toByteArray() + pair(16) + pair(1) + pair(2)
@@ -248,7 +356,7 @@ object TemplateViralScraper {
         http.newCall(req).execute().use { r ->
             storeCookies(r)
             val text = r.body?.string().orEmpty().trim()
-            if (!r.isSuccessful || !text.contains('.')) throw IllegalStateException("KEY_ERROR HTTP ${r.code}")
+            if (!r.isSuccessful || !text.contains('.')) throw IllegalStateException(plainErrorMessage(r.code))
             setServerKey(text)
         }
     }
@@ -298,12 +406,12 @@ object TemplateViralScraper {
         if ((r.code == 409 || (r.code == 403 && type.isEmpty())) && attempt < 2) {
             fetchServerKey(true); return@withContext api(path, body, attempt + 1)
         }
-        if (type != "application/octet-stream" || bytes.size < 82) throw IllegalStateException("API_ERROR HTTP ${r.code}")
+        if (type != "application/octet-stream" || bytes.size < 82) throw IllegalStateException(plainErrorMessage(r.code))
         val plain = open("$aadText|${r.code}".toByteArray(), bytes)
         val json = if (plain.size > 2 && plain[0] == 31.toByte() && plain[1] == 139.toByte())
             java.util.zip.GZIPInputStream(plain.inputStream()).readBytes() else plain
         val data = JSONObject(json.decodeToString())
-        if (!r.isSuccessful) throw IllegalStateException(data.optString("error", "HTTP ${r.code}"))
+        if (!r.isSuccessful) throw IllegalStateException(humanize(data.optString("error"), plainErrorMessage(r.code)))
         data
     }
 
@@ -321,16 +429,102 @@ object TemplateViralScraper {
             durationS = if (o.has("duration_s") && !o.isNull("duration_s")) o.optDouble("duration_s") else null,
             slots = if (o.has("slots") && !o.isNull("slots")) o.optInt("slots") else null,
             previewUrl = if (id.isNotEmpty()) "$BASE/api/t/${enc(id)}/preview.mp4$pv" else "",
-            coverUrl = if (id.isNotEmpty()) "$BASE/api/t/${enc(id)}/cover.webp" else "",
+            coverUrl = if (id.isNotEmpty()) "$BASE/api/t/${enc(id)}/cover" else "",
             pageUrl = if (id.isNotEmpty()) "$BASE/t/${enc(id)}" else "",
         )
     }
 
+    // `next` plain bisa berupa offset angka, path/URL halaman berikut, atau kursor
+    // buram. Path/kursor disimpan di sini, dikunci filter + offset sintetis yang
+    // diberikan ke UI sebagai nextOffset, supaya signature UI tidak berubah.
+    private val nextPathStash = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun normalizeApp(app: String): String =
+        app.lowercase().replace(Regex("[^a-z0-9]"), "").let {
+            if (it == "alight") "alightmotion" else it
+        }
+
+    private fun matchesRatio(item: TemplateItem, ratio: String): Boolean {
+        if (ratio.isBlank()) return true
+        if (item.ratio.trim() == ratio.trim()) return true
+        val parts = ratio.split(':').mapNotNull { it.trim().toIntOrNull() }
+        val w = item.width ?: return false
+        val h = item.height ?: return false
+        if (parts.size != 2 || parts[0] <= 0 || parts[1] <= 0 || w <= 0 || h <= 0) return false
+        // Bandingkan w/h dengan parts[0]/parts[1] toleransi 2% (resolusi bisa tak persis).
+        val actual = w.toDouble() / h
+        val wanted = parts[0].toDouble() / parts[1]
+        return kotlin.math.abs(actual - wanted) / wanted < 0.02
+    }
+
+    private data class PlainNext(val hasMore: Boolean, val nextOffset: Int, val nextPath: String?)
+
+    /** Tafsirkan field `next` dari respons plain; [rawOffset] = offset halaman ini. */
+    private fun parsePlainNext(
+        data: JSONObject,
+        rawCount: Int,
+        rawOffset: Int,
+        q: String,
+        app: String,
+    ): PlainNext {
+        val fallbackOffset = rawOffset + rawCount
+        if (rawCount == 0 || !data.has("next") || data.isNull("next")) {
+            return PlainNext(false, fallbackOffset, null)
+        }
+        fun fromString(raw: String): PlainNext {
+            val v = raw.trim()
+            return when {
+                v.isEmpty() || v == "null" || v == "false" -> PlainNext(false, fallbackOffset, null)
+                v.toIntOrNull() != null -> {
+                    val n = v.toInt()
+                    PlainNext(n > rawOffset, n, null)
+                }
+                v.startsWith("http://") || v.startsWith("https://") || v.startsWith("/") ->
+                    PlainNext(true, fallbackOffset, v)
+                else -> PlainNext(
+                    true, fallbackOffset,
+                    "/api/templates?q=${enc(q)}&app=${enc(app)}&cursor=${enc(v)}",
+                )
+            }
+        }
+        return when (val n = data.opt("next")) {
+            is Number -> {
+                val v = n.toInt()
+                PlainNext(v > rawOffset, v, null)
+            }
+            is Boolean -> PlainNext(n, fallbackOffset, null)
+            is String -> fromString(n)
+            is JSONObject -> {
+                val url = listOf("url", "path", "href").firstNotNullOfOrNull { k ->
+                    n.optString(k).takeIf { it.isNotBlank() }
+                }
+                val cursor = listOf("cursor", "next", "token").firstNotNullOfOrNull { k ->
+                    n.optString(k).takeIf { it.isNotBlank() }
+                }
+                when {
+                    url != null -> fromString(url)
+                    n.has("offset") && !n.isNull("offset") -> {
+                        val v = n.optInt("offset")
+                        PlainNext(v > rawOffset, v, null)
+                    }
+                    cursor != null -> fromString(cursor)
+                    else -> PlainNext(false, fallbackOffset, null)
+                }
+            }
+            else -> PlainNext(false, fallbackOffset, null)
+        }
+    }
+
     /**
-     * GET /api/templates — daftar/cari template dengan filter server-side.
-     * [app]: "capcut" / "alight-motion"; [ratio]: mis. "9:16"; [slots]: jumlah slot persis;
-     * [seed] menjaga urutan acak tetap stabil antar-halaman; [offset]/[limit] untuk load-more.
-     * Melempar IllegalStateException bila API gagal (UI menampilkan error + coba lagi).
+     * Daftar/cari template — jalur UTAMA plain:
+     * GET /api/templates?q=<q>&app=<app> -> {items, next}.
+     * Server plain hanya mengenal q/app, jadi [ratio]/[slots] (dan app, untuk
+     * berjaga-jaga bila server mengabaikannya) disaring client-side; saat filter
+     * client aktif, halaman `next` diikuti (maks. 6 halaman) sampai terkumpul
+     * [limit] item cocok atau halaman habis. [kind]/[seed] sisa jalur lama,
+     * diabaikan jalur plain. [offset] adalah nextOffset dari halaman sebelumnya.
+     * Bila plain gagal total, dicoba fallback HPKE lama; bila itu pun gagal,
+     * yang dilempar pesan manusiawi dari jalur plain.
      */
     suspend fun listTemplates(
         kind: String = "all",
@@ -341,6 +535,78 @@ object TemplateViralScraper {
         seed: Int? = null,
         offset: Int = 0,
         limit: Int = 24,
+    ): TemplatePage {
+        val query = q.trim()
+        val appParam = app.trim()
+        val startOffset = offset.coerceAtLeast(0)
+        val clientFilter = ratio.isNotBlank() || (slots != null && slots > 0)
+        val stashKey = "$query|$appParam|$ratio|$slots"
+        return try {
+            val collected = mutableListOf<TemplateItem>()
+            val seen = HashSet<String>()
+            var rawOffset = startOffset
+            var path: String? = nextPathStash.remove("$stashKey|$startOffset")
+                ?: ("/api/templates?q=${enc(query)}&app=${enc(appParam)}" +
+                    if (startOffset > 0) "&offset=$startOffset" else "")
+            var total: Int? = null
+            var next = PlainNext(false, startOffset, null)
+            var pages = 0
+            while (path != null && pages < 6) {
+                val data = plainGet(path)
+                pages++
+                if (total == null) {
+                    total = listOf("total", "total_count", "total_items", "count")
+                        .firstNotNullOfOrNull { k ->
+                            if (data.has(k) && !data.isNull(k)) data.optInt(k).takeIf { it > 0 } else null
+                        }
+                }
+                val arr = data.optJSONArray("items") ?: data.optJSONArray("templates") ?: JSONArray()
+                val rawItems = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                    .map(::parseItem).filter { it.id.isNotEmpty() }
+                for (item in rawItems) {
+                    if (appParam.isNotEmpty() && normalizeApp(item.app) != normalizeApp(appParam)) continue
+                    if (!matchesRatio(item, ratio)) continue
+                    if (slots != null && slots > 0 && item.slots != slots) continue
+                    if (seen.add(item.id)) collected += item
+                }
+                next = parsePlainNext(data, rawItems.size, rawOffset, query, appParam)
+                rawOffset = next.nextOffset
+                path = when {
+                    !next.hasMore -> null
+                    !clientFilter -> null // satu halaman server apa adanya
+                    collected.size >= limit -> null
+                    next.nextPath != null -> next.nextPath
+                    else -> "/api/templates?q=${enc(query)}&app=${enc(appParam)}&offset=${next.nextOffset}"
+                }
+            }
+            // Simpan path halaman berikut (kursor/URL) untuk panggilan load-more UI.
+            if (next.hasMore && next.nextPath != null) {
+                nextPathStash["$stashKey|${next.nextOffset}"] = next.nextPath
+            }
+            TemplatePage(
+                items = collected, total = total,
+                hasMore = next.hasMore, nextOffset = next.nextOffset,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (plainFailure: Exception) {
+            // Fallback jalur lama terenkripsi; kegagalannya tidak menutupi pesan plain.
+            runCatching {
+                listTemplatesLegacy(kind, app, ratio, slots, q, seed, offset, limit)
+            }.getOrElse { throw plainFailure }
+        }
+    }
+
+    /** Jalur lama HPKE untuk list — hanya fallback bila plain gagal. */
+    private suspend fun listTemplatesLegacy(
+        kind: String,
+        app: String,
+        ratio: String,
+        slots: Int?,
+        q: String,
+        seed: Int?,
+        offset: Int,
+        limit: Int,
     ): TemplatePage {
         val p = linkedMapOf<String, String>(
             "kind" to kind.ifBlank { "all" }, "_tv" to "2",
@@ -408,7 +674,7 @@ object TemplateViralScraper {
     }
 
     /**
-     * POST /api/resolve-link — tempel link TikTok/YouTube, dapat preset CapCut/Alight Motion.
+     * POST /api/resolve-link (jalur HPKE lama; tidak ada padanan plain) — tempel link TikTok/YouTube, dapat preset CapCut/Alight Motion.
      * Tidak melempar: kegagalan server/jaringan dikembalikan sebagai [ResolvedPreset.ok] = false
      * dengan pesan aslinya, supaya UI jujur menampilkan sebabnya.
      */
@@ -432,16 +698,17 @@ object TemplateViralScraper {
                 templateId = id,
                 coverUrl = o.pick("cover_url", "cover", "thumbnail", "thumb"),
                 pageUrl = o.pick("page_url", "pageUrl").ifEmpty { id?.let { "$BASE/t/$it" } ?: "" },
-                message = o.pick("message", "note", "error"),
+                message = humanize(o.pick("message", "note", "error"), ""),
             )
         }.getOrElse { e ->
-            ResolvedPreset(false, "", "", "", null, "", "", e.message?.takeIf { it.isNotBlank() } ?: "Gagal melacak preset dari link itu.")
+            if (e is CancellationException) throw e
+            ResolvedPreset(false, "", "", "", null, "", "", humanize(e.message, "Layanan lacak preset sedang tidak bisa dihubungi. Coba lagi sebentar lagi."))
         }
     }
 
     /**
-     * POST /api/watermark/export — cek status watermark sebelum export.
-     * Ini hanya pengecekan; render/export sendiri berjalan di browser (WebCodecs), bukan di app.
+     * POST /api/watermark/export (jalur HPKE lama; tidak ada padanan plain) — cek status watermark sebelum export.
+     * Ini hanya pengecekan dan tidak memblokir detail/pratinjau; export membuka halaman template di browser.
      */
     suspend fun watermarkExportCheck(idOrUrl: String, res: String? = null, fps: Int = 60): WatermarkCheck {
         val id = idOrUrl.trim().replace(Regex("^.*/t/"), "").split('/', '?', '#').firstOrNull().orEmpty()
@@ -457,19 +724,32 @@ object TemplateViralScraper {
                 allowed = o.pickBool("allowed", "can_export", "canExport", "export_allowed", "ok"),
                 watermark = o.pickBool("watermark", "has_watermark", "hasWatermark", "with_watermark"),
                 tier = o.pick("tier", "plan"),
-                message = o.pick("message", "note", "error", "reason"),
+                message = humanize(o.pick("message", "note", "error", "reason"), ""),
             )
         }.getOrElse { e ->
-            WatermarkCheck(false, null, null, "", e.message?.takeIf { it.isNotBlank() } ?: "Pengecekan watermark gagal.")
+            if (e is CancellationException) throw e
+            WatermarkCheck(false, null, null, "", humanize(e.message, "Pengecekan watermark belum bisa dilakukan. Export lewat browser tetap bisa."))
         }
     }
 
+    /**
+     * Detail template — jalur UTAMA plain GET /api/t/<id>
+     * (item + tiktokUsername, author, songs[], related[]);
+     * fallback HPKE lama bila plain gagal. Null bila keduanya gagal
+     * (UI menampilkan pesan manusiawi + tombol Coba Lagi).
+     */
     suspend fun detail(idOrUrl: String): TemplateDetail? {
         val id = idOrUrl.trim().replace(Regex("^.*/t/"), "").split('/', '?', '#').firstOrNull().orEmpty()
         if (id.isEmpty() || !id.all { it.isDigit() }) return null
+        val o = try {
+            plainGet("/api/t/$id")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching { api("/api/t/$id") }.getOrNull()
+        } ?: return null
         return runCatching {
-            val o = api("/api/t/$id")
-            if (o.str("id").isEmpty()) return null
+            if (o.str("id").isEmpty()) o.put("id", id.toLongOrNull() ?: id)
             val songs = o.optJSONArray("songs")?.let { arr ->
                 (0 until arr.length()).mapNotNull { i ->
                     when (val v = arr.opt(i)) {
@@ -488,7 +768,7 @@ object TemplateViralScraper {
         }.getOrNull()
     }
 
-    /** Schema slot/text preset untuk editor isi-foto (render tetap di layer browser). */
+    /** Schema slot/text preset (jalur HPKE lama; tidak ada padanan plain). Null bila gagal — tidak memblokir detail. */
     suspend fun job(idOrUrl: String): TemplateJob? {
         val id = idOrUrl.trim().replace(Regex("^.*/t/"), "").split('/', '?', '#').firstOrNull().orEmpty()
         if (id.isEmpty() || !id.all { it.isDigit() }) return null
@@ -532,7 +812,7 @@ object TemplateViralScraper {
             id = t.id, title = t.title, app = t.app, slotsRequired = t.slots,
             templateResolution = if (t.width != null && t.height != null) "${t.width}x${t.height}" else t.ratio.ifEmpty { null },
             requestedRes = res ?: (t.height?.toString() ?: "1080"), requestedFps = fps, previewUrl = t.previewUrl,
-            note = "Render foto->video berjalan di browser (WebCodecs/WebGL/CapCut WASM) atau cloud Pro; modul ini mengembalikan schema + pratinjau.",
+            note = "Server tidak menyediakan render kustom; isi foto & export membuka halaman template di browser.",
         )
     }
 

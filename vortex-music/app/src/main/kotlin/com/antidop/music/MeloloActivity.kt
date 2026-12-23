@@ -48,7 +48,7 @@ import org.jsoup.nodes.Element
 import java.util.concurrent.TimeUnit
 
 // ---------------------------------------------------------------------------
-// Melolo mode (AREA D) — port of the user's JS scraper (Rin imup).
+// Melolo mode — Antidop.
 // BASE https://melolo.com, desktop Chrome 131 UA, id-ID language.
 //   home     = /category/romance      trending = /search
 //   category = /category/<cat>        rankings = /guides
@@ -640,15 +640,6 @@ private fun MeloloApp() {
                         }
                     }
                 }
-
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        "MELOLO • drama vertikal romance, CEO & balas dendam",
-                        Modifier.fillMaxWidth().padding(top = 10.dp),
-                        color = MeloloMist.copy(alpha = 0.7f), fontSize = 11.sp,
-                        textAlign = TextAlign.Center, letterSpacing = 1.sp
-                    )
-                }
             }
         }
 
@@ -677,10 +668,6 @@ private fun MeloloHeader() {
             Text(
                 "MELOLO", color = Color.White, fontSize = 26.sp,
                 fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif, letterSpacing = 3.sp
-            )
-            Text(
-                "DRAMA VERTIKAL • ROMANCE & CEO", color = MeloloPeach,
-                fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold
             )
         }
         Icon(Icons.Filled.Favorite, null, tint = MeloloRose, modifier = Modifier.size(20.dp))

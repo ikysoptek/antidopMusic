@@ -506,7 +506,6 @@ private fun HomeScreen(open: (Drama) -> Unit) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text("PINE◎DRAMA", color = Color.White, fontSize = 22.sp, fontFamily = FontFamily.Serif)
-                Text("Drama pendek vertikal · episode gratis bisa langsung ditonton", color = Muted, fontSize = 12.sp)
             }
         }
 

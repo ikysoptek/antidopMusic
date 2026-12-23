@@ -79,7 +79,13 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.antidop.music.anime.SokujaClient
 import com.antidop.music.ui.mode.PersistentModeAccess
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+import java.util.concurrent.TimeUnit
 
 private val Ink = Color(0xFF0B0C10)
 private val Card = Color(0xFF171A21)
@@ -405,6 +411,50 @@ private fun PosterCard(anime: SokujaClient.Anime, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Sinopsis utuh dari badan halaman detail: paragraf-paragraf di bawah heading
+ * "Sinopsis <judul>" sampai heading berikutnya. og:description tidak dipakai
+ * di sini karena meta itu memang terpotong dari situsnya.
+ */
+private suspend fun fetchFullSynopsis(slug: String): String? = withContext(Dispatchers.IO) {
+    val request = Request.Builder()
+        .url("${SokujaClient.BASE}/anime/$slug/")
+        .header("User-Agent", SokujaClient.USER_AGENT)
+        .header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
+        .header("Referer", "${SokujaClient.BASE}/")
+        .build()
+    val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+    val html = client.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) return@withContext null
+        response.body?.string().orEmpty()
+    }
+    if (html.isEmpty()) return@withContext null
+    val elements = Jsoup.parse(html, SokujaClient.BASE).allElements
+    val headingTags = setOf("h1", "h2", "h3", "h4")
+    val headingIndex = elements.indexOfFirst { element ->
+        element.tagName() in headingTags &&
+            element.text().trim().startsWith("Sinopsis", ignoreCase = true)
+    }
+    if (headingIndex < 0) return@withContext null
+    val paragraphs = mutableListOf<String>()
+    for (element in elements.drop(headingIndex + 1)) {
+        val tag = element.tagName()
+        if (tag in headingTags) break
+        if (tag == "p") {
+            val text = element.text().trim()
+            if (text.isNotEmpty() && text !in paragraphs) paragraphs += text
+        }
+    }
+    paragraphs.joinToString("\n\n")
+        .replace(Regex("^Nonton & download anime .*? di SOKUJA\\.\\s*"), "")
+        .trim()
+        .ifEmpty { null }
+}
+
 @Composable
 private fun DetailScreen(
     anime: SokujaClient.Anime,
@@ -413,6 +463,14 @@ private fun DetailScreen(
     onBack: () -> Unit,
     onPlay: (SokujaClient.Episode) -> Unit,
 ) {
+    // detail.description berasal dari og:description yang terpotong di situsnya,
+    // jadi sinopsis penuh diambil terpisah dari badan halaman detail.
+    val readyDetail = (state as? LoadState.Ready)?.value
+    var fullDescription by remember(readyDetail?.slug) { mutableStateOf<String?>(null) }
+    LaunchedEffect(readyDetail?.slug) {
+        val slug = readyDetail?.slug ?: return@LaunchedEffect
+        fullDescription = runCatching { fetchFullSynopsis(slug) }.getOrNull()
+    }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text("‹ Kembali", color = Accent)
@@ -468,17 +526,36 @@ private fun DetailScreen(
                             }
                         }
                     }
-                    if (detail.description.isNotEmpty()) {
+                    val description = fullDescription
+                        ?.takeIf { it.length > detail.description.length }
+                        ?: detail.description
+                    if (description.isNotEmpty()) {
                         item {
                             var expanded by remember(detail.slug) { mutableStateOf(false) }
-                            Column(Modifier.padding(horizontal = 16.dp)) {
+                            var hasOverflow by remember(detail.slug, description) { mutableStateOf(false) }
+                            // Padding kiri 44dp: pill mode persisten selebar 30dp
+                            // menempel di tepi kiri tengah layar, teks dan tombol
+                            // tidak boleh tertutup/terhalang pill itu.
+                            Column(Modifier.padding(start = 44.dp, end = 16.dp)) {
                                 Text(
-                                    detail.description, color = Color(0xFFD5DAE3), fontSize = 14.sp, lineHeight = 20.sp,
-                                    maxLines = if (expanded) Int.MAX_VALUE else 4,
-                                    overflow = TextOverflow.Ellipsis,
+                                    description, color = Color(0xFFD5DAE3), fontSize = 14.sp, lineHeight = 20.sp,
+                                    maxLines = if (expanded) Int.MAX_VALUE else 3,
+                                    overflow = if (expanded) TextOverflow.Visible else TextOverflow.Ellipsis,
+                                    onTextLayout = { if (!expanded) hasOverflow = it.hasVisualOverflow },
                                 )
-                                TextButton(onClick = { expanded = !expanded }) {
-                                    Text(if (expanded) "Tutup" else "Selengkapnya", color = Accent)
+                                if (hasOverflow || expanded) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(
+                                        onClick = { expanded = !expanded },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                                    ) {
+                                        Text(
+                                            if (expanded) "Tutup ▴" else "Selengkapnya ▾",
+                                            color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                        )
+                                    }
                                 }
                             }
                         }

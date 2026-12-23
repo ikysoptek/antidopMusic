@@ -125,6 +125,7 @@ class CompressorActivity : ComponentActivity() {
                 var preset by remember { mutableIntStateOf(0) }
                 var capSec by remember { mutableIntStateOf(0) } // 0 = full, 30, 60
                 var tab by remember { mutableIntStateOf(0) }
+                var bottomTab by remember { mutableIntStateOf(0) }
                 val listState = rememberLazyListState()
                 val scope = rememberCoroutineScope()
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -170,10 +171,6 @@ class CompressorActivity : ComponentActivity() {
                         ) {
                             item {
                                 GlassCard {
-                                    Box(Modifier.align(Alignment.CenterHorizontally).offset(y = (-2).dp)) {
-                                        PillBadge("WA BYPASS METER // LIVE STATUS")
-                                    }
-                                    Spacer(Modifier.height(10.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Gauge(
                                             fraction = when {
@@ -201,7 +198,7 @@ class CompressorActivity : ComponentActivity() {
                                     }
                                     Spacer(Modifier.height(10.dp))
                                     Text(
-                                        "SAVED ${savedPct?.let { "$it%" } ?: "--%"} • WA BYPASS ${if (busy) "ENCODING" else "READY"}",
+                                        "SAVED ${savedPct?.let { "$it%" } ?: "--%"}",
                                         color = Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp
                                     )
                                 }
@@ -229,24 +226,41 @@ class CompressorActivity : ComponentActivity() {
                                     ) {
                                         listOf("Original", "Hasil", "WA Mockup", "Safe Zone").forEachIndexed { i, label ->
                                             Box(
-                                                Modifier.weight(1f).clip(RoundedCornerShape(50))
+                                                Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(50))
                                                     .background(if (tab == i) Brush.horizontalGradient(listOf(Blue, BlueDeep)) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
-                                                    .clickable { tab = i }.padding(vertical = 8.dp),
+                                                    .clickable { tab = i }.padding(horizontal = 2.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (tab == i) Color.White else Muted)
+                                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (tab == i) Color.White else Muted, maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
                                     Spacer(Modifier.height(12.dp))
                                     when (tab) {
-                                        0 -> DropZone(video != null, busy, pick)
+                                        0 -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            if (video != null) {
+                                                InfoPanel(
+                                                    "Video asli",
+                                                    "${videoInfo.ifBlank { "Video terpilih" }} • ${fmtMb(originalBytes)} (${fmtMbps(originalBytes, durationMs)})"
+                                                )
+                                            }
+                                            DropZone(video != null, busy, pick)
+                                        }
                                         1 -> InfoPanel(
-                                            if (encodedBytes != null) "Hasil: ${fmtMb(encodedBytes)}" else "Belum ada hasil kompres",
-                                            status
+                                            when {
+                                                busy -> "Mengompres… $encodeProgress%"
+                                                encodedBytes != null -> "Hasil: ${fmtMb(encodedBytes)}"
+                                                else -> "Belum ada hasil kompres"
+                                            },
+                                            when {
+                                                busy -> status
+                                                encodedBytes != null -> "$status • Preset ${presets[preset].label} ${presets[preset].sub}"
+                                                video != null -> "Estimasi hasil: ${fmtMb(estBytes)} (preset ${presets[preset].label}). Tekan GAS KOMPRES untuk mulai."
+                                                else -> "Pilih video di tab Original, lalu tekan GAS KOMPRES."
+                                            }
                                         )
-                                        2 -> PhoneMock(safeZone = false)
-                                        else -> PhoneMock(safeZone = true)
+                                        2 -> PhoneMock(safeZone = false, hasVideo = video != null)
+                                        else -> PhoneMock(safeZone = true, hasVideo = video != null)
                                     }
                                     Spacer(Modifier.height(14.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -315,7 +329,10 @@ class CompressorActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(16.dp))
+                                }
+                            }
+                            item {
+                                GlassCard {
                                     val canGo = video != null && !busy
                                     Column(
                                         Modifier.fillMaxWidth().shadow(if (canGo) 14.dp else 0.dp, RoundedCornerShape(18.dp), clip = false)
@@ -391,13 +408,15 @@ class CompressorActivity : ComponentActivity() {
                                 .padding(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            BottomItem(Icons.Rounded.Download, "COMPRESS", true, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(2) } }
-                            BottomItem(Icons.Rounded.Tune, "PRESET", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(2) } }
-                            BottomItem(Icons.Rounded.AutoStories, "GUIDE", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(4) } }
-                            BottomItem(Icons.Rounded.Terminal, "LOG", false, Modifier.weight(1f)) { scope.launch { listState.animateScrollToItem(3) } }
+                            BottomItem(Icons.Rounded.Download, "COMPRESS", bottomTab == 0, Modifier.weight(1f)) { bottomTab = 0; scope.launch { listState.animateScrollToItem(3) } }
+                            BottomItem(Icons.Rounded.Tune, "PRESET", bottomTab == 1, Modifier.weight(1f)) { bottomTab = 1; scope.launch { listState.animateScrollToItem(2) } }
+                            BottomItem(Icons.Rounded.AutoStories, "GUIDE", bottomTab == 2, Modifier.weight(1f)) { bottomTab = 2; scope.launch { listState.animateScrollToItem(5) } }
+                            BottomItem(Icons.Rounded.Terminal, "LOG", bottomTab == 3, Modifier.weight(1f)) { bottomTab = 3; scope.launch { listState.animateScrollToItem(4) } }
                         }
                     }
-                    PersistentModeAccess("hd")
+                    Box(Modifier.align(Alignment.CenterStart).width(30.dp).fillMaxHeight()) {
+                        PersistentModeAccess("hd")
+                    }
                 }
             }
         }
@@ -529,18 +548,6 @@ private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun PillBadge(text: String) {
-    Box(
-        Modifier.shadow(8.dp, RoundedCornerShape(50), clip = false)
-            .clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(listOf(Blue, BlueDeep)))
-            .padding(horizontal = 14.dp, vertical = 7.dp)
-    ) {
-        Text(text, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp, maxLines = 1, softWrap = false)
-    }
-}
-
-@Composable
 private fun MeterRow(label: String, value: String, badge: String, ready: Boolean) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(InnerWhite)
@@ -655,7 +662,7 @@ private fun InfoPanel(title: String, body: String) {
 }
 
 @Composable
-private fun PhoneMock(safeZone: Boolean) {
+private fun PhoneMock(safeZone: Boolean, hasVideo: Boolean) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
             .background(Brush.verticalGradient(listOf(Color(0xFFEAF4FF), Color(0xFFDCEEFF))))
@@ -699,7 +706,12 @@ private fun PhoneMock(safeZone: Boolean) {
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            if (safeZone) "Area aman dari UI status WhatsApp (atas/bawah)" else "Perkiraan tampilan di status WhatsApp",
+            when {
+                !hasVideo && safeZone -> "Pilih video dulu — area aman dari UI status WhatsApp (atas/bawah)"
+                !hasVideo -> "Pilih video dulu — perkiraan tampilan di status WhatsApp"
+                safeZone -> "Area aman dari UI status WhatsApp (atas/bawah)"
+                else -> "Perkiraan tampilan di status WhatsApp"
+            },
             color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 20.dp)
         )
@@ -731,7 +743,7 @@ private fun BottomItem(icon: ImageVector, label: String, active: Boolean, modifi
         modifier.clip(RoundedCornerShape(22.dp))
             .background(if (active) Color(0xFFD9ECFF) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, contentDescription = label, tint = if (active) BlueDeep else Muted, modifier = Modifier.size(21.dp))
