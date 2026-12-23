@@ -1126,7 +1126,7 @@ class MainActivity : ComponentActivity() {
                 val applyTargetModeExtra: (Intent?) -> Unit = { source ->
                     val target = source?.getStringExtra(com.antidop.music.ui.mode.EXTRA_TARGET_MODE)
                     if (target != null) {
-                        source.removeExtra(com.antidop.music.ui.mode.EXTRA_TARGET_MODE)
+                        source?.removeExtra(com.antidop.music.ui.mode.EXTRA_TARGET_MODE)
                         latestSwitchExperienceMode.value(
                             when (target.lowercase()) {
                                 "story", "baca" -> com.antidop.music.webtoon.AppExperienceMode.STORY
