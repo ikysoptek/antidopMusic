@@ -1,8 +1,8 @@
 /*
  * Antidop Musik (C) 2026 - Detail template:
  * pratinjau video (Media3), info, slot foto/video + teks (job), lagu,
- * cek watermark, template terkait. Isi foto & export membuka layar editor
- * dalam aplikasi. Kegagalan job/watermark tidak memblokir detail.
+ * template terkait. Isi foto & export membuka layar editor dalam aplikasi.
+ * Kegagalan job tidak memblokir detail.
  */
 package com.antidop.music.ui.screens.template
 
@@ -40,14 +40,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -58,7 +56,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,11 +86,9 @@ import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.template.TemplateDetail
 import com.antidop.music.template.TemplateJob
 import com.antidop.music.template.TemplateViralScraper
-import com.antidop.music.template.WatermarkCheck
 import java.net.URLEncoder
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 
 private fun downloadPreview(context: Context, url: String, name: String) {
     runCatching {
@@ -126,20 +121,17 @@ private fun fmtSeconds(sec: Double?): String? {
 @Composable
 fun TemplateDetailScreen(navController: NavController, templateId: String) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var detail by remember { mutableStateOf<TemplateDetail?>(null) }
     var job by remember { mutableStateOf<TemplateJob?>(null) }
     var loading by remember { mutableStateOf(true) }
     var muted by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(true) }
-    var wmBusy by remember { mutableStateOf(false) }
-    var wm by remember { mutableStateOf<WatermarkCheck?>(null) }
     val bottomPad = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val pageUrl = "${TemplateViralScraper.BASE}/t/$templateId"
 
     LaunchedEffect(templateId, reload) {
-        loading = true; wm = null
+        loading = true
         TemplateViralScraper.init(context)
         coroutineScope {
             val d = async { runCatching { TemplateViralScraper.detail(templateId) }.getOrNull() }
@@ -162,11 +154,11 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
             ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = Tpl.Paper, modifier = Modifier.size(20.dp)) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                TplLabel("Template", color = Tpl.Red)
+                TplLabel("Antidop Template", color = Tpl.Red)
                 Text(
                     detail?.item?.title?.takeIf { it.isNotBlank() }
                         ?: job?.title?.takeIf { it.isNotBlank() }
-                        ?: if (loading) "Memuat template…" else "Template",
+                        ?: if (loading) "Memuat template…" else "Antidop Template",
                     color = Tpl.Paper, fontSize = 18.sp,
                     fontWeight = FontWeight.Black, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, lineHeight = 21.sp,
@@ -208,6 +200,10 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                 val t = d.item
                 val ratio = if (t.width != null && t.height != null && t.height > 0)
                     t.width.toFloat() / t.height else 9f / 16f
+                // Penomoran seksi tanpa lompat: seksi Lagu hanya ada bila ada lagu.
+                val isiSectionNo = if (d.songs.isNotEmpty()) "03" else "02"
+                val exportSectionNo = if (d.songs.isNotEmpty()) "04" else "03"
+                val relatedSectionNo = if (d.songs.isNotEmpty()) "05" else "04"
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp)
@@ -323,7 +319,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                     val j = job
                     Spacer(Modifier.height(20.dp))
                     SectionHead(
-                        "03", "Isi template",
+                        isiSectionNo, "Isi template",
                         trailing = if (j != null) "${j.slots.size} slot · ${j.texts.size} teks" else "",
                     )
                     Spacer(Modifier.height(10.dp))
@@ -394,66 +390,15 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                         }
                     }
 
-                    // Cek watermark + export
+                    // Export: isi foto di editor dalam aplikasi / unduh pratinjau
                     Spacer(Modifier.height(20.dp))
-                    SectionHead("04", "Watermark & export")
+                    SectionHead(exportSectionNo, "Export")
                     Spacer(Modifier.height(10.dp))
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
                             .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
                             .padding(14.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Shield, null, tint = Tpl.Lime, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Cek dulu sebelum export", color = Tpl.Paper,
-                                fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        TplButton(
-                            label = if (wmBusy) "Mengecek…" else "Cek watermark export",
-                            filled = false, enabled = !wmBusy, modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            wmBusy = true; wm = null
-                            scope.launch {
-                                wm = TemplateViralScraper.watermarkExportCheck(t.id)
-                                wmBusy = false
-                            }
-                        }
-                        wm?.let { r ->
-                            Spacer(Modifier.height(12.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                val good = r.checked && r.watermark == false
-                                Icon(
-                                    if (good) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                                    null, tint = if (good) Tpl.Lime else Tpl.Red,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    when {
-                                        !r.checked -> "Pengecekan gagal"
-                                        r.watermark == true -> "Export kena watermark"
-                                        r.watermark == false -> "Export tanpa watermark"
-                                        r.allowed == true -> "Export diizinkan server"
-                                        r.allowed == false -> "Export tidak diizinkan server"
-                                        else -> "Server menjawab, status tidak tegas"
-                                    },
-                                    color = Tpl.Paper, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
-                                )
-                            }
-                            val detailLine = listOfNotNull(
-                                r.tier.takeIf { it.isNotBlank() }?.let { "tier $it" },
-                                r.message.takeIf { it.isNotBlank() },
-                            ).joinToString("  ·  ")
-                            if (detailLine.isNotEmpty()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(detailLine, color = Tpl.Muted, fontSize = 11.sp, lineHeight = 15.sp)
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(Tpl.Red)
                                 .clickable {
@@ -499,7 +444,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 
                     if (d.related.isNotEmpty()) {
                         Spacer(Modifier.height(20.dp))
-                        SectionHead("05", "Template terkait")
+                        SectionHead(relatedSectionNo, "Template terkait")
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(d.related, key = { it.id }) { r ->

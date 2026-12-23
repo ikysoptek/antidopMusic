@@ -155,8 +155,7 @@ import com.antidop.music.streak.TopSongStatItem
 import com.antidop.music.ui.component.DynamicIslandSettingsDialog
 import com.antidop.music.ui.component.DeveloperLabel
 import com.antidop.music.ui.component.ProfileBorderDecoration
-import com.antidop.music.ui.component.ProfileBorderPickerDialog
-import com.antidop.music.ui.component.ProfileBorderPreview
+import com.antidop.music.ui.component.ProfileBorderPickerSection
 import com.antidop.music.ui.component.ProfileBorderStore
 import com.antidop.music.ui.component.ProfileBorders
 import com.antidop.music.ui.component.SpotifyBrandGreen
@@ -454,30 +453,6 @@ fun ProfileScreen(
         localAvatarUri.ifBlank { resolvedAccountAvatarUrl }
     }
 
-    // Direct Banner Picker (supports both Photo and Video)
-    val bannerMediaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val saved = copyPickedMediaToInternalFile(context, uri, "profile_banner_media")
-                if (saved != null) {
-                    localBannerUri = saved.first
-                    localBannerIsVideo = saved.second
-                    Toast.makeText(
-                        context,
-                        if (saved.second) com.antidop.music.utils.AppLocaleManager.localized("Video banner applied!", "Banner video berhasil dipasang!")
-                        else com.antidop.music.utils.AppLocaleManager.localized("Photo banner applied!", "Banner foto berhasil dipasang!"),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    localBannerUri = uri.toString()
-                    localBannerIsVideo = context.contentResolver.getType(uri)?.startsWith("video/") == true
-                }
-            }
-        }
-    }
-
     // Backup & Restore All Statistics Launchers
     val exportAllStatsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -555,7 +530,6 @@ fun ProfileScreen(
     var showTopSongsModal by rememberSaveable { mutableStateOf(false) }
     var showQuickToolsSheet by rememberSaveable { mutableStateOf(false) }
     var showDynamicIslandDialog by rememberSaveable { mutableStateOf(false) }
-    var showBorderPicker by rememberSaveable { mutableStateOf(false) }
     var selectedBorderId by remember { mutableStateOf(ProfileBorderStore.get(context)) }
     var selectedPeriod by rememberSaveable { mutableStateOf(SummaryPeriodFilter.ALL) }
 
@@ -740,11 +714,6 @@ fun ProfileScreen(
                 val headerTextPrimary = if (hasCustomBanner) Color.White else palette.textPrimary
                 val headerTextSecondary = if (hasCustomBanner) Color(0xFFD0D5E0) else palette.textSecondary
                 val headerTextMuted = if (hasCustomBanner) Color(0xFFA0A6B4) else palette.textMuted
-                val headerRingColors = if (hasCustomBanner || palette.isDark) {
-                    listOf(Color.White, Color(0xFFB8C0CC), Color.White)
-                } else {
-                    listOf(Color(0xFF15181F), Color(0xFF64748B), Color(0xFF15181F))
-                }
 
                 Box(
                     modifier = Modifier
@@ -857,11 +826,7 @@ fun ProfileScreen(
                                 .clip(RoundedCornerShape(50))
                                 .background(bannerChipBg)
                                 .border(1.dp, bannerChipBorder, RoundedCornerShape(50))
-                                .clickable {
-                                    bannerMediaPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                    )
-                                }
+                                .clickable { showEditProfileDialog = true }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                                 .testTag("profile_upload_banner_button")
                         ) {
@@ -914,8 +879,8 @@ fun ProfileScreen(
                                         .size(92.dp)
                                         .clip(CircleShape)
                                         .border(
-                                            width = 2.2.dp,
-                                            brush = Brush.linearGradient(colors = headerRingColors),
+                                            width = 1.dp,
+                                            color = headerTextPrimary.copy(alpha = 0.20f),
                                             shape = CircleShape
                                         )
                                         .padding(3.dp)
@@ -1010,11 +975,6 @@ fun ProfileScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = "✦",
-                                        fontSize = 10.sp,
-                                        color = headerTextPrimary.copy(alpha = 0.65f)
-                                    )
                                 }
 
                                 if (isDeveloperAccount) {
@@ -1094,61 +1054,6 @@ fun ProfileScreen(
             // =========================================================================
             // 3. LEVEL PENDENGAR CARD (Hexagonal Winged Headphone Emblem + XP Bar)
             // =========================================================================
-            item(key = "profile_border_card") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(cardBgBrush, RoundedCornerShape(20.dp))
-                        .border(1.dp, cardBorderBrush, RoundedCornerShape(20.dp))
-                        .clickable { showBorderPicker = true }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("profile_border_card"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    ProfileBorderPreview(def = effectiveBorder, size = 62.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = com.antidop.music.utils.AppLocaleManager.localized("Profile Border", "Border Profil"),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (isDeveloperAccount && effectiveBorder.developerOnly) {
-                                "${effectiveBorder.name} • Developer"
-                            } else {
-                                "${effectiveBorder.name} • ${effectiveBorder.requirementLabel()}"
-                            },
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(effectiveBorder.accent.copy(alpha = 0.16f))
-                            .border(1.dp, effectiveBorder.accent.copy(alpha = 0.55f), RoundedCornerShape(50))
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = com.antidop.music.utils.AppLocaleManager.localized("Change", "Ganti"),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
             item(key = "profile_kamu_section") {
                 ProfileKamuSection(
                     navController = navController,
@@ -2041,21 +1946,6 @@ fun ProfileScreen(
     // MODALS & INTERACTIVE SHEETS FOR ALL SYSTEMS
     // =========================================================================
 
-    if (showBorderPicker) {
-        ProfileBorderPickerDialog(
-            selectedId = effectiveBorder.id,
-            level = journeyState.levelSpec.level,
-            streakDays = effectiveStreakDays,
-            isDeveloper = isDeveloperAccount,
-            onSelect = { borderId ->
-                selectedBorderId = borderId
-                ProfileBorderStore.set(context, borderId)
-                showBorderPicker = false
-            },
-            onDismiss = { showBorderPicker = false }
-        )
-    }
-
     if (showStreakModal) {
         StreakDetailModalDialog(
             state = streakState,
@@ -2074,6 +1964,14 @@ fun ProfileScreen(
             currentBannerIsVideo = localBannerIsVideo,
             isYtLoggedIn = isYtLoggedIn,
             ytAccountName = resolvedYtName,
+            borderSelectedId = effectiveBorder.id,
+            borderLevel = journeyState.levelSpec.level,
+            borderStreakDays = effectiveStreakDays,
+            isDeveloperAccount = isDeveloperAccount,
+            onBorderSelect = { borderId ->
+                selectedBorderId = borderId
+                ProfileBorderStore.set(context, borderId)
+            },
             onSave = { newName, newHandle, newBio, newAvatar, newBannerUri, newBannerIsVid ->
                 localName = newName.trim().ifBlank { "User" }
                 localHandle = newHandle.trim().let {
@@ -3033,6 +2931,11 @@ private fun EditLocalProfileDialog(
     currentBannerIsVideo: Boolean,
     isYtLoggedIn: Boolean,
     ytAccountName: String,
+    borderSelectedId: String,
+    borderLevel: Int,
+    borderStreakDays: Int,
+    isDeveloperAccount: Boolean,
+    onBorderSelect: (String) -> Unit,
     onSave: (String, String, String, String, String, Boolean) -> Unit,
     onSyncFromAccount: () -> Unit,
     onOpenYouTubeLogin: () -> Unit,
@@ -3047,6 +2950,8 @@ private fun EditLocalProfileDialog(
     var avatarUri by rememberSaveable { mutableStateOf(currentAvatarUri) }
     var bannerUri by rememberSaveable { mutableStateOf(currentBannerUri) }
     var bannerIsVideo by rememberSaveable { mutableStateOf(currentBannerIsVideo) }
+    // Tab dialog: 0 = Profil & Banner, 1 = Border (pilihan border tinggal di sini)
+    var editTab by rememberSaveable { mutableIntStateOf(0) }
     val effectivePreviewAvatar = avatarUri.ifBlank { accountAvatarUri }
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
@@ -3115,8 +3020,8 @@ private fun EditLocalProfileDialog(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = com.antidop.music.utils.AppLocaleManager.localized(
-                        "Set your profile photo, photo/video banner, name, or sync from YT Music & Spotify",
-                        "Atur foto profil, banner foto/video, nama, atau sinkronkan dari akun YT Music & Spotify"
+                        "Set your profile photo, photo/video banner, border, and name",
+                        "Atur foto profil, banner foto/video, border, dan nama"
                     ),
                     fontSize = 12.sp,
                     color = palette.textSecondary,
@@ -3156,17 +3061,10 @@ private fun EditLocalProfileDialog(
                         )
                     }
 
-                    // Avatar inside Banner Preview
+                    // Avatar inside Banner Preview, lengkap dengan border terpasang
                     Box(
                         modifier = Modifier
-                            .size(76.dp)
-                            .clip(CircleShape)
-                            .background(palette.surfaceRaised)
-                            .border(
-                                2.dp,
-                                if (bannerUri.isNotBlank()) Color.White else palette.textPrimary,
-                                CircleShape
-                            )
+                            .size(104.dp)
                             .clickable {
                                 avatarPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -3174,24 +3072,92 @@ private fun EditLocalProfileDialog(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (effectivePreviewAvatar.isNotBlank()) {
-                            AsyncImage(
-                                model = effectivePreviewAvatar,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            EmptyAvatarSilhouetteIcon(
-                                tint = palette.textSecondary.copy(alpha = 0.72f),
-                                modifier = Modifier.size(38.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(palette.surfaceRaised)
+                                .border(
+                                    1.dp,
+                                    if (bannerUri.isNotBlank()) Color.White.copy(alpha = 0.35f)
+                                    else palette.borderStrong,
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (effectivePreviewAvatar.isNotBlank()) {
+                                AsyncImage(
+                                    model = effectivePreviewAvatar,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                EmptyAvatarSilhouetteIcon(
+                                    tint = palette.textSecondary.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
+                        }
+                        ProfileBorderDecoration(
+                            borderId = borderSelectedId,
+                            modifier = Modifier.size(104.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Tab: Profil & Banner | Border
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.chipUnselectedBg)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val tabLabels = listOf(
+                        com.antidop.music.utils.AppLocaleManager.localized("Profile & Banner", "Profil & Banner"),
+                        "Border"
+                    )
+                    tabLabels.forEachIndexed { index, label ->
+                        val tabSelected = editTab == index
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (tabSelected) palette.primaryButtonBg else Color.Transparent)
+                                .clickable { editTab = index }
+                                .padding(vertical = 8.dp)
+                                .testTag(if (index == 0) "edit_profile_tab_profile" else "edit_profile_tab_border"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (tabSelected) palette.primaryButtonFg else palette.textSecondary,
+                                maxLines = 1
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
+                if (editTab == 1) {
+                    // Pilihan border profil (langsung terpasang & tersimpan saat dipilih)
+                    ProfileBorderPickerSection(
+                        selectedId = borderSelectedId,
+                        level = borderLevel,
+                        streakDays = borderStreakDays,
+                        isDeveloper = isDeveloperAccount,
+                        avatarUri = effectivePreviewAvatar,
+                        onSelect = onBorderSelect
+                    )
+                } else {
                 // Avatar & Banner Picker Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3351,6 +3317,8 @@ private fun EditLocalProfileDialog(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

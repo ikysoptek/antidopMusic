@@ -188,50 +188,6 @@ private fun GlassIconButton(iconRes: Int, description: String, onClick: () -> Un
     }
 }
 
-/** Pill Audio | Video yang mengambang di bawah cover. */
-@Composable
-fun PlayerAudioVideoPill(
-    videoMode: Boolean,
-    onAudio: () -> Unit,
-    onVideo: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .antidopGlass(CircleShape, tintAlpha = 0.58f)
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        @Composable
-        fun seg(label: String, icon: Int, selected: Boolean, onClick: () -> Unit) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = if (selected) 1f else 0.7f),
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = label,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = if (selected) 1f else 0.7f)
-                )
-            }
-        }
-        seg("Audio", R.drawable.graphic_eq, !videoMode, onAudio)
-        seg("Lirik", R.drawable.play, videoMode, onVideo)
-    }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Karaoke per kata (dipakai player Klasik, Kartu Kaca, Ambient, baris aktif).
 //
@@ -330,9 +286,30 @@ fun karaokeWords(
     }
 }
 
-/** Filter warna latar sampul: saturasi dinaikkan agar blur tidak kusam. */
-fun vividCoverFilter(saturation: Float = 1.28f): ColorFilter =
-    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(saturation) })
+/**
+ * Filter warna latar sampul/foto: saturasi + kontras dinaikkan agar latar
+ * vivid dan tidak washed-out. Matriks dibangun manual (bobot luminance
+ * Android 0,213/0,715/0,072) lalu baris RGB diskalakan [contrast] dengan
+ * offset (1-contrast)*127,5 supaya titik tengah abu tidak bergeser.
+ * [contrast] default 1 = perilaku lama (Ambient tidak berubah).
+ */
+fun vividCoverFilter(saturation: Float = 1.28f, contrast: Float = 1f): ColorFilter {
+    val inv = 1f - saturation
+    val r = 0.213f * inv
+    val g = 0.715f * inv
+    val b = 0.072f * inv
+    val offset = (1f - contrast) * 127.5f
+    return ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                (r + saturation) * contrast, g * contrast, b * contrast, 0f, offset,
+                r * contrast, (g + saturation) * contrast, b * contrast, 0f, offset,
+                r * contrast, g * contrast, (b + saturation) * contrast, 0f, offset,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        )
+    )
+}
 
 /**
  * Teks baris lirik aktif dengan sorotan karaoke berjalan per kata.

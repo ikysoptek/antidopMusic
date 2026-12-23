@@ -462,13 +462,14 @@ fun TemplateHomeScreen(navController: NavController) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(Tpl.Red))
                     Spacer(Modifier.width(8.dp))
-                    TplLabel("Antidop Musik — Mode Template", color = Tpl.Paper)
+                    TplLabel("Antidop Musik", color = Tpl.Paper)
                     Spacer(Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "TEMPLATE", color = Tpl.Paper, fontSize = 52.sp,
-                    fontWeight = FontWeight.Black, letterSpacing = (-1).sp, lineHeight = 52.sp,
+                    "ANTIDOP TEMPLATE", color = Tpl.Paper, fontSize = 32.sp,
+                    fontWeight = FontWeight.Black, letterSpacing = (-1).sp, lineHeight = 36.sp,
+                    maxLines = 1,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -777,7 +778,7 @@ fun TemplateWebScreen(navController: NavController, startUrl: String, isTab: Boo
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
-                TplLabel("Template", color = Tpl.Red)
+                TplLabel("Antidop Template", color = Tpl.Red)
                 Text("LACAK PRESET", color = Tpl.Paper, fontSize = 30.sp, fontWeight = FontWeight.Black, lineHeight = 32.sp)
             }
         }
