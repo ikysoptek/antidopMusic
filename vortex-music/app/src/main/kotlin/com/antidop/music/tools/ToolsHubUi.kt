@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -153,23 +151,19 @@ internal fun ToolGroupGlyph(group: ToolGroup, tint: Color, modifier: Modifier = 
 }
 
 // ---------------------------------------------------------------------------------------------
-// Hub: Unggulan + daftar beritme per kategori
+// Hub: daftar beritme per kategori
 // ---------------------------------------------------------------------------------------------
 
 @Composable
 internal fun ToolsHubList(
     navController: NavController,
     tools: List<ToolDef>,
-    showFeatured: Boolean,
+    showHeader: Boolean,
     onResetFilter: () -> Unit,
 ) {
     val cardBg = toolsCardBg()
     val tileBg = toolsTileBg()
     val hairline = toolsHairline()
-    val featured = remember(tools, showFeatured) {
-        if (!showFeatured) emptyList()
-        else listOf("editimg", "pinterest", "tiktok", "faceswap").mapNotNull { id -> tools.firstOrNull { it.id == id } }
-    }
     val sections = remember(tools) {
         ToolsRegistry.groups.mapNotNull { g ->
             tools.filter { it.group == g }.takeIf { it.isNotEmpty() }?.let { g to it }
@@ -192,7 +186,7 @@ internal fun ToolsHubList(
                 }
             }
         } else {
-            if (showFeatured) {
+            if (showHeader) {
                 item(key = "tools_header") {
                     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
                         Text(
@@ -200,34 +194,12 @@ internal fun ToolsHubList(
                             color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold,
                             fontSize = 30.sp, letterSpacing = (-0.5).sp
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "${tools.size} alat siap pakai",
-                            color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.sp
-                        )
                     }
                 }
             }
-            if (featured.isNotEmpty()) {
-                item(key = "tools_featured") {
-                    Column(Modifier.padding(top = 14.dp)) {
-                        ToolsSectionLabel("Unggulan", featured.size)
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(featured, key = { it.id }) { t ->
-                                FeaturedToolCard(t, groupAccent(t.group), cardBg, tileBg, hairline) {
-                                    navController.navigate("tools/${t.id}")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            sections.forEach { (g, list) ->
+            sections.forEachIndexed { sectionIndex, (g, list) ->
                 item(key = "section_${g.name}") {
-                    Column(Modifier.padding(top = 22.dp)) {
+                    Column(Modifier.padding(top = if (sectionIndex == 0 && showHeader) 14.dp else 22.dp)) {
                         ToolsSectionLabel(localizedToolGroupLabel(g), list.size)
                         Column(
                             Modifier
@@ -278,50 +250,6 @@ private fun ToolsSectionLabel(title: String, count: Int) {
 }
 
 @Composable
-private fun FeaturedToolCard(
-    tool: ToolDef, accent: Color, cardBg: Color, tileBg: Color, hairline: Color, onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier
-            .width(244.dp)
-            .height(138.dp)
-            .clip(shape)
-            .background(cardBg)
-            .border(1.dp, hairline, shape)
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(tileBg),
-                contentAlignment = Alignment.Center
-            ) { ToolGroupGlyph(tool.group, accent, Modifier.size(20.dp)) }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = localizedToolGroupLabel(tool.group),
-                color = vxSub(), fontFamily = SoftSansFont, fontWeight = FontWeight.SemiBold,
-                fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-        }
-        Column {
-            Text(
-                text = tool.title,
-                color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.Bold,
-                fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = tool.desc,
-                color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.5.sp, lineHeight = 17.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun ToolListRow(tool: ToolDef, accent: Color, tileBg: Color, onClick: () -> Unit) {
     val chevron = vxSub().copy(alpha = 0.55f)
     Row(
@@ -363,24 +291,6 @@ private fun ToolListRow(tool: ToolDef, accent: Color, tileBg: Color, onClick: ()
 // ---------------------------------------------------------------------------------------------
 // Workspace
 // ---------------------------------------------------------------------------------------------
-
-@Composable
-internal fun ToolBadge(text: String) {
-    val isDeveloperBadge = text.startsWith("Developer")
-    val accent = if (isDeveloperBadge) Color(0xFFF59E0B) else LocalAppLogoTheme.current.primaryColor
-    Row(
-        Modifier
-            .clip(CircleShape)
-            .background(if (isDeveloperBadge) Color(0xFF450A0A).copy(alpha = 0.85f) else toolsCardBg())
-            .border(0.8.dp, accent.copy(alpha = 0.6f), CircleShape)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(accent))
-        Text(text = text, color = if (isDeveloperBadge) Color(0xFFFDE68A) else vxSub(), fontFamily = SoftSansFont, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1)
-    }
-}
 
 @Composable
 internal fun ToolImagePickZone(picked: PickedFile?, onClick: () -> Unit) {

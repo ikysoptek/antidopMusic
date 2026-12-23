@@ -267,9 +267,6 @@ fun ToolsHubScreen(navController: NavController, asTab: Boolean = false) {
         animationSpec = tween(200),
         label = "toolsSearchBorder"
     )
-    val accountEmails = rememberToolAccountEmails()
-    val isDev = RateLimiter.isDeveloperAny(accountEmails)
-
     VxScreen(asTab = asTab) {
         if (!asTab) VxHeader(stringResource(R.string.tools_header_title), "${ToolsConfig.BRAND} • scraper & API", onBack = { navController.popBackStack() })
 
@@ -349,19 +346,12 @@ fun ToolsHubScreen(navController: NavController, asTab: Boolean = false) {
             }
         }
 
-        if (isDev) {
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.padding(horizontal = 16.dp)) {
-                ToolBadge("Developer • bebas cooldown & limit")
-            }
-        }
-
         Spacer(Modifier.height(12.dp))
 
         ToolsHubList(
             navController = navController,
             tools = displayedTools,
-            showFeatured = selectedGroup == null && filterQuery.isBlank(),
+            showHeader = selectedGroup == null && filterQuery.isBlank(),
             onResetFilter = { filterQuery = ""; selectedGroup = null }
         )
     }
@@ -427,7 +417,6 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
         }
     }
 
-    val devBadge: (@Composable () -> Unit)? = if (isDev) { { ToolBadge("Developer • bebas cooldown & limit") } } else null
     val waitSec = (cooldown + 999) / 1000
     val canRun = !loading && cooldown <= 0L
     val runLabel = when {
@@ -438,7 +427,7 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
     val runHint = if (isDev) "" else stringResource(R.string.tools_cooldown_notice, tool.source.cooldownMs / 1000, tool.source.label.lowercase())
 
     VxScreen {
-        VxHeader(tool.title, tool.desc, onBack = { navController.popBackStack() }, trailing = devBadge)
+        VxHeader(tool.title, tool.desc, onBack = { navController.popBackStack() })
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -315,6 +317,7 @@ fun ThemeScreen(
             // 1. Live active theme + WCAG ratio summary card
             ActiveThemeSummaryCard(
                 activeTheme = activeTheme,
+                isDark = effectiveDark,
                 effectEnabled = effectEnabled,
                 visualStyle = visualStyle,
                 activeIconAlias = activeIconAlias,
@@ -441,6 +444,7 @@ fun ThemeScreen(
 @Composable
 private fun ActiveThemeSummaryCard(
     activeTheme: ThemeSpec,
+    isDark: Boolean,
     effectEnabled: Boolean,
     visualStyle: AppVisualStyle,
     activeIconAlias: LauncherIconAlias,
@@ -451,26 +455,56 @@ private fun ActiveThemeSummaryCard(
         contrastRatio(scheme.onSurface, scheme.surface)
     }
 
-    SettingsCard(contentPadding = PaddingValues(18.dp)) {
+    SettingsCard(contentPadding = PaddingValues(14.dp)) {
+        // Hero: pratinjau mini-UI hidup tema aktif (mock pemutar, warna asli tema)
+        ThemeMiniPreview(
+            spec = activeTheme,
+            isDark = isDark,
+            animateEffect = effectEnabled && activeTheme.supportsEffect(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(152.dp),
+        )
+
+        Spacer(Modifier.height(14.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AntidopLogoBadge(
-                size = 52.dp,
+                size = 46.dp,
                 containerColor = scheme.surfaceContainerHigh,
                 iconStyleDrawableRes = activeIconAlias.inAppDrawableRes,
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = AppLocaleManager.localized(activeTheme.nameEn, activeTheme.nameId),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = AppLocaleManager.localized(activeTheme.nameEn, activeTheme.nameId),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(scheme.primary.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = AppLocaleManager.localized("Active", "Aktif"),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = AppLocaleManager.localized(activeTheme.taglineEn, activeTheme.taglineId),
@@ -482,23 +516,16 @@ private fun ActiveThemeSummaryCard(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(scheme.onSurface.copy(alpha = 0.07f))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            ) {
-                Text(
-                    text = "WCAG ${"%.1f".format(surfaceContrast)}:1 \u2713",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
+            Text(
+                text = "WCAG ${"%.1f".format(surfaceContrast)}:1",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 1,
+            )
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         SettingsDivider()
         Spacer(Modifier.height(12.dp))
 
@@ -536,6 +563,233 @@ private fun ActiveThemeSummaryCard(
                         fontWeight = FontWeight.Bold,
                         color = scheme.primary,
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Pratinjau mini-UI hidup satu tema: mock pemutar mungil (bar atas, cover,
+ * garis judul/artis, chip aksen, bilah pemutar + progress + tombol play)
+ * yang seluruh warnanya diambil dari palet asli tema tersebut.
+ */
+@Composable
+private fun ThemeMiniPreview(
+    spec: ThemeSpec,
+    isDark: Boolean,
+    animateEffect: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette = spec.resolvePalette(isDark)
+    val scheme = remember(spec.id, isDark) { palette.toMaterialColorScheme() }
+    val accent = Color(spec.accentPreviewHex)
+    val gradient = remember(spec.id, isDark) {
+        val stops = palette.gradientColors
+        if (stops.size >= 2) stops
+        else listOf(palette.backgroundColor, palette.surfaceColor, palette.surfaceContainerColor)
+    }
+    val coverShape = if (spec.id.hashCode() % 2 == 0) CircleShape else RoundedCornerShape(13.dp)
+    val previewShape = RoundedCornerShape(16.dp)
+
+    Box(
+        modifier = modifier
+            .clip(previewShape)
+            .background(Brush.linearGradient(gradient))
+            .border(1.dp, scheme.onSurface.copy(alpha = 0.10f), previewShape),
+    ) {
+        ThemeBackdropLayer(
+            theme = spec,
+            isDark = isDark,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (animateEffect) {
+            ThemeEffectCanvas(
+                theme = spec,
+                isDark = isDark,
+                intensity = EffectIntensity.LOW,
+                speed = EffectSpeed.SLOW,
+                isRunning = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+        ) {
+            // Bar atas mini: logo + garis judul halaman + dua ikon bulat
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(19.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AntidopLogo(tint = scheme.onPrimaryContainer, modifier = Modifier.size(11.dp))
+                }
+                Spacer(Modifier.width(7.dp))
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(scheme.onSurface.copy(alpha = 0.85f)),
+                )
+                Spacer(Modifier.weight(1f))
+                repeat(2) { index ->
+                    if (index > 0) Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHigh.copy(alpha = 0.92f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(scheme.onSurfaceVariant.copy(alpha = 0.8f)),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Cover + garis judul/artis + chip aksen
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(coverShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(scheme.primary, accent, scheme.tertiary),
+                            ),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), coverShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AntidopLogo(tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.86f)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(scheme.onSurface.copy(alpha = 0.92f)),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.58f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(scheme.onSurfaceVariant.copy(alpha = 0.75f)),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(scheme.primaryContainer.copy(alpha = 0.92f))
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(scheme.primary),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(20.dp)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(scheme.onPrimaryContainer.copy(alpha = 0.85f)),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // Bilah pemutar mini: tombol play + progress + penanda berikutnya
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(scheme.surfaceContainer.copy(alpha = 0.92f))
+                    .border(
+                        1.dp,
+                        scheme.onSurface.copy(alpha = 0.08f),
+                        RoundedCornerShape(13.dp),
+                    )
+                    .padding(horizontal = 9.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(25.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.play),
+                        contentDescription = null,
+                        tint = scheme.onPrimary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(9.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(scheme.onSurface.copy(alpha = 0.18f)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.58f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(scheme.primary),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(start = (maxWidth * 0.58f - 4.dp).coerceAtLeast(0.dp))
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary)
+                            .border(1.5.dp, scheme.surfaceContainer, CircleShape),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    repeat(2) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(scheme.onSurfaceVariant.copy(alpha = 0.85f)),
+                        )
+                    }
                 }
             }
         }
@@ -623,120 +877,66 @@ private fun ThemeGalleryCard(
     val systemDark = isSystemInDarkTheme()
     val cardIsDark = spec.resolveUseDark(systemDark, userPrefDark)
     val palette = spec.resolvePalette(cardIsDark)
-    val accent = Color(spec.accentPreviewHex)
     val cardScheme = remember(spec.id, cardIsDark) {
         palette.toMaterialColorScheme()
     }
+    val cardShape = RoundedCornerShape(22.dp)
+    val modeLabel = when {
+        spec.id == ThemeCatalog.DEFAULT_THEME_ID -> AppLocaleManager.localized("Default", "Bawaan")
+        else -> when (spec.appearanceMode) {
+            ThemeAppearanceMode.FIXED_DARK -> AppLocaleManager.localized("Dark", "Gelap")
+            ThemeAppearanceMode.FIXED_LIGHT -> AppLocaleManager.localized("Light", "Terang")
+            ThemeAppearanceMode.FOLLOW_SYSTEM -> if (cardIsDark) {
+                AppLocaleManager.localized("Dark", "Gelap")
+            } else {
+                AppLocaleManager.localized("Light", "Terang")
+            }
+        }
+    }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = cardShape,
         color = settingsCardColor(),
         border = BorderStroke(
             width = if (isSelected) 2.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary
+            color = if (isSelected) cardScheme.primary
             else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(cardShape)
             .clickable(onClick = onSelect)
             .testTag("theme_card_${spec.id}"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Color + optional single active mini effect swatch header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(78.dp)
-                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
+                    .padding(start = 10.dp, end = 10.dp, top = 10.dp),
             ) {
-                ThemeBackdropLayer(
-                    theme = spec,
+                ThemeMiniPreview(
+                    spec = spec,
                     isDark = cardIsDark,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (animateMiniPreview) {
-                    ThemeEffectCanvas(
-                        theme = spec,
-                        isDark = cardIsDark,
-                        intensity = EffectIntensity.LOW,
-                        speed = EffectSpeed.SLOW,
-                        isRunning = true,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                // Sample UI bar & contrast pills inside swatch
-                Column(
+                    animateEffect = animateMiniPreview,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val badgeLabel = when {
-                            isSelected -> AppLocaleManager.localized("Active", "Dipakai")
-                            spec.id == ThemeCatalog.DEFAULT_THEME_ID -> AppLocaleManager.localized("Default", "Bawaan")
-                            else -> when (spec.appearanceMode) {
-                                ThemeAppearanceMode.FIXED_DARK -> AppLocaleManager.localized("Dark", "Gelap")
-                                ThemeAppearanceMode.FIXED_LIGHT -> AppLocaleManager.localized("Light", "Terang")
-                                ThemeAppearanceMode.FOLLOW_SYSTEM -> if (cardIsDark) AppLocaleManager.localized("Dark", "Gelap") else AppLocaleManager.localized("Light", "Terang")
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary
-                            else cardScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                        ) {
-                            Text(
-                                text = badgeLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else cardScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(cardScheme.primary)
-                                    .border(0.7.dp, Color.White.copy(alpha = 0.55f), CircleShape),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                                    .border(0.7.dp, Color.White.copy(alpha = 0.55f), CircleShape),
-                            )
-                        }
-                    }
-
-                    Row(
+                        .fillMaxWidth()
+                        .height(140.dp),
+                )
+                if (isSelected) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(cardScheme.surfaceContainer.copy(alpha = 0.78f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(cardScheme.primary)
+                            .border(1.5.dp, settingsCardColor(), CircleShape),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "Aa Bb",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = cardScheme.onSurface,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .height(8.dp)
-                                .width(28.dp)
-                                .clip(CircleShape)
-                                .background(cardScheme.primary),
+                        Icon(
+                            painter = painterResource(R.drawable.check),
+                            contentDescription = AppLocaleManager.localized("Active theme", "Tema aktif"),
+                            tint = cardScheme.onPrimary,
+                            modifier = Modifier.size(13.dp),
                         )
                     }
                 }
@@ -747,42 +947,82 @@ private fun ThemeGalleryCard(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                Text(
-                    text = AppLocaleManager.localized(spec.nameEn, spec.nameId),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = AppLocaleManager.localized(spec.nameEn, spec.nameId),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isSelected) {
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = AppLocaleManager.localized("Active", "Aktif"),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = cardScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = AppLocaleManager.localized(spec.taglineEn, spec.taglineId),
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 15.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     minLines = 2,
                 )
                 Spacer(Modifier.height(10.dp))
-                if (spec.supportsEffect()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                            .clickable(onClick = onPreviewEffect)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(cardScheme.primary),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(spec.accentPreviewHex)),
+                        )
+                        Spacer(Modifier.width(7.dp))
                         Text(
-                            text = AppLocaleManager.localized("View Effect", "Lihat efek"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = modeLabel,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                         )
                     }
-                } else {
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(Modifier.weight(1f))
+                    if (spec.supportsEffect()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onPreviewEffect)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = AppLocaleManager.localized("View Effect", "Lihat efek"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -972,20 +1212,24 @@ private fun Antidop15IconsSection(
             },
         )
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
 
-        // Pil untuk ikon bawaan adaptif/klasik
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Dua ikon bawaan sebagai tile sejajar dengan grid HD di bawahnya
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             listOf(LauncherIconAlias.DEFAULT, LauncherIconAlias.STATIC).forEach { baseAlias ->
-                SettingsPillChoice(
-                    label = AppLocaleManager.localized(baseAlias.titleEn, baseAlias.titleId),
-                    selected = selectedAlias == baseAlias,
+                IconAliasTile(
+                    alias = baseAlias,
+                    isSelected = selectedAlias == baseAlias,
                     onClick = { onSelectAlias(baseAlias) },
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
 
         // Grid 3 kolom untuk 15 ikon HD
         val iconRows = LauncherIconAlias.custom15Styles.chunked(3)
@@ -996,84 +1240,122 @@ private fun Antidop15IconsSection(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 rowAliases.forEach { alias ->
-                    val isSelected = selectedAlias == alias
-                    val tileShape = RoundedCornerShape(16.dp)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(tileShape)
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                else settingsBackgroundColor()
-                            )
-                            .border(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                                shape = tileShape,
-                            )
-                            .clickable { onSelectAlias(alias) }
-                            .testTag("icon_style_${alias.name}"),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                alias.inAppDrawableRes?.let { resId ->
-                                    Image(
-                                        painter = painterResource(id = resId),
-                                        contentDescription = alias.titleId,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                            .scale(1.22f),
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = AppLocaleManager.localized(alias.titleEn, alias.titleId),
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(6.dp)
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "\u2713",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            }
-                        }
-                    }
+                    IconAliasTile(
+                        alias = alias,
+                        isSelected = selectedAlias == alias,
+                        onClick = { onSelectAlias(alias) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 repeat(3 - rowAliases.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
+            }
+        }
+    }
+}
+
+/** Tile ikon/logo: squircle besar, ring aksen + badge centang + label Aktif saat terpilih. */
+@Composable
+private fun IconAliasTile(
+    alias: LauncherIconAlias,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tileShape = RoundedCornerShape(18.dp)
+    val iconShape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .clip(tileShape)
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                else settingsBackgroundColor()
+            )
+            .border(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                shape = tileShape,
+            )
+            .clickable(onClick = onClick)
+            .testTag("icon_style_${alias.name}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 13.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(iconShape)
+                    .background(Color.Black)
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                        iconShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                val resId = alias.inAppDrawableRes
+                if (resId != null) {
+                    Image(
+                        painter = painterResource(id = resId),
+                        contentDescription = alias.titleId,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(1.22f),
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.antidop_icon),
+                        contentDescription = alias.titleId,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            Text(
+                text = AppLocaleManager.localized(alias.titleEn, alias.titleId),
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = if (isSelected) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                minLines = 2,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = if (isSelected) AppLocaleManager.localized("Active", "Aktif") else " ",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+        }
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.check),
+                    contentDescription = AppLocaleManager.localized("Active icon", "Ikon aktif"),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(12.dp),
+                )
             }
         }
     }

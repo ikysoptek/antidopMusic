@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -222,11 +223,15 @@ fun SettingsScreen(
                 )
             )
     ) {
-        // Header: tombol kembali lingkaran + judul besar
-        Box(
+        // Header: tombol kembali lingkaran + judul sejajar satu baris di
+        // bawah status bar (inset atas hanya dari statusBarsPadding di sini;
+        // kolom luar sengaja hanya Horizontal + Bottom).
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
@@ -246,14 +251,16 @@ fun SettingsScreen(
                     modifier = Modifier.size(20.dp),
                 )
             }
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = stringResource(R.string.settings),
+                fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
         }
-        Text(
-            text = stringResource(R.string.settings),
-            fontSize = 32.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp),
-        )
 
         Column(
             modifier = Modifier

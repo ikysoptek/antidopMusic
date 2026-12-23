@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +36,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -294,7 +294,14 @@ internal fun CleanPreferenceGroupTitle(title: String, modifier: Modifier = Modif
     )
 }
 
-/** Header sub-halaman: tombol kembali lingkaran + judul tengah. */
+/**
+ * Header sub-halaman: tombol kembali lingkaran + judul sejajar satu baris,
+ * selalu di bawah status bar. statusBarsPadding di sini adalah satu-satunya
+ * inset atas header: pemanggil overlay mencadangkan ruang status bar +
+ * AppBarHeight (64dp = 10 + 44 + 10) untuk kontennya, pemanggil alur kolom
+ * (About/Storage) dan Scaffold topBar (FontLicenses) tidak menambah inset
+ * atas lagi, jadi tidak ada padding dobel.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SettingsHeader(
@@ -303,15 +310,15 @@ internal fun SettingsHeader(
     onLongClickBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(settingsCardColor())
@@ -329,15 +336,15 @@ internal fun SettingsHeader(
                 modifier = Modifier.size(20.dp),
             )
         }
+        Spacer(Modifier.width(14.dp))
         Text(
             text = title,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 56.dp),
+            modifier = Modifier.weight(1f),
         )
     }
 }
