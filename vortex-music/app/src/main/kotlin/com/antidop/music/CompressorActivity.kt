@@ -104,7 +104,7 @@ class CompressorActivity : ComponentActivity() {
     private var transformer: Transformer? = null
     private var status by mutableStateOf("Pilih video dari galeri")
     private var busy by mutableStateOf(false)
-    private var progress by mutableIntStateOf(0)
+    private var encodeProgress by mutableIntStateOf(0)
     private var originalBytes by mutableStateOf<Long?>(null)
     private var encodedBytes by mutableStateOf<Long?>(null)
     private var durationMs by mutableLongStateOf(0L)
@@ -130,7 +130,7 @@ class CompressorActivity : ComponentActivity() {
                     if (uri != null) {
                         video = uri
                         encodedBytes = null
-                        progress = 0
+                        encodeProgress = 0
                         status = "Video dipilih"
                         readMeta(uri)
                         log("VIDEO: ${videoInfo.ifBlank { "terpilih" }} • ${fmtMb(originalBytes)}")
@@ -140,7 +140,7 @@ class CompressorActivity : ComponentActivity() {
                     val holder = ProgressHolder()
                     while (busy) {
                         if (transformer?.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                            progress = holder.progress
+                            encodeProgress = holder.progress
                             status = "Memproses ${holder.progress}%"
                         }
                         delay(300)
@@ -190,7 +190,7 @@ class CompressorActivity : ComponentActivity() {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Gauge(
                                             fraction = when {
-                                                busy -> progress / 100f
+                                                busy -> encodeProgress / 100f
                                                 savedPct != null -> (savedPct.coerceIn(0, 100)) / 100f
                                                 else -> 0f
                                             },
@@ -207,7 +207,7 @@ class CompressorActivity : ComponentActivity() {
                                             MeterRow(
                                                 "ENCODED",
                                                 "${fmtMb(encodedBytes ?: estBytes)} (${"%.2f Mbps".format(presets[preset].bitrate / 1_000_000.0).replace('.', ',')})",
-                                                when { busy -> "$progress%"; encodedBytes != null -> "DONE"; else -> "READY" },
+                                                when { busy -> "$encodeProgress%"; encodedBytes != null -> "DONE"; else -> "READY" },
                                                 true
                                             )
                                         }
@@ -270,9 +270,9 @@ class CompressorActivity : ComponentActivity() {
                                         ) {
                                             Icon(Icons.Rounded.Movie, contentDescription = null, tint = Blue, modifier = Modifier.size(18.dp))
                                         }
-                                        ProgressTrack(if (busy) progress / 100f else if (encodedBytes != null) 1f else 0f, Modifier.weight(1f))
+                                        ProgressTrack(if (busy) encodeProgress / 100f else if (encodedBytes != null) 1f else 0f, Modifier.weight(1f))
                                         Text(
-                                            "${if (busy) fmtTime(durationMs * progress / 100) else "00:00"} / ${fmtTime(durationMs)}",
+                                            "${if (busy) fmtTime(durationMs * encodeProgress / 100) else "00:00"} / ${fmtTime(durationMs)}",
                                             color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -342,7 +342,7 @@ class CompressorActivity : ComponentActivity() {
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Text(
-                                            if (busy) "MEMPROSES $progress%" else "GAS KOMPRES",
+                                            if (busy) "MEMPROSES $encodeProgress%" else "GAS KOMPRES",
                                             color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp
                                         )
                                         Text(
@@ -457,7 +457,7 @@ class CompressorActivity : ComponentActivity() {
             .setEffects(Effects(emptyList(), listOf<Effect>(Presentation.createForShortSide(side))))
             .build()
         busy = true
-        progress = 0
+        encodeProgress = 0
         encodedBytes = null
         status = "Memproses..."
         log("ENCODE: ${preset.label} ${preset.sub} • sisi pendek ${side}px • ${preset.bitrate / 1000} kbps${if (capSec > 0) " • cap ${capSec}s" else ""}")
@@ -468,7 +468,7 @@ class CompressorActivity : ComponentActivity() {
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     busy = false
-                    progress = 100
+                    encodeProgress = 100
                     encodedBytes = output.length()
                     status = save(output)
                     log("SELESAI: ${fmtMb(encodedBytes)} • $status")
