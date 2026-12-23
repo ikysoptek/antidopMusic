@@ -1,23 +1,19 @@
 package com.antidop.music.ui.screens
 
-import androidx.lifecycle.repeatOnLifecycle
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.LocationManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,43 +21,61 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.sin
+import kotlin.random.Random
 
 enum class WeatherKind { SUN, NIGHT, PARTLY, CLOUD, FOG, RAIN, STORM, SNOW }
 
@@ -180,36 +194,126 @@ fun WeatherCard(modifier: Modifier = Modifier) {
     }
     val w = info ?: return
 
-    val colors = when (w.kind) {
-        WeatherKind.SUN -> listOf(Color(0xFF3A2A0E), Color(0xFF1A1408))
-        WeatherKind.PARTLY -> listOf(Color(0xFF2B2A3A), Color(0xFF14151F))
-        WeatherKind.NIGHT -> listOf(Color(0xFF111A3A), Color(0xFF080B1A))
-        WeatherKind.CLOUD -> listOf(Color(0xFF262B35), Color(0xFF12151B))
-        WeatherKind.FOG -> listOf(Color(0xFF2A2F36), Color(0xFF15181D))
-        WeatherKind.RAIN -> listOf(Color(0xFF16263A), Color(0xFF0A1220))
-        WeatherKind.STORM -> listOf(Color(0xFF241A38), Color(0xFF0C0A18))
-        WeatherKind.SNOW -> listOf(Color(0xFF22303F), Color(0xFF111923))
+    // Gerimis dibedakan dari hujan deras lewat label data yang sudah ada (teks tidak berubah).
+    val drizzle = w.label == "Gerimis"
+    val hour = remember(w.kind) { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val sky = remember(w.kind, hour) { skyColors(w.kind, hour) }
+    val skyTop = animateColorAsState(sky.first, tween(900), label = "skyTop")
+    val skyMid = animateColorAsState(sky.second, tween(900), label = "skyMid")
+    val skyBottom = animateColorAsState(sky.third, tween(900), label = "skyBottom")
+
+    // Reduced motion: pose statis elegan, tanpa loop frame.
+    val reducedMotion = remember {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+            ) == 0f
+        }.getOrDefault(false)
     }
-    // waktu terus berjalan (tidak di-reset) supaya gerakan tidak loncat
-    val t by produceState(0f) {
-        val start = androidx.compose.runtime.withFrameNanos { it }
-        while (true) androidx.compose.runtime.withFrameNanos { value = (it - start) / 9_000_000_000f }
+    // Animasi hanya berjalan saat kartu benar-benar terlihat di layar.
+    val screenHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    var cardVisible by remember { mutableStateOf(true) }
+    var timeSec by remember { mutableFloatStateOf(2.7f) }
+    LaunchedEffect(cardVisible, reducedMotion) {
+        if (!cardVisible || reducedMotion) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                last = now
+                timeSec += dt
+            }
+        }
     }
 
-    androidx.compose.foundation.layout.Box(
+    // Crossfade antar kondisi: adegan lama memudar, adegan baru masuk.
+    var shownKind by remember { mutableStateOf(w.kind) }
+    var prevKind by remember { mutableStateOf<WeatherKind?>(null) }
+    val fade = remember { Animatable(1f) }
+    LaunchedEffect(w.kind) {
+        if (w.kind != shownKind) {
+            prevKind = shownKind
+            shownKind = w.kind
+            fade.snapTo(0f)
+            fade.animateTo(1f, tween(900))
+            prevKind = null
+        }
+    }
+
+    val assets = remember { WeatherSceneAssets() }
+    val layerPaint = remember { Paint() }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(172.dp)
             .clip(RoundedCornerShape(26.dp))
-            .background(Brush.linearGradient(colors))
+            .onGloballyPositioned { coords ->
+                val y = coords.positionInWindow().y
+                val visibleNow = y + coords.size.height > 0f && y < screenHeightPx
+                if (visibleNow != cardVisible) cardVisible = visibleNow
+            }
     ) {
-        Canvas(Modifier.fillMaxSize()) { drawAtmosphere(w.kind, t) }
+        // Satu Canvas untuk seluruh kartu: langit, atmosfer, dan ikon cuaca menyatu.
+        Canvas(Modifier.fillMaxSize()) {
+            val t = timeSec
+            drawRect(
+                Brush.linearGradient(
+                    listOf(skyTop.value, skyMid.value, skyBottom.value),
+                    start = Offset(0f, 0f), end = Offset(size.width * 0.7f, size.height)
+                ),
+                size = size
+            )
+            val focalX = minOf(82.dp.toPx(), size.width * 0.30f)
+            val prev = prevKind
+            val f = fade.value
+            if (prev != null && f < 1f) {
+                drawSceneWithAlpha(1f - f, layerPaint) {
+                    drawWeatherScene(prev, t, assets, focalX, w.windKmh, drizzle, hour)
+                }
+                drawSceneWithAlpha(f, layerPaint) {
+                    drawWeatherScene(shownKind, t, assets, focalX, w.windKmh, drizzle, hour)
+                }
+            } else {
+                drawWeatherScene(shownKind, t, assets, focalX, w.windKmh, drizzle, hour)
+            }
+            // Peredup halus di sisi teks + vignette + kilau atas + garis tepi dalam.
+            drawRect(
+                Brush.horizontalGradient(
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                    startX = size.width * 0.38f, endX = size.width
+                ),
+                size = size
+            )
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.20f)),
+                    center = Offset(size.width * 0.42f, size.height * 0.42f),
+                    radius = size.width * 0.78f
+                ),
+                size = size
+            )
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.07f), Color.Transparent),
+                    startY = 0f, endY = size.height * 0.45f
+                ),
+                size = size
+            )
+            drawRoundRect(
+                Color.White.copy(alpha = 0.10f),
+                topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
+                cornerRadius = CornerRadius(26.dp.toPx()),
+                style = Stroke(1.dp.toPx())
+            )
+        }
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Canvas(Modifier.size(132.dp)) { drawWeather(w.kind, t) }
-            Spacer(Modifier.width(10.dp))
+            // Ruang adegan cuaca (lebar sama seperti ikon lama, posisi teks tidak bergeser).
+            Spacer(Modifier.width(142.dp))
             Column(Modifier.weight(1f)) {
                 Text(w.city, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Row(verticalAlignment = Alignment.Top) {
@@ -222,208 +326,980 @@ fun WeatherCard(modifier: Modifier = Modifier) {
     }
 }
 
-// ───────────────────────── animasi ─────────────────────────
-
-private fun DrawScope.cloud(cx: Float, cy: Float, s: Float, color: Color) {
-    drawCircle(color, s * 0.30f, Offset(cx - s * 0.28f, cy + s * 0.05f))
-    drawCircle(color, s * 0.40f, Offset(cx + s * 0.02f, cy - s * 0.10f))
-    drawCircle(color, s * 0.28f, Offset(cx + s * 0.34f, cy + s * 0.08f))
-    drawRoundRect(color, Offset(cx - s * 0.56f, cy + s * 0.05f), Size(s * 1.18f, s * 0.33f),
-        androidx.compose.ui.geometry.CornerRadius(s * 0.16f))
+private fun DrawScope.drawSceneWithAlpha(alpha: Float, paint: Paint, block: DrawScope.() -> Unit) {
+    if (alpha >= 0.999f) {
+        block()
+        return
+    }
+    if (alpha <= 0.001f) return
+    paint.alpha = alpha
+    drawIntoCanvas { canvas ->
+        canvas.saveLayer(Rect(0f, 0f, size.width, size.height), paint)
+        block()
+        canvas.restore()
+    }
 }
 
-private fun DrawScope.sun(cx: Float, cy: Float, r: Float, t: Float) {
-    val pulse = 1f + 0.06f * sin(t * 2f * PI.toFloat() * 3f)
-    drawCircle(
-        Brush.radialGradient(listOf(Color(0x66FFC83D), Color.Transparent), Offset(cx, cy), r * 2.3f * pulse),
-        r * 2.3f * pulse, Offset(cx, cy)
+// ───────────────────────── palet & langit ─────────────────────────
+
+private fun skyColors(kind: WeatherKind, hour: Int): Triple<Color, Color, Color> {
+    val night = hour >= 19 || hour < 5
+    val dusk = hour in 17..18 || hour in 5..6
+    return when (kind) {
+        WeatherKind.SUN -> when {
+            dusk -> Triple(Color(0xFF3D3A72), Color(0xFF7A4660), Color(0xFF2A1E40))
+            night -> Triple(Color(0xFF16224D), Color(0xFF0C1430), Color(0xFF05081A))
+            else -> Triple(Color(0xFF2E7CD6), Color(0xFF1B4E8A), Color(0xFF0D2B52))
+        }
+        WeatherKind.PARTLY -> when {
+            dusk -> Triple(Color(0xFF3A3E6E), Color(0xFF6E4A63), Color(0xFF241E3D))
+            night -> Triple(Color(0xFF1A2750), Color(0xFF101A38), Color(0xFF070C20))
+            else -> Triple(Color(0xFF35679E), Color(0xFF1E3F63), Color(0xFF101F36))
+        }
+        WeatherKind.NIGHT -> Triple(Color(0xFF16224D), Color(0xFF0C1430), Color(0xFF05081A))
+        WeatherKind.CLOUD ->
+            if (night) Triple(Color(0xFF232E42), Color(0xFF151D2C), Color(0xFF0A0F18))
+            else Triple(Color(0xFF3D4E63), Color(0xFF263442), Color(0xFF141C26))
+        WeatherKind.FOG ->
+            if (night) Triple(Color(0xFF2A313B), Color(0xFF1B2029), Color(0xFF10141B))
+            else Triple(Color(0xFF4A5766), Color(0xFF313B47), Color(0xFF1B222C))
+        WeatherKind.RAIN ->
+            if (night) Triple(Color(0xFF1B3350), Color(0xFF101F36), Color(0xFF070F1C))
+            else Triple(Color(0xFF274B6E), Color(0xFF162E47), Color(0xFF0A1828))
+        WeatherKind.STORM -> Triple(Color(0xFF2C2450), Color(0xFF1B1738), Color(0xFF0B091E))
+        WeatherKind.SNOW ->
+            if (night) Triple(Color(0xFF2A4060), Color(0xFF1A2A44), Color(0xFF0E1A2C))
+            else Triple(Color(0xFF3E5A78), Color(0xFF263D57), Color(0xFF152636))
+    }
+}
+
+private class CloudPalette(
+    val top: Color, val mid: Color, val bottom: Color, val rim: Color
+)
+
+private fun cloudPalette(kind: WeatherKind, flash: Float = 0f): CloudPalette {
+    val base = when (kind) {
+        WeatherKind.SUN, WeatherKind.PARTLY ->
+            CloudPalette(Color(0xFFFFFFFF), Color(0xFFE9F1FA), Color(0xFFB7C9DE), Color(0xFFFFE9B8))
+        WeatherKind.NIGHT ->
+            CloudPalette(Color(0xFFB4C0DE), Color(0xFF7C8CB2), Color(0xFF49587E), Color(0xFFE8EEFF))
+        WeatherKind.CLOUD ->
+            CloudPalette(Color(0xFFF2F5F9), Color(0xFFC3CEDC), Color(0xFF8C9DB2), Color(0xFFFFFFFF))
+        WeatherKind.FOG ->
+            CloudPalette(Color(0xFFDCE2EA), Color(0xFFAEB9C6), Color(0xFF7E8B9B), Color(0xFFF4F7FB))
+        WeatherKind.RAIN ->
+            CloudPalette(Color(0xFFD9E4F0), Color(0xFFA9BCD2), Color(0xFF6E8299), Color(0xFFDFF0FF))
+        WeatherKind.STORM ->
+            CloudPalette(Color(0xFF8B93AD), Color(0xFF5D6580), Color(0xFF343C55), Color(0xFFC9BFFF))
+        WeatherKind.SNOW ->
+            CloudPalette(Color(0xFFFFFFFF), Color(0xFFDCE8F4), Color(0xFFA7BCD2), Color(0xFFFFFFFF))
+    }
+    if (flash <= 0.01f) return base
+    val k = (flash * 0.55f).coerceIn(0f, 0.6f)
+    return CloudPalette(
+        lerp(base.top, Color.White, k), lerp(base.mid, Color(0xFFE6DEFF), k),
+        lerp(base.bottom, Color(0xFF9A93C4), k), base.rim
     )
-    rotate(t * 360f, Offset(cx, cy)) {
-        for (i in 0 until 12) {
-            val a = (i * 30f) * PI.toFloat() / 180f
-            val len = if (i % 2 == 0) r * 0.62f else r * 0.40f
-            val r1 = r * 1.28f
-            drawLine(
-                Color(0xFFFFC83D), Offset(cx + cos(a) * r1, cy + sin(a) * r1),
-                Offset(cx + cos(a) * (r1 + len), cy + sin(a) * (r1 + len)),
-                strokeWidth = r * 0.16f, cap = StrokeCap.Round
+}
+
+// ───────────────────────── aset pra-hitung (seed stabil) ─────────────────────────
+
+private class RainDrop(
+    val x: Float, val phase: Float, val speed: Float, val len: Float,
+    val widthDp: Float, val alpha: Float, val swayPhase: Float, val hero: Boolean
+)
+
+private class Splash(val x: Float, val phase: Float, val speed: Float, val scale: Float, val hero: Boolean)
+
+private class StarDot(
+    val x: Float, val y: Float, val rDp: Float, val phase: Float,
+    val twSpeed: Float, val tint: Color
+)
+
+private class SnowFlake(
+    val x: Float, val phase: Float, val speed: Float, val rDp: Float,
+    val alpha: Float, val swayAmpDp: Float, val swayFreq: Float
+)
+
+private class FogBand(
+    val y: Float, val hDp: Float, val speedDp: Float, val alpha: Float,
+    val phase: Float, val widthFrac: Float, val front: Boolean
+)
+
+private class Mote(val x: Float, val y: Float, val rDp: Float, val phase: Float, val driftDp: Float)
+
+/**
+ * Semua Path dan partikel dibuat sekali (remember) dengan seed tetap:
+ * per frame tidak ada alokasi Path/Paint berat, hanya garis/lingkaran/oval.
+ */
+private class WeatherSceneAssets {
+    // Awan organik: bezier halus, ruang unit x -1..1, y sekitar -0.72..0.50.
+    val cloudPaths: List<Path> = listOf(cloudPathA(), cloudPathB(), cloudPathC())
+    // Sorotan gumpalan di dalam awan (cx, cy, radius) ruang unit.
+    val puffs: List<Triple<Float, Float, Float>> = listOf(
+        Triple(-0.48f, -0.24f, 0.36f), Triple(0.02f, -0.44f, 0.44f),
+        Triple(0.54f, -0.20f, 0.32f), Triple(-0.08f, -0.02f, 0.52f)
+    )
+    val boltPaths: List<Path> = listOf(boltPath(0), boltPath(1), boltPath(2))
+    val moonPath: Path = run {
+        val disc = Path().apply { addOval(Rect(-1f, -1f, 1f, 1f)) }
+        val cut = Path().apply { addOval(Rect(-0.08f, -1.18f, 1.72f, 0.62f)) }
+        Path.combine(PathOperation.Difference, disc, cut)
+    }
+    val craters: List<Triple<Float, Float, Float>> = listOf(
+        Triple(-0.55f, -0.42f, 0.13f), Triple(-0.68f, 0.08f, 0.10f),
+        Triple(-0.42f, 0.44f, 0.15f), Triple(-0.78f, -0.62f, 0.08f)
+    )
+    // Gundukan salju di dasar kartu, ruang unit x 0..1, y 0..1 (1 = dasar).
+    val snowGround: Path = Path().apply {
+        moveTo(0f, 1f)
+        cubicTo(0.10f, 0.55f, 0.22f, 0.72f, 0.36f, 0.60f)
+        cubicTo(0.52f, 0.46f, 0.66f, 0.66f, 0.82f, 0.58f)
+        cubicTo(0.92f, 0.52f, 0.98f, 0.66f, 1f, 0.72f)
+        lineTo(1f, 1f)
+        close()
+    }
+
+    // Hujan: 44 tetes "hero" lahir di bawah awan + 46 ambient se-kartu (total <= 90).
+    val rain: List<RainDrop>
+    val splashes: List<Splash>
+    val stars: List<StarDot>
+    val snow: List<SnowFlake>
+    val fogBands: List<FogBand>
+    val motes: List<Mote>
+
+    init {
+        val rnd = Random(20261223)
+        val drops = ArrayList<RainDrop>(90)
+        repeat(44) {
+            val depth = rnd.nextFloat()
+            drops += RainDrop(
+                x = (rnd.nextFloat() * 2f - 1f) * 0.92f,
+                phase = rnd.nextFloat(),
+                speed = 0.85f + depth * 0.75f + rnd.nextFloat() * 0.25f,
+                len = 0.55f + depth * 0.75f,
+                widthDp = 1.1f + depth * 1.5f,
+                alpha = 0.35f + depth * 0.55f,
+                swayPhase = rnd.nextFloat() * 6.28f,
+                hero = true
+            )
+        }
+        repeat(46) {
+            val depth = rnd.nextFloat()
+            drops += RainDrop(
+                x = rnd.nextFloat(),
+                phase = rnd.nextFloat(),
+                speed = 0.8f + depth * 0.8f + rnd.nextFloat() * 0.25f,
+                len = 0.5f + depth * 0.8f,
+                widthDp = 0.9f + depth * 1.1f,
+                alpha = 0.10f + depth * 0.20f,
+                swayPhase = rnd.nextFloat() * 6.28f,
+                hero = false
+            )
+        }
+        // Acak urutan supaya subset gerimis tetap menyebar merata.
+        rain = drops.shuffled(Random(777))
+
+        splashes = List(14) { i ->
+            val hero = i < 9
+            Splash(
+                x = if (hero) (rnd.nextFloat() * 2f - 1f) * 0.95f else rnd.nextFloat(),
+                phase = rnd.nextFloat(),
+                speed = 0.9f + rnd.nextFloat() * 0.9f,
+                scale = 0.6f + rnd.nextFloat() * 0.9f,
+                hero = hero
+            )
+        }
+        stars = List(38) {
+            val warm = rnd.nextFloat()
+            StarDot(
+                x = rnd.nextFloat(), y = rnd.nextFloat() * 0.82f,
+                rDp = 0.7f + rnd.nextFloat() * 1.5f,
+                phase = rnd.nextFloat() * 6.28f,
+                twSpeed = 0.8f + rnd.nextFloat() * 2.2f,
+                tint = when {
+                    warm < 0.18f -> Color(0xFFFFE3B3)
+                    warm < 0.45f -> Color(0xFFBFD4FF)
+                    else -> Color.White
+                }
+            )
+        }
+        snow = List(54) {
+            val depth = rnd.nextFloat()
+            SnowFlake(
+                x = rnd.nextFloat(), phase = rnd.nextFloat(),
+                speed = 0.055f + depth * 0.075f,
+                rDp = 1.0f + depth * 2.4f,
+                alpha = 0.35f + depth * 0.6f,
+                swayAmpDp = 5f + rnd.nextFloat() * 11f,
+                swayFreq = 1.2f + rnd.nextFloat() * 1.6f
+            )
+        }
+        fogBands = List(6) { i ->
+            FogBand(
+                y = 0.16f + i * 0.145f + rnd.nextFloat() * 0.04f,
+                hDp = 17f + rnd.nextFloat() * 20f,
+                speedDp = (if (i % 2 == 0) 1f else -1f) * (5f + rnd.nextFloat() * 9f),
+                alpha = 0.10f + rnd.nextFloat() * 0.13f,
+                phase = rnd.nextFloat(),
+                widthFrac = 0.95f + rnd.nextFloat() * 0.65f,
+                front = i >= 2
+            )
+        }
+        motes = List(16) {
+            Mote(
+                x = rnd.nextFloat(), y = 0.12f + rnd.nextFloat() * 0.76f,
+                rDp = 0.9f + rnd.nextFloat() * 1.5f,
+                phase = rnd.nextFloat() * 6.28f,
+                driftDp = 3f + rnd.nextFloat() * 6f
             )
         }
     }
-    drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE27A), Color(0xFFFFA81F)), Offset(cx - r * .25f, cy - r * .25f), r * 1.4f), r, Offset(cx, cy))
 }
 
-private fun DrawScope.rain(t: Float, cx: Float, top: Float, bottom: Float, count: Int, color: Color) {
+private fun cloudPathA(): Path = Path().apply {
+    moveTo(-0.92f, 0.28f)
+    cubicTo(-1.04f, 0.04f, -0.94f, -0.20f, -0.68f, -0.25f)
+    cubicTo(-0.62f, -0.50f, -0.38f, -0.62f, -0.16f, -0.53f)
+    cubicTo(-0.02f, -0.74f, 0.34f, -0.72f, 0.46f, -0.49f)
+    cubicTo(0.72f, -0.54f, 0.94f, -0.35f, 0.92f, -0.10f)
+    cubicTo(1.05f, 0.07f, 0.98f, 0.31f, 0.78f, 0.37f)
+    cubicTo(0.58f, 0.47f, 0.38f, 0.39f, 0.22f, 0.45f)
+    cubicTo(0.02f, 0.51f, -0.18f, 0.41f, -0.36f, 0.46f)
+    cubicTo(-0.58f, 0.51f, -0.81f, 0.43f, -0.92f, 0.28f)
+    close()
+}
+
+private fun cloudPathB(): Path = Path().apply {
+    moveTo(-0.95f, 0.24f)
+    cubicTo(-1.02f, -0.02f, -0.84f, -0.26f, -0.56f, -0.28f)
+    cubicTo(-0.44f, -0.55f, -0.10f, -0.66f, 0.10f, -0.50f)
+    cubicTo(0.34f, -0.62f, 0.62f, -0.48f, 0.70f, -0.26f)
+    cubicTo(0.94f, -0.22f, 1.04f, 0.02f, 0.94f, 0.22f)
+    cubicTo(0.82f, 0.40f, 0.58f, 0.38f, 0.40f, 0.44f)
+    cubicTo(0.18f, 0.50f, -0.04f, 0.40f, -0.24f, 0.45f)
+    cubicTo(-0.52f, 0.50f, -0.84f, 0.42f, -0.95f, 0.24f)
+    close()
+}
+
+private fun cloudPathC(): Path = Path().apply {
+    moveTo(-0.88f, 0.30f)
+    cubicTo(-0.98f, 0.08f, -0.88f, -0.14f, -0.64f, -0.18f)
+    cubicTo(-0.58f, -0.44f, -0.30f, -0.58f, -0.06f, -0.46f)
+    cubicTo(0.10f, -0.68f, 0.46f, -0.64f, 0.54f, -0.40f)
+    cubicTo(0.80f, -0.40f, 0.98f, -0.18f, 0.90f, 0.06f)
+    cubicTo(1.00f, 0.24f, 0.88f, 0.40f, 0.66f, 0.40f)
+    cubicTo(0.46f, 0.48f, 0.28f, 0.38f, 0.10f, 0.44f)
+    cubicTo(-0.12f, 0.50f, -0.32f, 0.40f, -0.50f, 0.44f)
+    cubicTo(-0.68f, 0.48f, -0.84f, 0.42f, -0.88f, 0.30f)
+    close()
+}
+
+/** Petir bercabang, ruang unit y 0..1; digambar sebagai stroke ber-glow. */
+private fun boltPath(variant: Int): Path = Path().apply {
+    when (variant) {
+        0 -> {
+            moveTo(0.10f, 0f); lineTo(-0.08f, 0.30f); lineTo(0.04f, 0.33f)
+            lineTo(-0.14f, 0.63f); lineTo(-0.02f, 0.61f); lineTo(-0.20f, 1f)
+            moveTo(-0.08f, 0.30f); lineTo(-0.34f, 0.47f); lineTo(-0.29f, 0.63f)
+            moveTo(-0.14f, 0.63f); lineTo(0.10f, 0.79f)
+        }
+        1 -> {
+            moveTo(-0.06f, 0f); lineTo(0.12f, 0.26f); lineTo(0.00f, 0.30f)
+            lineTo(0.18f, 0.58f); lineTo(0.05f, 0.58f); lineTo(0.22f, 1f)
+            moveTo(0.12f, 0.26f); lineTo(0.38f, 0.40f); lineTo(0.34f, 0.55f)
+            moveTo(0.18f, 0.58f); lineTo(-0.06f, 0.74f)
+        }
+        else -> {
+            moveTo(0.02f, 0f); lineTo(-0.16f, 0.34f); lineTo(-0.03f, 0.36f)
+            lineTo(-0.22f, 0.70f); lineTo(-0.09f, 0.67f); lineTo(-0.26f, 1f)
+            moveTo(-0.16f, 0.34f); lineTo(0.12f, 0.50f)
+            moveTo(-0.22f, 0.70f); lineTo(-0.44f, 0.84f)
+        }
+    }
+}
+
+// ───────────────────────── helper kecil ─────────────────────────
+
+private fun frac(x: Float): Float = x - floor(x)
+private fun clamp01(x: Float): Float = x.coerceIn(0f, 1f)
+private fun wrap(x: Float, total: Float): Float {
+    val m = x % total
+    return if (m < 0f) m + total else m
+}
+
+/** Hash deterministik 0..1 untuk jadwal kilat yang terasa acak tapi stabil. */
+private fun hash01(n: Int): Float {
+    var h = n * 0x9E3779B1.toInt()
+    h = h xor (h ushr 13)
+    h *= 0x85EBCA6B.toInt()
+    h = h xor (h ushr 16)
+    return (h and 0xFFFFFF) / 16777216f
+}
+
+// ───────────────────────── elemen adegan ─────────────────────────
+
+/**
+ * Awan berlapis organik: bayangan lembut bertumpuk, tepi terang (rim) di sisi
+ * cahaya, badan bergradien vertikal, sorotan gumpalan + teduh bawah ter-clip
+ * mengikuti siluet. [scaleX]/[scaleY] dalam px untuk ruang unit awan.
+ */
+private fun DrawScope.drawCloud(
+    cx: Float, cy: Float, scaleX: Float, scaleY: Float,
+    path: Path, assets: WeatherSceneAssets, palette: CloudPalette,
+    alpha: Float = 1f, rimDir: Float = 1f
+) {
+    if (alpha <= 0.01f) return
+    // Bayangan halus di bawah awan (dua lapis offset, tanpa blur mahal).
+    withTransform({ translate(cx, cy + scaleY * 0.30f); scale(scaleX * 1.05f, scaleY * 0.96f) }) {
+        drawPath(path, Color.Black.copy(alpha = 0.07f * alpha))
+    }
+    withTransform({ translate(cx, cy + scaleY * 0.17f); scale(scaleX * 1.02f, scaleY) }) {
+        drawPath(path, Color.Black.copy(alpha = 0.13f * alpha))
+    }
+    // Tepi terang kena cahaya: siluet digeser ke arah cahaya di belakang badan.
+    withTransform({
+        translate(cx - scaleX * 0.035f * rimDir, cy - scaleY * 0.075f); scale(scaleX, scaleY)
+    }) {
+        drawPath(path, palette.rim.copy(alpha = 0.55f * alpha))
+    }
+    withTransform({ translate(cx, cy); scale(scaleX, scaleY); clipPath(path) }) {
+        drawPath(
+            path,
+            Brush.verticalGradient(
+                listOf(palette.top, palette.mid, palette.bottom),
+                startY = -0.72f, endY = 0.52f
+            ),
+            alpha = alpha
+        )
+        // Teduh lembut di perut awan.
+        drawOval(
+            Brush.radialGradient(
+                listOf(palette.bottom.copy(alpha = 0.55f), Color.Transparent),
+                center = Offset(0f, 0.46f), radius = 0.85f
+            ),
+            topLeft = Offset(-0.85f, -0.39f), size = Size(1.7f, 1.7f), alpha = alpha
+        )
+        // Sorotan gumpalan atas.
+        for (puff in assets.puffs) {
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
+                    center = Offset(puff.first, puff.second), radius = puff.third
+                ),
+                radius = puff.third, center = Offset(puff.first, puff.second), alpha = alpha
+            )
+        }
+        // Pantulan cahaya tipis di tepi bawah.
+        drawOval(
+            Brush.radialGradient(
+                listOf(palette.rim.copy(alpha = 0.28f), Color.Transparent),
+                center = Offset(0f, 0.50f), radius = 0.70f
+            ),
+            topLeft = Offset(-0.70f, -0.20f), size = Size(1.4f, 1.4f), alpha = alpha
+        )
+    }
+}
+
+/** Awan atmosfer jauh yang melintas pelan se-kartu (parallax latar). */
+private fun DrawScope.drawAmbientClouds(
+    t: Float, assets: WeatherSceneAssets, palette: CloudPalette,
+    alpha: Float, speedDp: Float
+) {
+    val w = size.width
+    val h = size.height
+    for (i in 0..1) {
+        val scaleX = (86f + i * 34f).dp.toPx()
+        val total = w + scaleX * 2.4f
+        val dir = if (i == 0) 1f else -1f
+        val x = wrap(i * total * 0.55f + dir * t * speedDp.dp.toPx() * (1f - i * 0.35f), total) - scaleX * 1.2f
+        val y = h * (0.16f + i * 0.30f) + sin(t * 0.22f + i * 2.1f) * 3.dp.toPx()
+        drawCloud(x, y, scaleX, scaleX * 0.52f, assets.cloudPaths[(i + 1) % 3], assets, palette, alpha = alpha)
+    }
+}
+
+private fun DrawScope.drawSun(cx: Float, cy: Float, r: Float, t: Float, dusk: Boolean) {
+    val tau = (2f * PI).toFloat()
+    val pulse = 1f + 0.05f * sin(t * tau * 0.45f)
+    val core = if (dusk) Color(0xFFFFB37A) else Color(0xFFFFE27A)
+    val edge = if (dusk) Color(0xFFFF7A45) else Color(0xFFFFA81F)
+    // Halo besar berdenyut halus.
+    drawCircle(
+        Brush.radialGradient(
+            listOf(edge.copy(alpha = 0.42f), edge.copy(alpha = 0.14f), Color.Transparent),
+            center = Offset(cx, cy), radius = r * 2.9f * pulse
+        ),
+        radius = r * 2.9f * pulse, center = Offset(cx, cy)
+    )
+    // Sinar tipis berputar sangat pelan, panjang & alpha bergelombang.
+    rotate(t * 2.4f, Offset(cx, cy)) {
+        for (i in 0 until 12) {
+            val a = i * tau / 12f
+            val wave = 0.5f + 0.5f * sin(t * tau * 0.35f + i * 1.3f)
+            val len = r * (0.42f + 0.38f * wave) * (if (i % 2 == 0) 1f else 0.68f)
+            val r1 = r * 1.30f
+            drawLine(
+                core.copy(alpha = 0.20f + 0.30f * wave),
+                Offset(cx + cos(a) * r1, cy + sin(a) * r1),
+                Offset(cx + cos(a) * (r1 + len), cy + sin(a) * (r1 + len)),
+                strokeWidth = 2.4.dp.toPx(), cap = StrokeCap.Round
+            )
+        }
+    }
+    // Cincin halo tipis.
+    drawCircle(
+        core.copy(alpha = 0.16f + 0.07f * sin(t * tau * 0.45f + 1f)),
+        radius = r * 1.52f * pulse, center = Offset(cx, cy),
+        style = Stroke(1.4.dp.toPx())
+    )
+    // Inti dengan sorotan bergeser ke kiri-atas.
+    drawCircle(
+        Brush.radialGradient(
+            listOf(Color.White, core, edge),
+            center = Offset(cx - r * 0.32f, cy - r * 0.32f), radius = r * 1.45f
+        ),
+        radius = r, center = Offset(cx, cy)
+    )
+}
+
+private fun DrawScope.drawMoon(cx: Float, cy: Float, r: Float, t: Float, assets: WeatherSceneAssets) {
+    val tau = (2f * PI).toFloat()
+    val breathe = 1f + 0.04f * sin(t * tau * 0.22f)
+    drawCircle(
+        Brush.radialGradient(
+            listOf(Color(0xFFBBD0FF).copy(alpha = 0.34f), Color.Transparent),
+            center = Offset(cx, cy), radius = r * 2.5f * breathe
+        ),
+        radius = r * 2.5f * breathe, center = Offset(cx, cy)
+    )
+    withTransform({ translate(cx, cy); scale(r, r); clipPath(assets.moonPath) }) {
+        drawPath(
+            assets.moonPath,
+            Brush.linearGradient(
+                listOf(Color.White, Color(0xFFDCE7FF), Color(0xFF9FB4DE)),
+                start = Offset(-1f, -1f), end = Offset(0.4f, 1f)
+            )
+        )
+        for (crater in assets.craters) {
+            drawCircle(
+                Color(0xFF8FA5CC).copy(alpha = 0.20f),
+                radius = crater.third, center = Offset(crater.first, crater.second)
+            )
+            drawCircle(
+                Color.White.copy(alpha = 0.18f),
+                radius = crater.third * 0.72f,
+                center = Offset(crater.first - crater.third * 0.22f, crater.second - crater.third * 0.22f)
+            )
+        }
+        // Teduh di sisi dalam sabit.
+        drawOval(
+            Brush.radialGradient(
+                listOf(Color(0xFF5E74A8).copy(alpha = 0.35f), Color.Transparent),
+                center = Offset(0.25f, 0.15f), radius = 0.95f
+            ),
+            topLeft = Offset(-0.70f, -0.80f), size = Size(1.9f, 1.9f)
+        )
+    }
+    // Satu bintang pendamping berkilau di dekat bulan.
+    val tw = 0.5f + 0.5f * sin(t * tau * 0.7f + 2f)
+    val sx = cx + r * 1.45f
+    val sy = cy - r * 0.85f
+    val arm = (4f + 3f * tw).dp.toPx()
+    val sparkle = Color.White.copy(alpha = 0.35f + 0.55f * tw)
+    drawLine(sparkle, Offset(sx - arm, sy), Offset(sx + arm, sy), 1.3.dp.toPx(), StrokeCap.Round)
+    drawLine(sparkle, Offset(sx, sy - arm), Offset(sx, sy + arm), 1.3.dp.toPx(), StrokeCap.Round)
+    drawCircle(sparkle, 1.6.dp.toPx(), Offset(sx, sy))
+}
+
+private fun DrawScope.drawStars(t: Float, assets: WeatherSceneAssets, maxAlpha: Float = 1f) {
+    val w = size.width
+    val h = size.height
+    for (star in assets.stars) {
+        val tw = 0.5f + 0.5f * sin(t * star.twSpeed + star.phase)
+        val glow = tw * tw
+        val alpha = (0.14f + 0.80f * glow) * maxAlpha
+        val cx = star.x * w
+        val cy = star.y * h
+        val r = star.rDp.dp.toPx() * (0.75f + 0.45f * glow)
+        if (star.rDp > 1.55f && glow > 0.45f) {
+            val arm = r * (2.6f + 1.6f * glow)
+            val c = star.tint.copy(alpha = alpha * 0.45f)
+            drawLine(c, Offset(cx - arm, cy), Offset(cx + arm, cy), 1.dp.toPx(), StrokeCap.Round)
+            drawLine(c, Offset(cx, cy - arm), Offset(cx, cy + arm), 1.dp.toPx(), StrokeCap.Round)
+        }
+        drawCircle(star.tint.copy(alpha = alpha), r, Offset(cx, cy))
+    }
+    // Bintang jatuh sesekali (jadwal hash, tidak metronom).
+    val cycle = 11f
+    val k = floor(t / cycle).toInt()
+    val local = t - k * cycle
+    if (hash01(k + 77) < 0.72f && local < 0.85f) {
+        val p = local / 0.85f
+        val startX = w * (0.58f + 0.34f * hash01(k + 31))
+        val startY = h * (0.06f + 0.14f * hash01(k + 53))
+        val head = Offset(startX - w * 0.30f * p, startY + h * 0.34f * p)
+        val fade = sin(p * PI.toFloat())
+        for (seg in 0..2) {
+            val back = (seg + 1) * 15.dp.toPx()
+            drawLine(
+                Color.White.copy(alpha = fade * (0.75f - seg * 0.24f)),
+                Offset(head.x + back * 0.82f, head.y - back * 0.57f),
+                Offset(head.x + back * 0.82f - 13.dp.toPx(), head.y - back * 0.57f + 9.dp.toPx()),
+                strokeWidth = (2.2f - seg * 0.6f).dp.toPx(), cap = StrokeCap.Round
+            )
+        }
+        drawCircle(Color.White.copy(alpha = fade), 1.8.dp.toPx(), head)
+    }
+}
+
+/**
+ * Hujan berangin: sudut miring konsisten + embusan halus, tiap tetes beda
+ * panjang/kecepatan/opacity/ketebalan/fase. Hero lahir menyebar di bawah awan,
+ * ambient memenuhi kartu lebih redup. Gerimis = subset jauh lebih sedikit,
+ * lebih halus, lebih lambat, streak lebih pendek.
+ */
+private fun DrawScope.drawRain(
+    t: Float, assets: WeatherSceneAssets, focalX: Float, cloudBottomY: Float,
+    cloudHalfWidth: Float, windKmh: Float, drizzle: Boolean, storm: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val groundY = h - 7.dp.toPx()
+    val gust = sin(t * 0.65f) * 0.035f + sin(t * 1.7f + 1.3f) * 0.015f
+    val slope = 0.10f + (windKmh.coerceIn(0f, 42f) / 42f) * 0.20f + (if (storm) 0.07f else 0f) + gust
+    val speedMul = when {
+        drizzle -> 0.52f
+        storm -> 1.30f
+        else -> 1f
+    }
+    val count = when {
+        drizzle -> 34
+        storm -> assets.rain.size
+        else -> 78
+    }
+    val baseLen = (if (drizzle) 11f else 19f).dp.toPx()
     for (i in 0 until count) {
-        val ph = ((t * 3f + i * 0.137f) % 1f)
-        val x = cx - size.width * 0.30f + (i % 7) * size.width * 0.10f + (i / 7) * size.width * 0.04f
-        val y = top + (bottom - top) * ph
-        drawLine(color.copy(alpha = (1f - ph) * 0.9f), Offset(x, y), Offset(x - 4f, y + size.height * 0.07f),
-            strokeWidth = size.width * 0.018f, cap = StrokeCap.Round)
+        val drop = assets.rain[i]
+        val ph = frac(t * drop.speed * speedMul + drop.phase)
+        val spawnY = if (drop.hero) cloudBottomY + (drop.phase * 7f).dp.toPx() else -12.dp.toPx()
+        val fallH = (groundY - spawnY).coerceAtLeast(10f)
+        val y = spawnY + ph * fallH
+        val spawnX = if (drop.hero) {
+            focalX + drop.x * cloudHalfWidth * 1.08f
+        } else {
+            drop.x * w - slope * h * 0.55f
+        }
+        val x = spawnX + slope * (y - spawnY) +
+            sin(t * 2.1f + drop.swayPhase) * 1.4.dp.toPx() * ph
+        if (x < -16.dp.toPx() || x > w + 16.dp.toPx()) continue
+        val envelope = sin(clamp01(ph * 1.12f) * PI.toFloat())
+        val alpha = drop.alpha * envelope * (if (drizzle) 0.72f else 1f)
+        if (alpha <= 0.012f) continue
+        val len = baseLen * drop.len
+        val tail = Offset(x - slope * len, y - len)
+        val mid = Offset(x - slope * len * 0.45f, y - len * 0.45f)
+        val head = Offset(x, y)
+        val color = if (drop.hero) Color(0xFFCFE8FF) else Color(0xFF9FC4E8)
+        val widthPx = drop.widthDp.dp.toPx() * (if (drizzle) 0.72f else 1f)
+        // Ekor memudar + kepala lebih terang: kesan streak bergradien tanpa Brush per tetes.
+        drawLine(color.copy(alpha = alpha * 0.32f), tail, mid, widthPx * 0.7f, StrokeCap.Round)
+        drawLine(color.copy(alpha = alpha), mid, head, widthPx, StrokeCap.Round)
+    }
+    // Cipratan/riak kecil di dasar kartu.
+    val splashCount = when {
+        drizzle -> 6
+        storm -> assets.splashes.size
+        else -> 11
+    }
+    for (i in 0 until splashCount) {
+        val splash = assets.splashes[i]
+        val ph = frac(t * splash.speed * (if (drizzle) 0.7f else 1.15f) + splash.phase)
+        val cx = if (splash.hero) {
+            focalX + splash.x * cloudHalfWidth * 1.15f + slope * (groundY - cloudBottomY) * 0.8f
+        } else {
+            splash.x * w
+        }
+        val cy = groundY + (splash.phase * 5f).dp.toPx()
+        val rx = (2.5f + 11f * ph) * splash.scale * (if (drizzle) 0.7f else 1f)
+        val rxPx = rx.dp.toPx()
+        val alpha = (1f - ph) * (if (splash.hero) 0.55f else 0.30f)
+        drawOval(
+            Color(0xFFB9DCFF).copy(alpha = alpha),
+            topLeft = Offset(cx - rxPx, cy - rxPx * 0.26f),
+            size = Size(rxPx * 2f, rxPx * 0.52f),
+            style = Stroke(1.2.dp.toPx())
+        )
+        if (ph < 0.38f) {
+            val rise = sin(ph / 0.38f * PI.toFloat())
+            val dotAlpha = (1f - ph / 0.38f) * 0.65f
+            drawCircle(
+                Color(0xFFD6EEFF).copy(alpha = dotAlpha), 1.1.dp.toPx(),
+                Offset(cx - rxPx * 0.45f, cy - rise * 4.5.dp.toPx())
+            )
+            drawCircle(
+                Color(0xFFD6EEFF).copy(alpha = dotAlpha), 0.9.dp.toPx(),
+                Offset(cx + rxPx * 0.5f, cy - rise * 3.4.dp.toPx())
+            )
+        }
+    }
+    // Kilau basah lembut di dasar (bukan elips genangan kaku).
+    drawOval(
+        Brush.radialGradient(
+            listOf(Color(0xFF7FB4E8).copy(alpha = if (drizzle) 0.10f else 0.17f), Color.Transparent),
+            center = Offset(focalX + slope * h * 0.3f, groundY), radius = cloudHalfWidth * 1.5f
+        ),
+        topLeft = Offset(focalX + slope * h * 0.3f - cloudHalfWidth * 1.5f, groundY - cloudHalfWidth * 0.42f),
+        size = Size(cloudHalfWidth * 3f, cloudHalfWidth * 0.84f)
+    )
+}
+
+/**
+ * Intensitas kilat 0..1 + indeks sambaran aktif. Jeda antar sambaran bervariasi
+ * (hash per segmen, sebagian segmen kosong), kadang kilat ganda — tidak metronom.
+ */
+private fun lightningAt(t: Float): Pair<Int, Float> {
+    val period = 4.3f
+    val seg = floor(t / period).toInt()
+    var bestIndex = -1
+    var best = 0f
+    for (k in seg - 1..seg) {
+        if (k < 0 || hash01(k * 3 + 11) < 0.22f) continue
+        val start = k * period + hash01(k * 5 + 3) * 2.7f
+        val dt = t - start
+        if (dt < 0f || dt > 0.9f) continue
+        var intensity = exp(-dt * 13f)
+        // Kilat ganda: denyut kedua lebih lemah sesaat setelahnya.
+        if (hash01(k * 7 + 19) < 0.48f) {
+            val dt2 = dt - 0.17f
+            if (dt2 >= 0f) intensity += 0.72f * exp(-dt2 * 16f)
+        }
+        if (intensity > best) {
+            best = intensity
+            bestIndex = k
+        }
+    }
+    return bestIndex to clamp01(best)
+}
+
+private fun DrawScope.drawBolt(
+    assets: WeatherSceneAssets, strikeIndex: Int, intensity: Float,
+    topX: Float, topY: Float, bottomY: Float
+) {
+    if (strikeIndex < 0 || intensity <= 0.06f) return
+    val height = (bottomY - topY).coerceAtLeast(10f)
+    val path = assets.boltPaths[((strikeIndex % 3) + 3) % 3]
+    val flicker = clamp01(intensity * 1.35f)
+    withTransform({ translate(topX, topY); scale(height, height) }) {
+        val join = StrokeJoin.Round
+        drawPath(
+            path, Color(0xFFB9A7FF).copy(alpha = 0.20f * flicker),
+            style = Stroke(width = 10.dp.toPx() / height, cap = StrokeCap.Round, join = join)
+        )
+        drawPath(
+            path, Color(0xFFFFE9A8).copy(alpha = 0.48f * flicker),
+            style = Stroke(width = 4.6.dp.toPx() / height, cap = StrokeCap.Round, join = join)
+        )
+        drawPath(
+            path, Color(0xFFFFFBEB).copy(alpha = 0.95f * flicker),
+            style = Stroke(width = 2.0.dp.toPx() / height, cap = StrokeCap.Round, join = join)
+        )
     }
 }
 
-private fun DrawScope.puddle(t: Float) {
-    val cx = size.width / 2f
-    val y = size.height * 0.93f
-    drawOval(Color(0x3358A6FF), Offset(cx - size.width * 0.34f, y - size.height * 0.03f), Size(size.width * 0.68f, size.height * 0.06f))
-    for (k in 0..1) {
-        val p = (t * 3f + k * 0.5f) % 1f
-        val rw = size.width * (0.06f + 0.26f * p)
-        drawOval(Color(0xFF8CC8FF).copy(alpha = (1f - p) * 0.8f), Offset(cx - rw, y - rw * 0.16f), Size(rw * 2, rw * 0.32f),
-            style = Stroke(size.width * 0.008f))
+private fun DrawScope.drawFogBands(t: Float, assets: WeatherSceneAssets, front: Boolean) {
+    val w = size.width
+    val h = size.height
+    for (band in assets.fogBands) {
+        if (band.front != front) continue
+        val bandW = w * band.widthFrac
+        val total = w + bandW
+        val x = wrap(band.phase * total + t * band.speedDp.dp.toPx(), total) - bandW
+        val bandH = band.hDp.dp.toPx()
+        val y = band.y * h + sin(t * 0.3f + band.phase * 6.28f) * 2.5.dp.toPx()
+        val a = band.alpha * (if (front) 1f else 0.7f)
+        // Pita gradien horizontal: tepi transparan, tengah padat — bukan balok kaku.
+        drawRoundRect(
+            Brush.horizontalGradient(
+                listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = a * 0.55f),
+                    Color.White.copy(alpha = a),
+                    Color.White.copy(alpha = a * 0.55f),
+                    Color.Transparent
+                ),
+                startX = x, endX = x + bandW
+            ),
+            topLeft = Offset(x, y), size = Size(bandW, bandH),
+            cornerRadius = CornerRadius(bandH / 2f)
+        )
+        // Inti lebih terang dan tipis di tengah pita.
+        drawRoundRect(
+            Brush.horizontalGradient(
+                listOf(Color.Transparent, Color.White.copy(alpha = a * 0.8f), Color.Transparent),
+                startX = x + bandW * 0.18f, endX = x + bandW * 0.82f
+            ),
+            topLeft = Offset(x + bandW * 0.18f, y + bandH * 0.30f),
+            size = Size(bandW * 0.64f, bandH * 0.40f),
+            cornerRadius = CornerRadius(bandH * 0.2f)
+        )
     }
 }
 
-private fun DrawScope.drawWeather(kind: WeatherKind, t: Float) {
+private fun DrawScope.drawSnow(t: Float, assets: WeatherSceneAssets) {
     val w = size.width
     val h = size.height
     val tau = (2f * PI).toFloat()
-    when (kind) {
-        WeatherKind.SUN -> sun(w * 0.5f, h * 0.5f, w * 0.17f, t)
-        WeatherKind.NIGHT -> {
-            val cx = w * 0.5f; val cy = h * 0.5f; val r = w * 0.26f
-            drawCircle(Brush.radialGradient(listOf(Color(0x44BBD0FF), Color.Transparent), Offset(cx, cy), r * 2.2f), r * 2.2f, Offset(cx, cy))
-            val moon = Path().apply {
-                addOval(androidx.compose.ui.geometry.Rect(Offset(cx - r, cy - r), Size(r * 2, r * 2)))
-            }
-            val cut = Path().apply {
-                addOval(androidx.compose.ui.geometry.Rect(Offset(cx - r * 0.35f, cy - r * 1.1f), Size(r * 1.9f, r * 1.9f)))
-            }
-            val crescent = Path.combine(androidx.compose.ui.graphics.PathOperation.Difference, moon, cut)
-            drawPath(crescent, Color(0xFFEAF0FF))
-            for (i in 0 until 9) {
-                val sx = w * (0.1f + 0.8f * ((i * 0.37f) % 1f)); val sy = h * (0.08f + 0.5f * ((i * 0.61f) % 1f))
-                val tw = 0.5f + 0.5f * sin(t * tau * 2f + i)
-                drawCircle(Color.White.copy(alpha = 0.3f + 0.6f * tw), w * 0.012f * (0.6f + tw), Offset(sx, sy))
-            }
-        }
-        WeatherKind.PARTLY -> {
-            sun(w * 0.38f, h * 0.38f, w * 0.13f, t)
-            val dx = sin(t * tau) * w * 0.09f
-            cloud(w * 0.58f + dx, h * 0.6f, w * 0.5f, Color(0xFFE6ECF5))
-        }
-        WeatherKind.CLOUD -> {
-            cloud(w * 0.42f + sin(t * tau) * w * 0.12f, h * 0.38f, w * 0.40f, Color(0xFF9AA6B8))
-            cloud(w * 0.58f - sin(t * tau) * w * 0.12f, h * 0.58f, w * 0.52f, Color(0xFFD7DEE9))
-        }
-        WeatherKind.FOG -> {
-            for (i in 0 until 5) {
-                val off = sin(t * tau + i * 1.2f) * w * 0.06f
-                drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(w * 0.1f + off + (i % 2) * w * 0.06f, h * (0.22f + i * 0.13f)),
-                    Size(w * 0.7f, h * 0.07f), androidx.compose.ui.geometry.CornerRadius(h * 0.04f))
-            }
-        }
-        WeatherKind.RAIN -> {
-            rain(t, w * 0.5f, h * 0.5f, h * 0.9f, 14, Color(0xFF8CC8FF))
-            cloud(w * 0.5f, h * 0.36f, w * 0.52f, Color(0xFFB9C4D6))
-            puddle(t)
-        }
-        WeatherKind.STORM -> {
-            val flash = if ((t * 3f) % 1f < 0.12f) 1f else 0f
-            if (flash > 0f) drawRect(Color.White.copy(alpha = 0.10f), size = size)
-            rain(t, w * 0.5f, h * 0.5f, h * 0.92f, 12, Color(0xFF9DB6FF))
-            cloud(w * 0.5f, h * 0.34f, w * 0.56f, Color(0xFF7B84A0))
-            val bolt = Path().apply {
-                moveTo(w * 0.54f, h * 0.46f); lineTo(w * 0.44f, h * 0.68f); lineTo(w * 0.52f, h * 0.68f)
-                lineTo(w * 0.46f, h * 0.92f); lineTo(w * 0.64f, h * 0.60f); lineTo(w * 0.55f, h * 0.60f); close()
-            }
-            drawPath(bolt, Color(0xFFFFE066).copy(alpha = if (flash > 0f) 1f else 0.55f))
-        }
-        WeatherKind.SNOW -> {
-            cloud(w * 0.5f, h * 0.34f, w * 0.5f, Color(0xFFC9D5E6))
-            for (i in 0 until 16) {
-                val ph = ((t * 1.5f + i * 0.0625f) % 1f)
-                val x = w * (0.18f + 0.64f * ((i * 0.43f) % 1f)) + sin(ph * tau * 2f + i) * w * 0.03f
-                val y = h * 0.5f + h * 0.42f * ph
-                drawCircle(Color.White.copy(alpha = 1f - ph * 0.8f), w * 0.016f + (i % 3) * 1.5f, Offset(x, y))
-            }
-        }
-    }
-}
-
-
-// Lapisan atmosfer di seluruh kartu
-private fun DrawScope.drawAtmosphere(kind: WeatherKind, t: Float) {
-    val w = size.width
-    val h = size.height
-    val tau = (2f * PI).toFloat()
-    when (kind) {
-        WeatherKind.SUN, WeatherKind.PARTLY -> {
-            drawRect(Brush.radialGradient(listOf(Color(0x55FFB84D), Color.Transparent), Offset(w * 0.2f, h * 0.15f), w * 0.8f), size = size)
-            // sinar diagonal yang bergeser pelan
-            for (i in 0 until 4) {
-                val x = ((t * 0.6f + i * 0.27f) % 1f) * w * 1.4f - w * 0.2f
-                val band = Path().apply {
-                    moveTo(x, 0f); lineTo(x + w * 0.10f, 0f); lineTo(x + w * 0.10f - h * 0.55f, h); lineTo(x - h * 0.55f, h); close()
-                }
-                drawPath(band, Color(0x14FFE9A8))
-            }
-            for (i in 0 until 14) {
-                val px = w * ((i * 0.173f + t * 0.05f) % 1f)
-                val py = h * (0.15f + 0.7f * ((i * 0.331f + sin(t * tau + i) * 0.03f) % 1f))
-                drawCircle(Color(0x33FFE9A8), 1.6f + (i % 3), Offset(px, py))
-            }
-        }
-        WeatherKind.NIGHT -> {
-            for (i in 0 until 26) {
-                val sx = w * ((i * 0.381f) % 1f)
-                val sy = h * ((i * 0.617f) % 0.8f)
-                val tw = 0.5f + 0.5f * sin(t * tau * 2f + i * 1.7f)
-                drawCircle(Color.White.copy(alpha = 0.15f + 0.55f * tw), 0.8f + (i % 3) * 0.5f, Offset(sx, sy))
-            }
-            val ph = (t * 1.0f) % 1f
-            if (ph < 0.35f) {
-                val k = ph / 0.35f
-                val sx = w * (0.95f - 0.5f * k); val sy = h * (0.05f + 0.35f * k)
-                drawLine(Color.White.copy(alpha = 1f - k), Offset(sx, sy), Offset(sx + w * 0.10f, sy - h * 0.07f), strokeWidth = 2.2f, cap = StrokeCap.Round)
-            }
-        }
-        WeatherKind.CLOUD -> {
-            for (i in 0 until 3) {
-                val x = ((t * (0.5f + i * 0.2f) + i * 0.33f) % 1.4f) * w - w * 0.2f
-                drawCircle(Color(0x14FFFFFF), h * (0.22f + i * 0.04f), Offset(x, h * (0.25f + i * 0.28f)))
-                drawCircle(Color(0x10FFFFFF), h * (0.30f + i * 0.03f), Offset(x + h * 0.25f, h * (0.30f + i * 0.28f)))
-            }
-        }
-        WeatherKind.FOG -> {
-            for (i in 0 until 4) {
-                val off = sin(t * tau + i * 1.4f) * w * 0.08f
-                drawRoundRect(Color(0x16FFFFFF), Offset(off - w * 0.1f, h * (0.12f + i * 0.22f)), Size(w * 1.2f, h * 0.12f),
-                    androidx.compose.ui.geometry.CornerRadius(h * 0.06f))
-            }
-        }
-        WeatherKind.RAIN, WeatherKind.STORM -> {
-            val storm = kind == WeatherKind.STORM
-            if (storm && (t * 3f) % 1f < 0.10f) drawRect(Color.White.copy(alpha = 0.16f), size = size)
-            for (i in 0 until 70) {
-                val speed = 2.2f + (i % 5) * 0.35f
-                val ph = (t * speed * 1.3f + i * 0.0731f) % 1f
-                val x = w * ((i * 0.6180339f) % 1f) + ph * w * 0.05f
-                val y = -h * 0.1f + (h * 1.2f) * ph
-                val len = h * (0.07f + (i % 4) * 0.02f)
+    for (flake in assets.snow) {
+        val ph = frac(t * flake.speed + flake.phase)
+        val y = -6.dp.toPx() + ph * (h + 4.dp.toPx())
+        val x = flake.x * w + sin(ph * tau * flake.swayFreq + flake.phase * tau) * flake.swayAmpDp.dp.toPx() +
+            sin(t * 0.5f + flake.phase * tau) * 3.dp.toPx()
+        val fade = sin(clamp01(ph * 1.06f) * PI.toFloat())
+        val alpha = flake.alpha * (0.35f + 0.65f * fade)
+        val r = flake.rDp.dp.toPx()
+        if (flake.rDp > 2.6f) {
+            // Kepingan besar: salib halus + inti, berkilau pelan.
+            val arm = r * 1.9f
+            val c = Color.White.copy(alpha = alpha * 0.55f)
+            for (rot in 0..2) {
+                val a = rot * tau / 6f + t * 0.25f + flake.phase * tau
                 drawLine(
-                    Color(0xFFBFD8FF).copy(alpha = (0.10f + (i % 4) * 0.05f)),
-                    Offset(x, y), Offset(x - len * 0.22f, y + len),
-                    strokeWidth = 1.2f + (i % 3) * 0.5f, cap = StrokeCap.Round
+                    c, Offset(x - cos(a) * arm, y - sin(a) * arm),
+                    Offset(x + cos(a) * arm, y + sin(a) * arm),
+                    1.dp.toPx(), StrokeCap.Round
                 )
             }
-            // riak di dasar kartu
-            for (i in 0 until 5) {
-                val ph = (t * 2.4f + i * 0.2f) % 1f
-                val cx = w * ((i * 0.2371f + 0.1f) % 1f)
-                val rw = w * (0.012f + 0.05f * ph)
-                drawOval(Color(0xFF9CC8FF).copy(alpha = (1f - ph) * 0.35f), Offset(cx - rw, h * 0.96f - rw * 0.15f), Size(rw * 2, rw * 0.3f),
-                    style = Stroke(1.4f))
+        }
+        drawCircle(Color.White.copy(alpha = alpha), r * 0.72f, Offset(x, y))
+    }
+    // Tumpukan tipis di dasar + kilau kristal.
+    val groundH = 17.dp.toPx()
+    withTransform({ translate(0f, h - groundH); scale(w, groundH) }) {
+        drawPath(
+            assets.snowGround,
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.62f), Color(0xFFDCEAF8).copy(alpha = 0.28f)),
+                startY = 0.45f, endY = 1f
+            )
+        )
+    }
+    for (i in 0 until 12) {
+        val gx = hash01(i * 13 + 5) * w
+        val gy = h - (2f + hash01(i * 17 + 9) * 9f).dp.toPx()
+        val tw = 0.5f + 0.5f * sin(t * (1.4f + hash01(i) * 1.8f) + i * 1.9f)
+        drawCircle(Color.White.copy(alpha = 0.15f + 0.6f * tw * tw), 1.1.dp.toPx(), Offset(gx, gy))
+    }
+}
+
+private fun DrawScope.drawMotes(t: Float, assets: WeatherSceneAssets, warm: Boolean) {
+    val w = size.width
+    val h = size.height
+    for (mote in assets.motes) {
+        val x = wrap(mote.x * w + t * mote.driftDp.dp.toPx(), w + 12.dp.toPx()) - 6.dp.toPx()
+        val y = mote.y * h + sin(t * 0.55f + mote.phase) * 5.dp.toPx()
+        val tw = 0.5f + 0.5f * sin(t * 1.1f + mote.phase * 2f)
+        val color = if (warm) Color(0xFFFFE9A8) else Color.White
+        drawCircle(color.copy(alpha = 0.10f + 0.26f * tw), mote.rDp.dp.toPx(), Offset(x, y))
+    }
+}
+
+// ───────────────────────── adegan per kondisi ─────────────────────────
+
+private fun DrawScope.drawWeatherScene(
+    kind: WeatherKind, t: Float, assets: WeatherSceneAssets,
+    focalX: Float, windKmh: Float, drizzle: Boolean, hour: Int
+) {
+    val w = size.width
+    val h = size.height
+    val dusk = hour in 17..18 || hour in 5..6
+    val nightHour = hour >= 19 || hour < 5
+    val palette = cloudPalette(kind)
+    val cloudScaleX = 57.dp.toPx()
+    val cloudScaleY = 45.dp.toPx()
+
+    when (kind) {
+        WeatherKind.SUN -> {
+            // Sapuan cahaya hangat dari arah matahari.
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color(0xFFFFB84D).copy(alpha = if (dusk) 0.34f else 0.26f), Color.Transparent),
+                    center = Offset(focalX, h * 0.40f), radius = w * 0.72f
+                ),
+                size = size
+            )
+            drawAmbientClouds(t, assets, palette, alpha = 0.20f, speedDp = 4.5f)
+            drawSun(focalX, h * 0.44f, 29.dp.toPx(), t, dusk)
+            // Awan tipis melayang rendah di bawah matahari.
+            val drift = sin(t * 0.20f) * 8.dp.toPx()
+            drawCloud(
+                focalX + 16.dp.toPx() + drift, h * 0.86f, 44.dp.toPx(), 17.dp.toPx(),
+                assets.cloudPaths[1], assets, palette, alpha = 0.55f
+            )
+            drawCloud(
+                focalX - 38.dp.toPx() - drift * 0.7f, h * 0.94f, 34.dp.toPx(), 13.dp.toPx(),
+                assets.cloudPaths[2], assets, palette, alpha = 0.40f
+            )
+            drawMotes(t, assets, warm = true)
+        }
+        WeatherKind.PARTLY -> {
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color(0xFFFFC46B).copy(alpha = if (dusk) 0.30f else 0.20f), Color.Transparent),
+                    center = Offset(focalX - 24.dp.toPx(), h * 0.30f), radius = w * 0.62f
+                ),
+                size = size
+            )
+            drawAmbientClouds(t, assets, palette, alpha = 0.22f, speedDp = 5f)
+            drawSun(focalX - 27.dp.toPx(), h * 0.31f, 23.dp.toPx(), t, dusk)
+            // Awan belakang kecil lebih lambat, awan utama di depan (parallax).
+            drawCloud(
+                focalX + 44.dp.toPx() + sin(t * 0.16f + 1.4f) * 7.dp.toPx(), h * 0.30f,
+                34.dp.toPx(), 25.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.75f
+            )
+            drawCloud(
+                focalX + 10.dp.toPx() + sin(t * 0.26f) * 6.dp.toPx(),
+                h * 0.58f + sin(t * 0.42f + 0.8f) * 2.2.dp.toPx(),
+                cloudScaleX, cloudScaleY, assets.cloudPaths[0], assets, palette, alpha = 1f
+            )
+            drawMotes(t, assets, warm = true)
+        }
+        WeatherKind.NIGHT -> {
+            drawStars(t, assets)
+            drawMoon(focalX, h * 0.43f, 29.dp.toPx(), t, assets)
+            // Awan malam tipis melintas di depan bawah bulan.
+            val drift = sin(t * 0.14f + 0.6f) * 12.dp.toPx()
+            drawCloud(
+                focalX + 14.dp.toPx() + drift, h * 0.78f, 50.dp.toPx(), 21.dp.toPx(),
+                assets.cloudPaths[1], assets, palette, alpha = 0.50f
+            )
+            drawCloud(
+                focalX - 42.dp.toPx() - drift * 0.6f, h * 0.92f, 36.dp.toPx(), 15.dp.toPx(),
+                assets.cloudPaths[2], assets, palette, alpha = 0.36f
+            )
+        }
+        WeatherKind.CLOUD -> {
+            if (nightHour) drawStars(t, assets, maxAlpha = 0.35f)
+            drawAmbientClouds(t, assets, palette, alpha = 0.26f, speedDp = 6f)
+            // Tiga lapisan beda kecepatan/arah gerak halus.
+            drawCloud(
+                focalX - 34.dp.toPx() + sin(t * 0.15f + 2.0f) * 9.dp.toPx(), h * 0.30f,
+                38.dp.toPx(), 28.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.72f
+            )
+            drawCloud(
+                focalX + 42.dp.toPx() - sin(t * 0.19f + 0.5f) * 8.dp.toPx(), h * 0.42f,
+                44.dp.toPx(), 32.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.85f
+            )
+            drawCloud(
+                focalX + sin(t * 0.27f) * 6.dp.toPx(),
+                h * 0.62f + sin(t * 0.45f + 1.1f) * 2.4.dp.toPx(),
+                cloudScaleX, cloudScaleY, assets.cloudPaths[0], assets, palette, alpha = 1f
+            )
+        }
+        WeatherKind.FOG -> {
+            // Elemen belakang redup: cakram cahaya pucat + siluet awan samar.
+            val disc = if (nightHour) Color(0xFFDCE7FF) else Color(0xFFFFE9C4)
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(disc.copy(alpha = 0.42f), disc.copy(alpha = 0.10f), Color.Transparent),
+                    center = Offset(focalX, h * 0.36f), radius = 58.dp.toPx()
+                ),
+                radius = 58.dp.toPx(), center = Offset(focalX, h * 0.36f)
+            )
+            drawCircle(disc.copy(alpha = 0.30f), 21.dp.toPx(), Offset(focalX, h * 0.36f))
+            drawCloud(
+                focalX + sin(t * 0.12f) * 7.dp.toPx(), h * 0.52f,
+                cloudScaleX, cloudScaleY * 0.9f, assets.cloudPaths[1], assets, palette, alpha = 0.38f
+            )
+            drawFogBands(t, assets, front = false)
+            drawFogBands(t, assets, front = true)
+            // Kabut dasar menebal ke bawah.
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, Color.White.copy(alpha = 0.16f)),
+                    startY = h * 0.62f, endY = h
+                ),
+                size = size
+            )
+        }
+        WeatherKind.RAIN -> {
+            if (nightHour) drawStars(t, assets, maxAlpha = 0.18f)
+            drawAmbientClouds(t, assets, palette, alpha = 0.20f, speedDp = 7f)
+            val cloudCy = h * 0.34f + sin(t * 0.40f) * 2.dp.toPx()
+            val cloudCx = focalX + sin(t * 0.22f) * 5.dp.toPx()
+            // Lapisan belakang lebih gelap & lambat.
+            drawCloud(
+                cloudCx - 36.dp.toPx() + sin(t * 0.14f + 1.8f) * 8.dp.toPx(), cloudCy - 12.dp.toPx(),
+                42.dp.toPx(), 31.dp.toPx(), assets.cloudPaths[2], assets,
+                cloudPalette(WeatherKind.STORM), alpha = 0.55f
+            )
+            drawRain(
+                t, assets, cloudCx, cloudCy + cloudScaleY * 0.40f, cloudScaleX,
+                windKmh, drizzle = drizzle, storm = false
+            )
+            drawCloud(
+                cloudCx, cloudCy, cloudScaleX, cloudScaleY,
+                assets.cloudPaths[0], assets, palette, alpha = 1f
+            )
+            // Embun/mist tipis di dasar saat hujan.
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, Color(0xFFB9DCFF).copy(alpha = if (drizzle) 0.05f else 0.09f)),
+                    startY = h * 0.78f, endY = h
+                ),
+                size = size
+            )
+        }
+        WeatherKind.STORM -> {
+            val (strikeIndex, flash) = lightningAt(t)
+            val litPalette = cloudPalette(WeatherKind.STORM, flash)
+            drawAmbientClouds(t, assets, litPalette, alpha = 0.30f, speedDp = 9f)
+            val cloudCy = h * 0.32f + sin(t * 0.46f) * 2.2.dp.toPx()
+            val cloudCx = focalX + sin(t * 0.26f) * 6.dp.toPx()
+            drawCloud(
+                cloudCx + 40.dp.toPx() - sin(t * 0.17f + 0.9f) * 9.dp.toPx(), cloudCy - 10.dp.toPx(),
+                46.dp.toPx(), 33.dp.toPx(), assets.cloudPaths[1], assets, litPalette, alpha = 0.80f
+            )
+            drawRain(
+                t, assets, cloudCx, cloudCy + cloudScaleY * 0.40f, cloudScaleX,
+                windKmh, drizzle = false, storm = true
+            )
+            drawCloud(
+                cloudCx, cloudCy, cloudScaleX * 1.04f, cloudScaleY,
+                assets.cloudPaths[0], assets, litPalette, alpha = 1f
+            )
+            // Kilat menerangi seluruh kartu sesaat (putih-ungu).
+            if (flash > 0.01f) {
+                drawRect(Color(0xFFE6DEFF).copy(alpha = flash * 0.26f), size = size)
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = flash * 0.38f), Color.Transparent),
+                        center = Offset(cloudCx, cloudCy + cloudScaleY * 0.5f),
+                        radius = w * 0.58f
+                    ),
+                    size = size
+                )
             }
+            drawBolt(
+                assets, strikeIndex, flash,
+                topX = cloudCx + 5.dp.toPx(),
+                topY = cloudCy + cloudScaleY * 0.38f,
+                bottomY = h - 9.dp.toPx()
+            )
         }
         WeatherKind.SNOW -> {
-            for (i in 0 until 42) {
-                val ph = (t * (0.9f + (i % 4) * 0.25f) + i * 0.0476f) % 1f
-                val x = w * ((i * 0.6180339f) % 1f) + sin(ph * tau * 2f + i) * w * 0.02f
-                val y = h * ph
-                drawCircle(Color.White.copy(alpha = 0.25f + 0.45f * (1f - ph)), 1.4f + (i % 3), Offset(x, y))
-            }
+            if (nightHour) drawStars(t, assets, maxAlpha = 0.30f)
+            drawAmbientClouds(t, assets, palette, alpha = 0.20f, speedDp = 4f)
+            val cloudCy = h * 0.32f + sin(t * 0.36f + 0.7f) * 2.dp.toPx()
+            val cloudCx = focalX + sin(t * 0.18f) * 6.dp.toPx()
+            drawCloud(
+                cloudCx - 38.dp.toPx() + sin(t * 0.13f + 2.2f) * 8.dp.toPx(), cloudCy - 11.dp.toPx(),
+                40.dp.toPx(), 29.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.68f
+            )
+            drawSnow(t, assets)
+            drawCloud(
+                cloudCx, cloudCy, cloudScaleX, cloudScaleY,
+                assets.cloudPaths[0], assets, palette, alpha = 1f
+            )
         }
     }
 }

@@ -3,6 +3,7 @@ package com.antidop.music.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -106,6 +107,49 @@ fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            // Banner Tanya Antidop — asisten perintah lokal + AI pengguna
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF0D1526), Color(0xFF1B2A4A))
+                        )
+                    )
+                    .clickable { navController.navigate("tanya_antidop") }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(Color.White.copy(alpha = 0.10f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("?", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Tanya Antidop",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        "Suruh geser lirik, ke reff, timer tidur, lagu teratas…",
+                        color = Color(0xFFA7B0C4),
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+                Text("›", color = Color(0xFFA7B0C4), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {

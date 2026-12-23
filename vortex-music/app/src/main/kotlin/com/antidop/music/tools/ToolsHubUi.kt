@@ -263,7 +263,27 @@ private fun ToolListRow(tool: ToolDef, accent: Color, tileBg: Color, onClick: ()
             Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(tileBg),
             contentAlignment = Alignment.Center
         ) {
-            ToolGroupGlyph(tool.group, accent, Modifier.size(20.dp))
+            if (tool.id == "video_koran") {
+                // Ikon koran: halaman + masthead + kolom teks.
+                Canvas(Modifier.size(20.dp)) {
+                    val u = size.minDimension / 24f
+                    val w = 1.7f * u
+                    fun o(x: Float, y: Float) = Offset(x * u, y * u)
+                    drawRoundRect(
+                        color = accent, topLeft = o(4f, 3.5f), size = Size(13f * u, 17f * u),
+                        cornerRadius = CornerRadius(1.5f * u, 1.5f * u),
+                        style = Stroke(width = w, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    strokePoly(listOf(o(17f, 7f), o(20f, 7f), o(20f, 19f), o(17f, 20.5f)), accent, w)
+                    strokePoly(listOf(o(6.5f, 7.5f), o(14.5f, 7.5f)), accent, w * 1.5f)
+                    strokePoly(listOf(o(6.5f, 11.5f), o(14.5f, 11.5f)), accent, w)
+                    strokePoly(listOf(o(6.5f, 15f), o(10f, 15f)), accent, w)
+                    strokePoly(listOf(o(11.5f, 15f), o(14.5f, 15f)), accent, w)
+                    strokePoly(listOf(o(6.5f, 18f), o(14.5f, 18f)), accent, w)
+                }
+            } else {
+                ToolGroupGlyph(tool.group, accent, Modifier.size(20.dp))
+            }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {

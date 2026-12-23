@@ -241,6 +241,13 @@ object ToolsRegistry {
             listOf(txt("title", "Judul", "Vibe Coder?"), txt("desc", "Deskripsi", "Vibe Coder...", required = false)),
         ) { env, i -> KetagihanMaker.make(env.ctx, i.str("title"), i.str("desc")) },
 
+        // Video Koran punya layar khusus (tools/koran/VideoKoranScreen) yang di-intercept
+        // ToolDetailScreen; run di sini tidak pernah dipakai. Cooldown tetap gate yang sama
+        // (ToolSource.SCRAPER) dan ditegakkan di layar khususnya.
+        scraper("video_koran", "Video Koran", "Hook kuning di atas koran strobe, video 21 detik.", ToolGroup.MAKER,
+            emptyList(),
+        ) { _, _ -> throw ToolException("Buka Video Koran dari daftar Tools ya.") },
+
         // ---------------- BERITA (API) ----------------
         api("b_antara", "Antara News", "Berita pilihan editor Antara.", ToolGroup.BERITA, "berita/antara"),
         api("b_cnbc", "CNBC", "Berita ekonomi & bisnis.", ToolGroup.BERITA, "berita/CNBC"),

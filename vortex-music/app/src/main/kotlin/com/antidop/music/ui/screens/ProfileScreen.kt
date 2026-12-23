@@ -669,6 +669,25 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Tanya Antidop (?) — asisten chat perintah lokal + AI pengguna
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(palette.iconCircleBg, CircleShape)
+                                .border(0.75.dp, palette.borderSubtle, CircleShape)
+                                .clickable { navController.navigate("tanya_antidop") }
+                                .testTag("profile_tanya_antidop_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "?",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary.copy(alpha = 0.9f)
+                            )
+                        }
+
                         // Quick Tools button (Riwayat, Dynamic Island, Tema, Cadangkan)
                         Box(
                             modifier = Modifier

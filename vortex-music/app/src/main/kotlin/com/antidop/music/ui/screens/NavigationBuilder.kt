@@ -128,6 +128,10 @@ fun NavGraphBuilder.navigationBuilder(
         PosterScreen(navController)
     }
 
+    composable("tanya_antidop") {
+        com.antidop.music.ui.screens.assistant.TanyaAntidopScreen(navController)
+    }
+
     composable("mood_and_genres") {
         MoodAndGenresScreen(navController, scrollBehavior)
     }

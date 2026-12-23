@@ -2,7 +2,7 @@
  * Antidop Musik (C) 2026 - Layar editor Template dalam aplikasi.
  *
  * Render/export template tidak punya endpoint server-side (job hanya schema
- * slot/teks, watermark hanya cek status); prosesnya berjalan di halaman
+ * slot/teks); prosesnya berjalan di halaman
  * editor situsnya (WebCodecs/WASM di halaman web). Halaman itu disematkan di
  * WebView layar ini — header aplikasi sendiri, tanpa address bar, tidak
  * keluar ke browser eksternal. Cookie berbagi CookieManager proses yang
@@ -10,6 +10,12 @@
  * WebView agar identik dengan sesi tersebut.
  *
  * Slot foto/video: WebChromeClient.onShowFileChooser -> ActivityResult.
+ * Hasil picker TIDAK diteruskan mentah ke WebView: Photo Picker Android
+ * memberi proxy URI (content://media/picker/...) yang last_modified-nya
+ * tidak konsisten antar-query, sehingga Chromium menolak berkasnya
+ * (ERR_UPLOAD_FILE_CHANGED) dan slot diam-diam tidak berubah. Media pilihan
+ * disalin dulu di proses aplikasi (grant picker memang untuk package ini)
+ * ke cache, lalu URI FileProvider berkas stabil itu yang diserahkan.
  * Hasil Export: DownloadListener untuk http(s) (DownloadManager) dan
  * jembatan JS untuk blob:/data: (klik <a download> dicegat, isi blob
  * di-fetch di halaman lalu dikirim per potongan base64 ke Kotlin dan
@@ -20,6 +26,7 @@ package com.antidop.music.ui.screens.template
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -28,9 +35,11 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -78,6 +87,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -101,11 +112,16 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private const val TEMPLATE_HOST = "templateviral.web.id"
 private const val DOWNLOAD_BRIDGE = "AntidopEditorDownload"
 private const val MAX_EXPORT_BYTES = 600L * 1024 * 1024
+private const val SLOT_COPY_DIR = "template-editor-slots"
 
 /** ID template dari URL halaman /t/<id>, null bila bukan URL template. */
 internal fun templateIdFromUrl(url: String): String? =
@@ -125,7 +141,13 @@ internal fun templateEditorRoute(pageUrl: String, title: String): String {
 }
 
 private class WebViewHolder { var webView: WebView? = null }
-private class FileChooserHolder { var callback: ValueCallback<Array<Uri>>? = null }
+private class FileChooserHolder {
+    var callback: ValueCallback<Array<Uri>>? = null
+
+    /** Salinan cache media slot sesi ini; jangan dihapus selama editor hidup
+     *  (halaman bisa membaca ulang berkasnya saat export). */
+    val copiedFiles = mutableListOf<File>()
+}
 
 @Composable
 internal fun TemplateEditorScreen(navController: NavController, startUrl: String) {
@@ -146,9 +168,11 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
     val loadedState = remember { mutableStateOf(false) }
     val errorState = remember { mutableStateOf<String?>(null) }
     val savingState = remember { mutableStateOf(false) }
+    val preparingState = remember { mutableStateOf(false) }
     var webGeneration by remember { mutableIntStateOf(0) }
     val holder = remember { WebViewHolder() }
     val fileChooser = remember { FileChooserHolder() }
+    val scope = rememberCoroutineScope()
     val bottomPad = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
 
     val downloadBridge = remember {
@@ -159,6 +183,22 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                 Toast.makeText(context.applicationContext, msg, Toast.LENGTH_LONG).show()
             },
         )
+    }
+
+    // Salinan slot sesi editor sebelumnya sudah tidak dirujuk halaman mana
+    // pun; bersihkan agar cache tidak menumpuk (snapshot saja, bukan berkas
+    // yang mungkin baru dibuat sesi ini).
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                // Hanya yang lama (>6 jam, sisa crash): berkas sesi ini yang
+                // baru dibuat tidak mungkin ikut terhapus balapan.
+                val cutoff = System.currentTimeMillis() - 6 * 60 * 60 * 1000L
+                File(context.cacheDir, SLOT_COPY_DIR).listFiles()
+                    ?.filter { it.lastModified() < cutoff }
+                    ?.forEach { it.delete() }
+            }
+        }
     }
 
     // Judul asli bila tidak dibawa route (mis. dari keadaan error detail).
@@ -175,10 +215,59 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val cb = fileChooser.callback
-        fileChooser.callback = null
-        cb?.onReceiveValue(
-            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        )
+        if (cb != null) {
+            // parseResult menangani data Uri tunggal maupun clipData multi.
+            val picked = WebChromeClient.FileChooserParams
+                .parseResult(result.resultCode, result.data)
+                ?.toList().orEmpty()
+            if (picked.isEmpty()) {
+                // Batal / tidak ada pilihan: selesaikan callback dengan null
+                // agar input file halaman tidak menggantung.
+                fileChooser.callback = null
+                cb.onReceiveValue(null)
+            } else {
+                // Salin ke cache di IO (video bisa besar; jangan blokir main
+                // thread), baru serahkan URI stabilnya SEKALI ke WebView.
+                preparingState.value = true
+                scope.launch {
+                    var copiedAny = false
+                    val stable = try {
+                        withContext(Dispatchers.IO) {
+                            picked.map { uri ->
+                                val copy = runCatching {
+                                    copyPickedMediaToCache(
+                                        context.applicationContext, uri, fileChooser,
+                                    )
+                                }.getOrNull()
+                                if (copy != null) copiedAny = true
+                                // Salinan gagal: URI asli tetap dicoba,
+                                // lebih baik daripada slot kosong diam-diam.
+                                copy ?: uri
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        picked
+                    }
+                    preparingState.value = false
+                    // Hanya serahkan bila callback ini masih yang aktif
+                    // (belum dibatalkan permintaan baru / layar ditutup).
+                    if (fileChooser.callback === cb) {
+                        fileChooser.callback = null
+                        // Pastikan halaman tidak dalam keadaan ter-pause
+                        // saat menerima hasil chooser.
+                        holder.webView?.onResume()
+                        cb.onReceiveValue(stable.toTypedArray())
+                        Toast.makeText(
+                            context,
+                            if (copiedAny) "Media terpasang ke slot" else "Media dipilih",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        }
     }
 
     BackHandler {
@@ -190,7 +279,11 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> holder.webView?.onPause()
+                // Picker terbuka membuat activity pause; WebView jangan ikut
+                // di-pause selama callback chooser menunggu, agar hasil
+                // pilihan tidak disampaikan ke halaman yang tertidur.
+                Lifecycle.Event.ON_PAUSE ->
+                    if (fileChooser.callback == null) holder.webView?.onPause()
                 Lifecycle.Event.ON_RESUME -> holder.webView?.onResume()
                 else -> Unit
             }
@@ -209,6 +302,10 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                 destroy()
             }
             holder.webView = null
+            synchronized(fileChooser.copiedFiles) {
+                fileChooser.copiedFiles.forEach { runCatching { it.delete() } }
+                fileChooser.copiedFiles.clear()
+            }
         }
     }
 
@@ -238,9 +335,9 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                TplLabel("Template — Editor", color = Tpl.Red)
+                TplLabel("Antidop Template — Editor", color = Tpl.Red)
                 Text(
-                    titleState.value.ifBlank { "Template" },
+                    titleState.value.ifBlank { "Antidop Template" },
                     color = Tpl.Paper, fontSize = 17.sp, fontWeight = FontWeight.Black,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp,
                 )
@@ -393,20 +490,20 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                                     callback: ValueCallback<Array<Uri>>?,
                                     params: FileChooserParams?,
                                 ): Boolean {
+                                    if (callback == null) return false
+                                    // Callback lama yang belum selesai dibatalkan
+                                    // dulu; holder di-remember sehingga callback
+                                    // stabil melewati recomposition & picker.
                                     fileChooser.callback?.onReceiveValue(null)
                                     fileChooser.callback = callback
-                                    val intent = runCatching { params?.createIntent() }.getOrNull()
-                                    if (intent == null) {
-                                        fileChooser.callback = null
-                                        callback?.onReceiveValue(null)
-                                        return false
-                                    }
                                     return try {
-                                        fileLauncher.launch(intent)
+                                        fileLauncher.launch(buildFileChooserIntent(params))
                                         true
                                     } catch (e: Exception) {
-                                        fileChooser.callback = null
-                                        callback?.onReceiveValue(null)
+                                        if (fileChooser.callback === callback) {
+                                            fileChooser.callback = null
+                                        }
+                                        callback.onReceiveValue(null)
                                         Toast.makeText(
                                             context,
                                             "Tidak ada aplikasi untuk memilih foto/video",
@@ -490,8 +587,148 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                     )
                 }
             }
+
+            if (preparingState.value) {
+                // Umpan balik visual + blokir sentuhan selama media pilihan
+                // disalin & dipasang; preview slot diperbarui halaman editor
+                // begitu callback menerima berkasnya.
+                Box(
+                    Modifier.fillMaxSize().background(Tpl.Bg.copy(alpha = 0.55f))
+                        .clickable { },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(4.dp)).background(Tpl.Panel)
+                            .border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Tpl.Lime, modifier = Modifier.size(16.dp), strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Memasang foto/video ke slot…", color = Tpl.Paper,
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
         }
     }
+}
+
+/**
+ * Intent pemilih berkas dari accept/mode input file halaman.
+ * Accept bisa berupa mime (pola "image/" diikuti bintang), gabungan koma,
+ * atau ekstensi (".jpg") — semuanya dinormalisasi ke mime. Slot media memakai
+ * ACTION_GET_CONTENT (Photo Picker sistem); accept non-media memakai
+ * ACTION_OPEN_DOCUMENT. Mode multiple -> EXTRA_ALLOW_MULTIPLE (hasil
+ * multi dibaca parseResult dari clipData).
+ */
+private fun buildFileChooserIntent(
+    params: WebChromeClient.FileChooserParams?,
+): Intent {
+    val accepts = params?.acceptTypes.orEmpty()
+        .flatMap { it.split(',') }
+        .map { it.trim().lowercase(Locale.US) }
+        .filter { it.isNotEmpty() }
+        .map { accept ->
+            if (accept.startsWith(".")) {
+                MimeTypeMap.getSingleton()
+                    .getMimeTypeFromExtension(accept.removePrefix(".")) ?: accept
+            } else {
+                accept
+            }
+        }
+        .distinct()
+    val mediaOnly = accepts.isNotEmpty() && accepts.all {
+        it == "*/*" || it.startsWith("image/") || it.startsWith("video/")
+    }
+    val intent = Intent(
+        if (mediaOnly) Intent.ACTION_GET_CONTENT else Intent.ACTION_OPEN_DOCUMENT
+    ).addCategory(Intent.CATEGORY_OPENABLE)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    when {
+        accepts.size == 1 -> intent.type = accepts[0]
+        accepts.size > 1 -> {
+            intent.type = "*/*"
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, accepts.toTypedArray())
+        }
+        else -> intent.type = "*/*"
+    }
+    if (params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+    }
+    return intent
+}
+
+/**
+ * Salin media pilihan picker ke cache aplikasi dan kembalikan URI
+ * FileProvider-nya (authority mengikuti manifest: <applicationId>.FileProvider,
+ * cache-path sudah terdaftar di provider_paths).
+ *
+ * Ini perbaikan akar bug slot tidak berubah: proxy URI Photo Picker
+ * (content://media/picker/...) melaporkan last_modified yang berubah-ubah,
+ * sehingga Chromium WebView menolak berkasnya saat halaman membacanya
+ * (ERR_UPLOAD_FILE_CHANGED) tanpa pesan apa pun. Membaca URI itu dari
+ * proses aplikasi sendiri berhasil karena grant picker diberikan ke
+ * package ini; berkas cache hasil salinan punya nama, ekstensi, mime, dan
+ * lastModified yang stabil, jadi preview slot halaman ter-update.
+ * Berkas dicatat di holder dan baru dihapus saat editor ditutup, karena
+ * halaman dapat membaca ulang berkasnya saat export.
+ */
+private fun copyPickedMediaToCache(
+    context: Context,
+    uri: Uri,
+    holder: FileChooserHolder,
+): Uri {
+    val resolver = context.contentResolver
+    val mime = resolver.getType(uri)?.lowercase(Locale.US).orEmpty()
+    var displayName = ""
+    runCatching {
+        resolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) displayName = cursor.getString(idx).orEmpty()
+            }
+        }
+    }
+    val extFromMime = MimeTypeMap.getSingleton()
+        .getExtensionFromMimeType(mime).orEmpty()
+    var safeName = displayName.substringAfterLast('/').substringAfterLast('\\')
+        .trim().replace(Regex("""[\\/:*?"<>|]"""), "_")
+    if (safeName.isBlank() || safeName == "." || safeName == "..") {
+        safeName = "slot-media" + if (extFromMime.isNotEmpty()) ".$extFromMime" else ""
+    } else if (!safeName.contains('.') && extFromMime.isNotEmpty()) {
+        safeName = "$safeName.$extFromMime"
+    }
+    val dir = File(context.cacheDir, SLOT_COPY_DIR).apply { mkdirs() }
+    val dest = File(
+        dir,
+        "${System.currentTimeMillis()}-${System.nanoTime() % 100000}-$safeName",
+    )
+    val input = resolver.openInputStream(uri)
+        ?: error("Media pilihan tidak bisa dibaca")
+    input.use { stream ->
+        FileOutputStream(dest).use { output -> stream.copyTo(output) }
+    }
+    if (dest.length() <= 0L) {
+        dest.delete()
+        error("Media pilihan kosong")
+    }
+    synchronized(holder.copiedFiles) { holder.copiedFiles.add(dest) }
+    val providerUri = FileProvider.getUriForFile(
+        context, context.packageName + ".FileProvider", dest,
+    )
+    runCatching {
+        context.grantUriPermission(
+            context.packageName, providerUri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+    }
+    return providerUri
 }
 
 private fun isTemplateHost(url: String?): Boolean {

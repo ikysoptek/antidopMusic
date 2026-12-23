@@ -365,6 +365,11 @@ fun ToolsHubScreen(navController: NavController, asTab: Boolean = false) {
 fun ToolDetailScreen(navController: NavController, toolId: String) {
     val tool = ToolsRegistry.byId[toolId]
     if (tool == null) { LaunchedEffect(Unit) { navController.popBackStack() }; return }
+    // Tool berlayar khusus (bukan form generik): Video Koran.
+    if (tool.id == "video_koran") {
+        com.antidop.music.tools.koran.VideoKoranScreen(navController)
+        return
+    }
 
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
