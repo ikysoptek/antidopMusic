@@ -560,11 +560,6 @@ private fun AppearanceSettingsContent(
                 title = { Text(stringResource(R.string.appearance)) },
                 onClick = { navController.navigate("settings/appearance") }
             ),
-            Material3SettingsItem(
-                icon = painterResource(R.drawable.speed),
-                title = { Text(AppLocaleManager.localized("Performance", "Performa")) },
-                onClick = { navController.navigate("settings/performance") }
-            ),
         )
     )
 }
@@ -618,11 +613,6 @@ private fun PlayerContentSettingsContent(
                 title = { Text(stringResource(R.string.ai_lyrics_translation)) },
                 onClick = { navController.navigate("settings/ai") }
             ),
-            Material3SettingsItem(
-                icon = painterResource(R.drawable.lyrics),
-                title = { Text(AppLocaleManager.localized("Lyrics Style", "Gaya Lirik")) },
-                onClick = { navController.navigate("settings/lyrics_style") }
-            )
         )
     )
 }

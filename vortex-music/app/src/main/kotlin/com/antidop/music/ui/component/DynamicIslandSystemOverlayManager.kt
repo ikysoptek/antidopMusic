@@ -30,9 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.edit
@@ -48,11 +46,6 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import coil3.imageLoader
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
-import coil3.request.allowHardware
-import coil3.toBitmap
 import com.antidop.music.MainActivity
 import com.antidop.music.constants.DynamicIslandAccentColorKey
 import com.antidop.music.constants.DynamicIslandAutoEnableOnStartKey
@@ -87,7 +80,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 class DynamicIslandSystemOverlayManager(
@@ -332,7 +324,7 @@ private fun SystemDynamicIslandContent(
     )
     val (accentColorInt, _) = rememberPreference(
         DynamicIslandAccentColorKey,
-        defaultValue = 0xFF38BDF8.toInt()
+        defaultValue = 0xFFEDEDF2.toInt()
     )
     val (useDynamicAccent, _) = rememberPreference(
         DynamicIslandUseDynamicAccentKey,
@@ -340,7 +332,7 @@ private fun SystemDynamicIslandContent(
     )
     val (bgColorInt, _) = rememberPreference(
         DynamicIslandBgColorKey,
-        defaultValue = 0xFF161D2C.toInt()
+        defaultValue = 0xFF17171C.toInt()
     )
     val (useDynamicBg, _) = rememberPreference(
         DynamicIslandUseDynamicBgKey,
@@ -401,44 +393,15 @@ private fun SystemDynamicIslandContent(
     val shouldShow = enabled && !isDismissed
     if (!shouldShow) return
 
-    var extractedArtworkColor by remember { mutableStateOf<Color?>(null) }
-
-    LaunchedEffect(metadata?.thumbnailUrl, useDynamicAccent, useDynamicBg) {
-        val thumb = metadata?.thumbnailUrl
-        if (thumb.isNullOrBlank()) {
-            extractedArtworkColor = null
-            return@LaunchedEffect
-        }
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val result = service.imageLoader.execute(
-                    ImageRequest.Builder(service)
-                        .data(thumb)
-                        .allowHardware(false)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
-                extractedArtworkColor = result.image?.toBitmap()?.extractVibrantIslandColor()
-            }
-        }
-    }
-
-    val effectiveAccentColor = remember(accentColorInt, useDynamicAccent, extractedArtworkColor) {
-        if (useDynamicAccent && extractedArtworkColor != null) {
-            extractedArtworkColor!!
-        } else {
-            Color(accentColorInt)
-        }
-    }
-
-    val effectiveBgColor = remember(bgColorInt, useDynamicBg, extractedArtworkColor) {
-        if (useDynamicBg && extractedArtworkColor != null) {
-            lerp(Color(0xFF141A26), extractedArtworkColor!!, 0.58f).copy(alpha = 1f)
-        } else {
-            Color(bgColorInt).copy(alpha = 1f)
-        }
-    }
+    val (effectiveAccentColor, effectiveBgColor) = rememberDynamicIslandColors(
+        context = service,
+        mediaId = metadata?.id,
+        thumbnailUrl = metadata?.thumbnailUrl,
+        accentColorInt = accentColorInt,
+        useDynamicAccent = useDynamicAccent,
+        bgColorInt = bgColorInt,
+        useDynamicBg = useDynamicBg
+    )
 
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }

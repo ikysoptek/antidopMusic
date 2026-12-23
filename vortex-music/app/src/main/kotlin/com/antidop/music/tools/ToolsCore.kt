@@ -10,8 +10,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.antidop.music.utils.dataStore
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -27,14 +29,12 @@ object ToolsConfig {
     const val API_BASE = "https://api.cuki.biz.id"
     const val API_KEY = "cukimwah-mtycoa9"
 
-    // --- Developer: bebas cooldown scraper ---
+    // --- Developer: bebas semua batasan waktu/limit di Tools ---
     const val DEV_EMAIL = "ikyvortex12@gmail.com"
 
-    // --- Cooldown ---
+    // --- Cooldown (hanya user biasa) ---
     const val SCRAPER_COOLDOWN_MS = 60_000L   // user biasa: 1 menit
     const val API_COOLDOWN_MS = 120_000L      // API: 2 menit
-    /** Akun developer bebas cooldown untuk scraper DAN API. */
-    const val DEV_BYPASS_API = true
 
     // --- Upload ---
     const val LUNARA_UPLOAD = "https://lunara.softbotz.my.id/upload"
@@ -164,18 +164,22 @@ object RateLimiter {
 
     fun isDeveloper(email: String?): Boolean = email?.trim()?.equals(ToolsConfig.DEV_EMAIL, ignoreCase = true) == true
 
-    private fun bypass(source: ToolSource, devEmail: String?): Boolean =
-        isDeveloper(devEmail) && (source == ToolSource.SCRAPER || ToolsConfig.DEV_BYPASS_API)
+    /**
+     * Developer dikenali dari identitas akun login mana pun yang tersimpan
+     * (akun Antidop, email YT Music, atau email Spotify) — sama seperti
+     * pengecekan di ProfileScreen, bukan hanya satu sumber email.
+     */
+    fun isDeveloperAny(accountEmails: Collection<String?>): Boolean = accountEmails.any { isDeveloper(it) }
 
-    /** Sisa waktu tunggu (ms). 0 = boleh jalan. */
-    fun remainingMs(ctx: Context, source: ToolSource, accountEmail: String?): Long {
-        if (bypass(source, accountEmail)) return 0L
+    /** Sisa waktu tunggu (ms). 0 = boleh jalan. Developer selalu 0 di semua sumber. */
+    fun remainingMs(ctx: Context, source: ToolSource, accountEmails: Collection<String?>): Long {
+        if (isDeveloperAny(accountEmails)) return 0L
         val last = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong(source.name, 0L)
         return (last + source.cooldownMs - System.currentTimeMillis()).coerceAtLeast(0L)
     }
 
-    fun mark(ctx: Context, source: ToolSource, accountEmail: String?) {
-        if (bypass(source, accountEmail)) return
+    fun mark(ctx: Context, source: ToolSource, accountEmails: Collection<String?>) {
+        if (isDeveloperAny(accountEmails)) return
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putLong(source.name, System.currentTimeMillis()).apply()
     }
 }
@@ -188,6 +192,18 @@ class PickedFile(val name: String, val mime: String, val bytes: ByteArray)
 
 object Uploader {
     const val MAX_BYTES = 100L * 1024 * 1024
+    /** Developer bebas limit kuota tools; cap ini murni batas teknis (file dibaca ke RAM). */
+    const val DEV_MAX_BYTES = 500L * 1024 * 1024
+
+    private suspend fun maxBytesFor(ctx: Context): Long {
+        val prefs = runCatching { ctx.dataStore.data.first() }.getOrNull() ?: return MAX_BYTES
+        val emails = listOf(
+            prefs[com.antidop.music.constants.AntidopAccountIdKey],
+            prefs[com.antidop.music.constants.AccountEmailKey],
+            prefs[com.antidop.music.constants.SpotifyAccountEmailKey],
+        )
+        return if (RateLimiter.isDeveloperAny(emails)) DEV_MAX_BYTES else MAX_BYTES
+    }
 
     suspend fun read(ctx: Context, uri: Uri): PickedFile = withContext(Dispatchers.IO) {
         val cr = ctx.contentResolver
@@ -201,12 +217,13 @@ object Uploader {
                 if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
             }
         }
-        if (size > MAX_BYTES) throw ToolException("File terlalu besar (maks 100 MB).")
+        val maxBytes = maxBytesFor(ctx)
+        if (size > maxBytes) throw ToolException("File terlalu besar (maks ${maxBytes / (1024 * 1024)} MB).")
         val mime = cr.getType(uri)
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
             ?: "application/octet-stream"
         val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: throw ToolException("Tidak bisa membaca file.")
-        if (bytes.size > MAX_BYTES) throw ToolException("File terlalu besar (maks 100 MB).")
+        if (bytes.size > maxBytes) throw ToolException("File terlalu besar (maks ${maxBytes / (1024 * 1024)} MB).")
         PickedFile(name, mime, bytes)
     }
 

@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,8 +40,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,9 +47,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -96,7 +89,6 @@ import com.antidop.music.constants.LiquidGlassApplyPlayerKey
 import com.antidop.music.constants.LiquidGlassEffectKey
 import com.antidop.music.constants.PureBlackKey
 import com.antidop.music.constants.PureBlackMiniPlayerKey
-import com.antidop.music.constants.SoftLightModeKey
 import com.antidop.music.constants.StyledThemeEffectBeatReactKey
 import com.antidop.music.constants.StyledThemeEffectEnabledKey
 import com.antidop.music.constants.StyledThemeEffectIntensityKey
@@ -115,7 +107,6 @@ import com.antidop.music.ui.theme.styled.ThemeCatalog
 import com.antidop.music.ui.theme.styled.ThemeEffectCanvas
 import com.antidop.music.ui.theme.styled.ThemeSpec
 import com.antidop.music.ui.theme.styled.ThemeStateManager
-import com.antidop.music.ui.utils.frostedGlassSurface
 import com.antidop.music.utils.AppLocaleManager
 import com.antidop.music.utils.IconUtils
 import com.antidop.music.utils.LauncherIconAlias
@@ -245,66 +236,81 @@ fun ThemeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(settingsBackgroundColor())
             .padding(top = systemBarsPadding.calculateTopPadding())
     ) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(
-                        text = AppLocaleManager.localized("Styled Themes & Icons", "Tema Bergaya & Ikon"),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${AppLocaleManager.localized(activeTheme.nameEn, activeTheme.nameId)} • ${
-                            if (effectEnabled && activeTheme.supportsEffect()) {
-                                AppLocaleManager.localized("Effects ON", "Efek Aktif")
-                            } else {
-                                AppLocaleManager.localized("Colors Only", "Warna Saja")
-                            }
-                        }",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = { navController.navigateUp() },
-                    modifier = Modifier.testTag("theme_back_button")
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.arrow_back),
-                        contentDescription = stringResource(R.string.cd_back),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            },
-            actions = {
-                TextButton(
-                    onClick = resetAllToDefault,
-                    modifier = Modifier.testTag("theme_reset_default_button")
-                ) {
-                    Text(
-                        text = AppLocaleManager.localized("Reset", "Reset"),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(settingsCardColor())
+                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), CircleShape)
+                    .clickable { navController.navigateUp() }
+                    .testTag("theme_back_button"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.arrow_back),
+                    contentDescription = stringResource(R.string.cd_back),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = AppLocaleManager.localized("Styled Themes & Icons", "Tema Bergaya & Ikon"),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${AppLocaleManager.localized(activeTheme.nameEn, activeTheme.nameId)} \u2022 ${
+                        if (effectEnabled && activeTheme.supportsEffect()) {
+                            AppLocaleManager.localized("Effects ON", "Efek Aktif")
+                        } else {
+                            AppLocaleManager.localized("Colors Only", "Warna Saja")
+                        }
+                    }",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(settingsCardColor())
+                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), RoundedCornerShape(50))
+                    .clickable(onClick = resetAllToDefault)
+                    .testTag("theme_reset_default_button")
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = AppLocaleManager.localized("Reset", "Reset"),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 140.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(bottom = 150.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // 1. Live active theme + WCAG ratio summary card
             ActiveThemeSummaryCard(
@@ -382,10 +388,15 @@ fun ThemeScreen(
             // 7. Reset button
             OutlinedButton(
                 onClick = resetAllToDefault,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = settingsCardColor(),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(52.dp)
                     .testTag("theme_bottom_reset_button")
             ) {
                 Icon(
@@ -440,58 +451,56 @@ private fun ActiveThemeSummaryCard(
         contrastRatio(scheme.onSurface, scheme.surface)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .frostedGlassSurface(shape = RoundedCornerShape(22.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    SettingsCard(contentPadding = PaddingValues(18.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                AntidopLogoBadge(
-                    size = 42.dp,
-                    containerColor = scheme.surfaceContainerHigh,
-                    iconStyleDrawableRes = activeIconAlias.inAppDrawableRes,
+            AntidopLogoBadge(
+                size = 52.dp,
+                containerColor = scheme.surfaceContainerHigh,
+                iconStyleDrawableRes = activeIconAlias.inAppDrawableRes,
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = AppLocaleManager.localized(activeTheme.nameEn, activeTheme.nameId),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Column {
-                    Text(
-                        text = AppLocaleManager.localized(activeTheme.nameEn, activeTheme.nameId),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = AppLocaleManager.localized(activeTheme.taglineEn, activeTheme.taglineId),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = AppLocaleManager.localized(activeTheme.taglineEn, activeTheme.taglineId),
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = scheme.primaryContainer,
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(scheme.onSurface.copy(alpha = 0.07f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
-                    text = "WCAG ${"%.1f".format(surfaceContrast)}:1 ✓",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = scheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    text = "WCAG ${"%.1f".format(surfaceContrast)}:1 \u2713",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
         }
+
+        Spacer(Modifier.height(14.dp))
+        SettingsDivider()
+        Spacer(Modifier.height(12.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -499,25 +508,33 @@ private fun ActiveThemeSummaryCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${visualStyle.title} • ${
+                text = "${visualStyle.title} \u2022 ${
                     when {
                         !activeTheme.supportsEffect() -> AppLocaleManager.localized("Static palette", "Palet statis")
                         effectEnabled -> AppLocaleManager.localized("Particles active", "Efek partikel aktif")
                         else -> AppLocaleManager.localized("Effects off (palette active)", "Efek mati (warna saja)")
                     }
                 }",
-                style = MaterialTheme.typography.labelMedium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = scheme.primary,
+                modifier = Modifier.weight(1f),
             )
 
             if (activeTheme.supportsEffect()) {
-                TextButton(
-                    onClick = onPreviewClick,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, scheme.primary.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .clickable(onClick = onPreviewClick)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
                     Text(
                         text = AppLocaleManager.localized("Preview Effect", "Lihat Efek"),
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
+                        color = scheme.primary,
                     )
                 }
             }
@@ -537,13 +554,33 @@ private fun ThemeGalleryGridSection(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = AppLocaleManager.localized("Theme Gallery (${themes.size} Themes)", "Galeri Tema (${themes.size} Tema)"),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = AppLocaleManager.localized("Theme Gallery", "Galeri Tema"),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(settingsCardColor())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = AppLocaleManager.localized("${themes.size} themes", "${themes.size} tema"),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
         val rows = themes.chunked(columns)
         rows.forEach { rowItems ->
@@ -592,14 +629,15 @@ private fun ThemeGalleryCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(20.dp),
+        color = settingsCardColor(),
         border = BorderStroke(
-            width = if (isSelected) 2.dp else 0.9.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onSelect)
             .testTag("theme_card_${spec.id}"),
     ) {
@@ -608,8 +646,8 @@ private fun ThemeGalleryCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
-                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)),
+                    .height(78.dp)
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
             ) {
                 ThemeBackdropLayer(
                     theme = spec,
@@ -650,12 +688,13 @@ private fun ThemeGalleryCard(
                         }
                         Surface(
                             shape = CircleShape,
-                            color = cardScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else cardScheme.surfaceContainerHigh.copy(alpha = 0.88f),
                         ) {
                             Text(
                                 text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                color = cardScheme.onSurface,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else cardScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             )
                         }
@@ -706,47 +745,89 @@ private fun ThemeGalleryCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 Text(
                     text = AppLocaleManager.localized(spec.nameEn, spec.nameId),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = AppLocaleManager.localized(spec.taglineEn, spec.taglineId),
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     minLines = 2,
                 )
-
+                Spacer(Modifier.height(10.dp))
                 if (spec.supportsEffect()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                            .clickable(onClick = onPreviewEffect)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        TextButton(
-                            onClick = onPreviewEffect,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(30.dp),
-                        ) {
-                            Text(
-                                text = AppLocaleManager.localized("View Effect", "Lihat efek"),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                        Text(
+                            text = AppLocaleManager.localized("View Effect", "Lihat efek"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 } else {
-                    Spacer(modifier = Modifier.height(30.dp))
+                    Spacer(modifier = Modifier.height(28.dp))
                 }
             }
         }
+    }
+}
+
+/** Baris toggle seragam di dalam kartu pengaturan tema. */
+@Composable
+private fun ThemeToggleRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    switchTestTag: String? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 14.dp)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f),
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = description,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.55f),
+            )
+        }
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            colors = settingsSwitchColors(),
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier,
+        )
     }
 }
 
@@ -766,174 +847,105 @@ private fun ThemeEffectControlsCard(
     beatReact: Boolean,
     onBeatReactChange: (Boolean) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .frostedGlassSurface(shape = RoundedCornerShape(22.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = activeTheme.supportsEffect()) {
-                    onEffectEnabledChange(!effectEnabled)
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = AppLocaleManager.localized("Theme Effects", "Efek Tema"),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
+    SettingsCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
+        ThemeToggleRow(
+            title = AppLocaleManager.localized("Theme Effects", "Efek Tema"),
+            description = if (activeTheme.supportsEffect()) {
+                AppLocaleManager.localized(
+                    "Optional background particles (OFF by default).",
+                    "Partikel animasi di latar belakang (nonaktif secara bawaan)."
                 )
-                Text(
-                    text = if (activeTheme.supportsEffect()) {
-                        AppLocaleManager.localized(
-                            "Optional background particles (OFF by default).",
-                            "Partikel animasi di latar belakang (nonaktif secara bawaan)."
-                        )
-                    } else {
-                        AppLocaleManager.localized(
-                            "${activeTheme.nameEn} is a clean static palette without particles.",
-                            "Tema ${activeTheme.nameId} tidak menggunakan efek partikel."
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            } else {
+                AppLocaleManager.localized(
+                    "${activeTheme.nameEn} is a clean static palette without particles.",
+                    "Tema ${activeTheme.nameId} tidak menggunakan efek partikel."
                 )
-            }
-            Switch(
-                checked = effectEnabled && activeTheme.supportsEffect(),
-                enabled = activeTheme.supportsEffect(),
-                onCheckedChange = onEffectEnabledChange,
-                modifier = Modifier.testTag("theme_effect_master_switch"),
-            )
-        }
+            },
+            checked = effectEnabled && activeTheme.supportsEffect(),
+            onCheckedChange = onEffectEnabledChange,
+            enabled = activeTheme.supportsEffect(),
+            switchTestTag = "theme_effect_master_switch",
+        )
 
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = AppLocaleManager.localized(
-                    "Effects appear ONLY on Home, Search, Library, Profile, Playlists, and Artists. Player, Lyrics, Albums, Settings, Lock Screen, Notifications & Widgets stay clean with the theme colors only.",
-                    "Efek hanya muncul di Beranda, Cari, Perpustakaan, Profil, Playlist, dan Artis. Player, Lirik, Album, Pengaturan, Layar Kunci, Notifikasi & Widget hanya memakai palet warna tanpa animasi."
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.padding(10.dp),
-            )
-        }
+        Text(
+            text = AppLocaleManager.localized(
+                "Effects appear ONLY on Home, Search, Library, Profile, Playlists, and Artists. Player, Lyrics, Albums, Settings, Lock Screen, Notifications & Widgets stay clean with the theme colors only.",
+                "Efek hanya muncul di Beranda, Cari, Perpustakaan, Profil, Playlist, dan Artis. Player, Lirik, Album, Pengaturan, Layar Kunci, Notifikasi & Widget hanya memakai palet warna tanpa animasi."
+            ),
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+        )
 
         if (effectEnabled && activeTheme.supportsEffect()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            SettingsDivider()
+            Spacer(Modifier.height(14.dp))
 
             Text(
                 text = AppLocaleManager.localized("Intensity", "Intensitas"),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EffectIntensity.entries.forEach { level ->
-                    FilterChip(
+                    SettingsPillChoice(
+                        label = AppLocaleManager.localized(level.labelEn, level.labelId),
                         selected = intensity == level,
                         onClick = { onIntensityChange(level) },
-                        label = {
-                            Text(AppLocaleManager.localized(level.labelEn, level.labelId))
-                        },
                     )
                 }
             }
 
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = AppLocaleManager.localized("Speed", "Kecepatan"),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EffectSpeed.entries.forEach { spd ->
-                    FilterChip(
+                    SettingsPillChoice(
+                        label = AppLocaleManager.localized(spd.labelEn, spd.labelId),
                         selected = speed == spd,
                         onClick = { onSpeedChange(spd) },
-                        label = {
-                            Text(AppLocaleManager.localized(spd.labelEn, spd.labelId))
-                        },
                     )
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onMusicOnlyChange(!musicOnly) }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = AppLocaleManager.localized("Animate only while music plays", "Efek hanya saat musik diputar"),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = AppLocaleManager.localized("Slows nearly to a halt when paused", "Melambat nyaris berhenti saat musik dijeda"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = musicOnly, onCheckedChange = onMusicOnlyChange)
-            }
+            Spacer(Modifier.height(10.dp))
+            SettingsDivider()
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onPauseBatteryChange(!pauseBattery) }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = AppLocaleManager.localized("Pause on Battery Saver", "Jeda saat hemat baterai"),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = AppLocaleManager.localized(
-                            "Automatically halts when battery ≤ 20% or Battery Saver is on",
-                            "Berhenti otomatis saat baterai ≤ 20% atau penghemat daya aktif"
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = pauseBattery, onCheckedChange = onPauseBatteryChange)
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onBeatReactChange(!beatReact) }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = AppLocaleManager.localized("Follow music beat (Beta)", "Ikuti ketukan musik (Lanjutan)"),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = AppLocaleManager.localized(
-                            "OFF by default — slightly higher battery usage during playback",
-                            "Bawaan mati — sedikit menambah konsumsi baterai saat memutar lagu"
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = beatReact, onCheckedChange = onBeatReactChange)
-            }
+            ThemeToggleRow(
+                title = AppLocaleManager.localized("Animate only while music plays", "Efek hanya saat musik diputar"),
+                description = AppLocaleManager.localized("Slows nearly to a halt when paused", "Melambat nyaris berhenti saat musik dijeda"),
+                checked = musicOnly,
+                onCheckedChange = onMusicOnlyChange,
+            )
+            SettingsDivider()
+            ThemeToggleRow(
+                title = AppLocaleManager.localized("Pause on Battery Saver", "Jeda saat hemat baterai"),
+                description = AppLocaleManager.localized(
+                    "Automatically halts when battery \u2264 20% or Battery Saver is on",
+                    "Berhenti otomatis saat baterai \u2264 20% atau penghemat daya aktif"
+                ),
+                checked = pauseBattery,
+                onCheckedChange = onPauseBatteryChange,
+            )
+            SettingsDivider()
+            ThemeToggleRow(
+                title = AppLocaleManager.localized("Follow music beat (Beta)", "Ikuti ketukan musik (Lanjutan)"),
+                description = AppLocaleManager.localized(
+                    "OFF by default \u2014 slightly higher battery usage during playback",
+                    "Bawaan mati \u2014 sedikit menambah konsumsi baterai saat memutar lagu"
+                ),
+                checked = beatReact,
+                onCheckedChange = onBeatReactChange,
+            )
         }
     }
 }
@@ -943,91 +955,75 @@ private fun Antidop15IconsSection(
     selectedAlias: LauncherIconAlias,
     onSelectAlias: (LauncherIconAlias) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .frostedGlassSurface(shape = RoundedCornerShape(22.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = AppLocaleManager.localized("15 HD Antidop Icons", "15 Ikon HD Antidop"),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
+    SettingsCard(contentPadding = PaddingValues(18.dp)) {
+        SettingsCardHeader(
+            title = AppLocaleManager.localized("15 HD Antidop Icons", "15 Ikon HD Antidop"),
+            subtitle = AppLocaleManager.localized(
+                "Updates both Home Screen icon (on exit) and in-app Antidop logo",
+                "Mengubah ikon Layar Utama (saat keluar) sekaligus logo di dalam aplikasi"
+            ),
+            trailing = {
+                Spacer(Modifier.width(12.dp))
+                AntidopLogoBadge(
+                    size = 42.dp,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    iconStyleDrawableRes = selectedAlias.inAppDrawableRes,
                 )
-                Text(
-                    text = AppLocaleManager.localized(
-                        "Updates both Home Screen icon (on exit) and in-app Antidop logo",
-                        "Mengubah ikon Layar Utama (saat keluar) sekaligus logo di dalam aplikasi"
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            AntidopLogoBadge(
-                size = 38.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                iconStyleDrawableRes = selectedAlias.inAppDrawableRes,
-            )
-        }
+            },
+        )
 
-        // Quick row for built-in adaptive/classic icons
+        Spacer(Modifier.height(14.dp))
+
+        // Pil untuk ikon bawaan adaptif/klasik
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(LauncherIconAlias.DEFAULT, LauncherIconAlias.STATIC).forEach { baseAlias ->
-                FilterChip(
+                SettingsPillChoice(
+                    label = AppLocaleManager.localized(baseAlias.titleEn, baseAlias.titleId),
                     selected = selectedAlias == baseAlias,
                     onClick = { onSelectAlias(baseAlias) },
-                    label = {
-                        Text(AppLocaleManager.localized(baseAlias.titleEn, baseAlias.titleId))
-                    },
                 )
             }
         }
 
-        // Clean 3-column grid for all 15 HD cropped icons
+        Spacer(Modifier.height(14.dp))
+
+        // Grid 3 kolom untuk 15 ikon HD
         val iconRows = LauncherIconAlias.custom15Styles.chunked(3)
-        iconRows.forEach { rowAliases ->
+        iconRows.forEachIndexed { rowIndex, rowAliases ->
+            if (rowIndex > 0) Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 rowAliases.forEach { alias ->
                     val isSelected = selectedAlias == alias
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
-                        },
-                        border = BorderStroke(
-                            width = if (isSelected) 2.dp else 0.8.dp,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            },
-                        ),
+                    val tileShape = RoundedCornerShape(16.dp)
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(tileShape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                else settingsBackgroundColor()
+                            )
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                shape = tileShape,
+                            )
                             .clickable { onSelectAlias(alias) }
                             .testTag("icon_style_${alias.name}"),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(52.dp)
+                                    .size(54.dp)
                                     .clip(CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1043,23 +1039,40 @@ private fun Antidop15IconsSection(
                                     )
                                 }
                             }
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = AppLocaleManager.localized(alias.titleEn, alias.titleId),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
-                                ),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
                             )
                         }
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "\u2713",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            }
+                        }
                     }
+                }
+                repeat(3 - rowAliases.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1076,27 +1089,23 @@ private fun AppearanceModeAndStyleCard(
     visualStyle: AppVisualStyle,
     onSelectStyle: (AppVisualStyle) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .frostedGlassSurface(shape = RoundedCornerShape(22.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = AppLocaleManager.localized("Visual Style & Display Mode", "Gaya Visual & Mode Tampilan"),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+    SettingsCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)) {
+        SettingsCardHeader(
+            title = AppLocaleManager.localized("Visual Style & Display Mode", "Gaya Visual & Mode Tampilan"),
         )
+        Spacer(Modifier.height(12.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppVisualStyle.entries.forEach { style ->
-                FilterChip(
+                SettingsPillChoice(
+                    label = style.title,
                     selected = visualStyle == style,
                     onClick = { onSelectStyle(style) },
-                    label = { Text(style.title) },
                 )
             }
         }
+
+        Spacer(Modifier.height(14.dp))
 
         if (activeTheme.appearanceMode == ThemeAppearanceMode.FOLLOW_SYSTEM) {
             Text(
@@ -1104,8 +1113,11 @@ private fun AppearanceModeAndStyleCard(
                     "Theme Light / Dark Variant",
                     "Varian Terang / Gelap"
                 ),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val modes = listOf(
                     DarkMode.AUTO to AppLocaleManager.localized("System", "Sistem"),
@@ -1113,10 +1125,10 @@ private fun AppearanceModeAndStyleCard(
                     DarkMode.ON to AppLocaleManager.localized("Dark", "Gelap"),
                 )
                 modes.forEach { (m, label) ->
-                    FilterChip(
+                    SettingsPillChoice(
+                        label = label,
                         selected = darkMode == m,
                         onClick = { onDarkModeChange(m) },
-                        label = { Text(label) },
                     )
                 }
             }
@@ -1133,33 +1145,21 @@ private fun AppearanceModeAndStyleCard(
                         "Tema ${activeTheme.nameId} menggunakan palet pastel terang khusus."
                     )
                 },
-                style = MaterialTheme.typography.bodySmall,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         if (activeTheme.appearanceMode != ThemeAppearanceMode.FIXED_LIGHT) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onPureBlackChange(!pureBlack) }
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = AppLocaleManager.localized("Pure Black AMOLED Surfaces", "Latar Hitam Pekat AMOLED"),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = AppLocaleManager.localized("Deepens dark surfaces on OLED screens", "Memperdalam warna hitam di layar OLED"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = pureBlack, onCheckedChange = onPureBlackChange)
-            }
+            Spacer(Modifier.height(8.dp))
+            SettingsDivider()
+            ThemeToggleRow(
+                title = AppLocaleManager.localized("Pure Black AMOLED Surfaces", "Latar Hitam Pekat AMOLED"),
+                description = AppLocaleManager.localized("Deepens dark surfaces on OLED screens", "Memperdalam warna hitam di layar OLED"),
+                checked = pureBlack,
+                onCheckedChange = onPureBlackChange,
+            )
         }
     }
 }
@@ -1358,80 +1358,30 @@ private fun LiquidGlassWidgetShowcaseCard(
 
     val accentColor = MaterialTheme.colorScheme.primary
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .frostedGlassSurface(shape = RoundedCornerShape(24.dp))
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = AppLocaleManager.localized(
-                        "Home Screen Widgets — Liquid Glass",
-                        "Widget Layar Utama — Liquid Glass"
-                    ),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(accentColor.copy(alpha = 0.16f))
-                        .border(0.8.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(50))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "3D GLASS",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = accentColor
-                    )
-                }
-            }
-            Text(
-                text = AppLocaleManager.localized(
-                    "Note: Android Home Screen widgets & media notifications use static theme colors and cannot render animated particles.",
-                    "Catatan: Widget Layar Utama & notifikasi media mengikuti palet warna tema dan tidak mendukung animasi partikel."
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 16.sp
-            )
-        }
+    SettingsCard(contentPadding = PaddingValues(18.dp)) {
+        SettingsCardHeader(
+            title = AppLocaleManager.localized(
+                "Home Screen Widgets \u2014 Liquid Glass",
+                "Widget Layar Utama \u2014 Liquid Glass"
+            ),
+            subtitle = AppLocaleManager.localized(
+                "Note: Android Home Screen widgets & media notifications use static theme colors and cannot render animated particles.",
+                "Catatan: Widget Layar Utama & notifikasi media mengikuti palet warna tema dan tidak mendukung animasi partikel."
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
 
         val onSurfaceText = MaterialTheme.colorScheme.onSurface
         val onSurfaceSub = MaterialTheme.colorScheme.onSurfaceVariant
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.14f),
-                            accentColor.copy(alpha = 0.06f),
-                            Color.White.copy(alpha = 0.08f)
-                        )
-                    )
-                )
+                .clip(RoundedCornerShape(20.dp))
+                .background(settingsBackgroundColor())
                 .border(
-                    width = 1.5.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.92f),
-                            accentColor.copy(alpha = 0.68f),
-                            Color.White.copy(alpha = 0.30f),
-                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.62f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(24.dp)
+                    1.dp,
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                    RoundedCornerShape(20.dp),
                 )
                 .clickable {
                     requestPinWidget(
@@ -1440,9 +1390,9 @@ private fun LiquidGlassWidgetShowcaseCard(
                     )
                 }
                 .testTag("pin_liquid_glass_player_widget")
-                .padding(14.dp)
+                .padding(16.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1451,8 +1401,8 @@ private fun LiquidGlassWidgetShowcaseCard(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.2.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (!thumbnailUrl.isNullOrBlank()) {
@@ -1513,11 +1463,8 @@ private fun LiquidGlassWidgetShowcaseCard(
                                 modifier = Modifier
                                     .fillMaxWidth(0.62f)
                                     .fillMaxHeight()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(Color.White, accentColor, MaterialTheme.colorScheme.tertiary)
-                                        )
-                                    )
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(accentColor)
                             )
                         }
                     }
@@ -1539,8 +1486,7 @@ private fun LiquidGlassWidgetShowcaseCard(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.18f))
-                            .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))
+                            .background(accentColor)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
@@ -1556,27 +1502,12 @@ private fun LiquidGlassWidgetShowcaseCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(50))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.14f),
-                            accentColor.copy(alpha = 0.06f),
-                            Color.White.copy(alpha = 0.08f)
-                        )
-                    )
-                )
+                .clip(RoundedCornerShape(20.dp))
+                .background(settingsBackgroundColor())
                 .border(
-                    width = 1.5.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.92f),
-                            accentColor.copy(alpha = 0.68f),
-                            Color.White.copy(alpha = 0.30f),
-                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.62f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(50)
+                    1.dp,
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                    RoundedCornerShape(20.dp),
                 )
                 .clickable {
                     requestPinWidget(
@@ -1585,19 +1516,19 @@ private fun LiquidGlassWidgetShowcaseCard(
                     )
                 }
                 .testTag("pin_liquid_glass_pill_widget")
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(1.5.dp, accentColor, CircleShape),
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                        .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     if (!thumbnailUrl.isNullOrBlank()) {
@@ -1638,14 +1569,13 @@ private fun LiquidGlassWidgetShowcaseCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.18f))
-                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))
+                        .background(accentColor)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = AppLocaleManager.localized("+ Add 4×1", "+ Pasang 4×1"),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = onSurfaceText
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
                 }
             }

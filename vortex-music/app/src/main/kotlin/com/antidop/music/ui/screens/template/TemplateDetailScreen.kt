@@ -1,8 +1,8 @@
 /*
- * Antidop Musik (C) 2026 - Detail template Cutroom:
+ * Antidop Musik (C) 2026 - Detail template:
  * pratinjau video (Media3), info, slot foto/video + teks (job), lagu,
- * cek watermark, template terkait. Tombol export membuka halaman
- * template di browser. Kegagalan job/watermark tidak memblokir detail.
+ * cek watermark, template terkait. Isi foto & export membuka layar editor
+ * dalam aplikasi. Kegagalan job/watermark tidak memblokir detail.
  */
 package com.antidop.music.ui.screens.template
 
@@ -41,11 +41,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
@@ -66,9 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,7 +126,6 @@ private fun fmtSeconds(sec: Double?): String? {
 @Composable
 fun TemplateDetailScreen(navController: NavController, templateId: String) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var detail by remember { mutableStateOf<TemplateDetail?>(null) }
@@ -153,44 +149,39 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
         loading = false
     }
 
-    Column(Modifier.fillMaxSize().background(Cut.Bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(Tpl.Bg).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier.size(40.dp).clip(RoundedCornerShape(4.dp))
-                    .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                    .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                     .clickable { navController.popBackStack() },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = Cut.Paper, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = Tpl.Paper, modifier = Modifier.size(20.dp)) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                CutLabel("Antidop Cutroom — Detail", color = Cut.Red)
+                TplLabel("Template", color = Tpl.Red)
                 Text(
-                    "TEMPLATE Nº $templateId", color = Cut.Paper, fontSize = 18.sp,
-                    fontWeight = FontWeight.Black, maxLines = 1,
+                    detail?.item?.title?.takeIf { it.isNotBlank() }
+                        ?: job?.title?.takeIf { it.isNotBlank() }
+                        ?: if (loading) "Memuat template…" else "Template",
+                    color = Tpl.Paper, fontSize = 18.sp,
+                    fontWeight = FontWeight.Black, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, lineHeight = 21.sp,
                 )
             }
-            Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(4.dp))
-                    .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
-                    .clickable {
-                        clipboard.setText(AnnotatedString(pageUrl))
-                        Toast.makeText(context, "Link template disalin", Toast.LENGTH_SHORT).show()
-                    },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.ContentCopy, "Salin link template", tint = Cut.Paper, modifier = Modifier.size(18.dp)) }
         }
-        Box(Modifier.fillMaxWidth().height(3.dp).background(Cut.Red))
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Tpl.Red))
 
         val d = detail
         when {
             loading && d == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = Cut.Red)
+                    CircularProgressIndicator(color = Tpl.Red)
                     Spacer(Modifier.height(12.dp))
-                    CutLabel("Memuat template Nº $templateId…")
+                    TplLabel("Memuat template…")
                 }
             }
             d == null -> Column(
@@ -198,19 +189,19 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(Icons.Rounded.ErrorOutline, null, tint = Cut.Red, modifier = Modifier.size(40.dp))
+                Icon(Icons.Rounded.ErrorOutline, null, tint = Tpl.Red, modifier = Modifier.size(40.dp))
                 Spacer(Modifier.height(12.dp))
-                Text("Detail tidak bisa dimuat", color = Cut.Paper, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Detail tidak bisa dimuat", color = Tpl.Paper, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Server template tidak menjawab untuk Nº $templateId. Coba lagi, atau buka halaman template-nya di browser.",
-                    color = Cut.Muted, fontSize = 12.sp, lineHeight = 17.sp,
+                    "Server template tidak menjawab. Coba lagi, atau langsung buka editornya.",
+                    color = Tpl.Muted, fontSize = 12.sp, lineHeight = 17.sp,
                 )
                 Spacer(Modifier.height(16.dp))
-                CutButton("Coba lagi", modifier = Modifier.fillMaxWidth()) { reload++ }
+                TplButton("Coba lagi", modifier = Modifier.fillMaxWidth()) { reload++ }
                 Spacer(Modifier.height(8.dp))
-                CutButton("Buka halaman template di browser", filled = false, modifier = Modifier.fillMaxWidth()) {
-                    openExternal(context, pageUrl)
+                TplButton("Buka editor template", filled = false, modifier = Modifier.fillMaxWidth()) {
+                    navController.navigate(templateEditorRoute(pageUrl, ""))
                 }
             }
             else -> {
@@ -226,7 +217,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                     Box(
                         Modifier.fillMaxWidth().aspectRatio(ratio.coerceIn(0.45f, 1.7f))
                             .clip(RoundedCornerShape(6.dp)).background(Color.Black)
-                            .border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
+                            .border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
                     ) {
                         AsyncImage(
                             model = rememberTemplateImage(t.coverUrl), contentDescription = null,
@@ -239,7 +230,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                             )
                         }
                         Box(
-                            Modifier.align(Alignment.TopStart).background(Cut.Red)
+                            Modifier.align(Alignment.TopStart).background(Tpl.Red)
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -277,18 +268,10 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    CutLabel("Pratinjau asli template — bukan hasil render fotomu")
-
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        t.title.ifBlank { "Template #${t.id}" }, color = Cut.Paper,
-                        fontSize = 26.sp, fontWeight = FontWeight.Black, lineHeight = 30.sp,
-                    )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text(
                         "oleh ${d.author}" + (d.tiktokUsername?.let { "  ·  @$it" } ?: ""),
-                        color = Cut.Muted, fontSize = 13.sp,
+                        color = Tpl.Muted, fontSize = 13.sp,
                     )
 
                     Spacer(Modifier.height(16.dp))
@@ -309,16 +292,16 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                     }
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                            .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
+                            .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
                     ) {
                         specs.forEachIndexed { i, (k, v) ->
-                            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Cut.Line))
+                            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Tpl.Line))
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                CutLabel(k, modifier = Modifier.weight(1f))
-                                Text(v, color = Cut.Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                TplLabel(k, modifier = Modifier.weight(1f))
+                                Text(v, color = Tpl.Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -329,9 +312,9 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                         Spacer(Modifier.height(8.dp))
                         d.songs.forEach { s ->
                             Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.MusicNote, null, tint = Cut.Lime, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.MusicNote, null, tint = Tpl.Lime, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(s, color = Cut.Paper.copy(alpha = 0.88f), fontSize = 13.sp)
+                                Text(s, color = Tpl.Paper.copy(alpha = 0.88f), fontSize = 13.sp)
                             }
                         }
                     }
@@ -347,53 +330,53 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                     if (j == null || (j.slots.isEmpty() && j.texts.isEmpty())) {
                         Text(
                             "Slot/teks belum bisa dimuat untuk template ini. Pratinjau dan export tetap bisa dipakai.",
-                            color = Cut.Muted, fontSize = 12.sp,
+                            color = Tpl.Muted, fontSize = 12.sp,
                         )
                     } else {
                         j.slots.forEachIndexed { i, s ->
                             Row(
                                 Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                    .clip(RoundedCornerShape(4.dp)).background(Cut.Panel)
-                                    .border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                                    .clip(RoundedCornerShape(4.dp)).background(Tpl.Panel)
+                                    .border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "%02d".format(i + 1), color = Cut.Red, fontSize = 14.sp,
+                                    "%02d".format(i + 1), color = Tpl.Red, fontSize = 14.sp,
                                     fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold,
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         "Slot ${s.type.ifBlank { "media" }}",
-                                        color = Cut.Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                        color = Tpl.Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                                     )
                                     val meta = listOfNotNull(
                                         if (s.width != null && s.height != null) "${s.width}×${s.height}" else null,
                                         fmtSeconds(s.startS)?.let { "mulai $it" },
                                         fmtSeconds(s.durationS)?.let { "selama $it" },
                                     ).joinToString("  ·  ")
-                                    if (meta.isNotEmpty()) CutLabel(meta, size = 9)
+                                    if (meta.isNotEmpty()) TplLabel(meta, size = 9)
                                 }
                                 when {
-                                    s.missingDefault -> CutLabel("perlu diisi", color = Cut.Red, size = 9)
-                                    s.usesDefault -> CutLabel("ada bawaan", color = Cut.Lime, size = 9)
+                                    s.missingDefault -> TplLabel("perlu diisi", color = Tpl.Red, size = 9)
+                                    s.usesDefault -> TplLabel("ada bawaan", color = Tpl.Lime, size = 9)
                                 }
                             }
                         }
                         if (j.texts.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
-                            CutLabel("Teks di dalam template", color = Cut.Paper, size = 11)
+                            TplLabel("Teks di dalam template", color = Tpl.Paper, size = 11)
                             Spacer(Modifier.height(6.dp))
                             j.texts.forEach { tx ->
                                 Column(
                                     Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                        .clip(RoundedCornerShape(4.dp)).background(Cut.Panel)
-                                        .border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                                        .clip(RoundedCornerShape(4.dp)).background(Tpl.Panel)
+                                        .border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                                         .padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
                                     Text(
-                                        tx.text.ifBlank { "(teks kosong)" }, color = Cut.Paper,
+                                        tx.text.ifBlank { "(teks kosong)" }, color = Tpl.Paper,
                                         fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -404,32 +387,32 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                     ).joinToString("  ·  ")
                                     if (meta.isNotEmpty()) {
                                         Spacer(Modifier.height(3.dp))
-                                        CutLabel(meta, size = 9)
+                                        TplLabel(meta, size = 9)
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Cek watermark + export jujur
+                    // Cek watermark + export
                     Spacer(Modifier.height(20.dp))
                     SectionHead("04", "Watermark & export")
                     Spacer(Modifier.height(10.dp))
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                            .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
+                            .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
                             .padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Shield, null, tint = Cut.Lime, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Shield, null, tint = Tpl.Lime, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Cek dulu sebelum export", color = Cut.Paper,
+                                "Cek dulu sebelum export", color = Tpl.Paper,
                                 fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
                             )
                         }
                         Spacer(Modifier.height(12.dp))
-                        CutButton(
+                        TplButton(
                             label = if (wmBusy) "Mengecek…" else "Cek watermark export",
                             filled = false, enabled = !wmBusy, modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -445,7 +428,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                 val good = r.checked && r.watermark == false
                                 Icon(
                                     if (good) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                                    null, tint = if (good) Cut.Lime else Cut.Red,
+                                    null, tint = if (good) Tpl.Lime else Tpl.Red,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -458,7 +441,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                         r.allowed == false -> "Export tidak diizinkan server"
                                         else -> "Server menjawab, status tidak tegas"
                                     },
-                                    color = Cut.Paper, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                                    color = Tpl.Paper, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
                                 )
                             }
                             val detailLine = listOfNotNull(
@@ -467,25 +450,29 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                             ).joinToString("  ·  ")
                             if (detailLine.isNotEmpty()) {
                                 Spacer(Modifier.height(4.dp))
-                                Text(detailLine, color = Cut.Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                                Text(detailLine, color = Tpl.Muted, fontSize = 11.sp, lineHeight = 15.sp)
                             }
                         }
                         Spacer(Modifier.height(14.dp))
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(Cut.Red)
-                                .clickable { openExternal(context, t.pageUrl.ifBlank { pageUrl }) }
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(Tpl.Red)
+                                .clickable {
+                                    navController.navigate(
+                                        templateEditorRoute(t.pageUrl.ifBlank { pageUrl }, t.title)
+                                    )
+                                }
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.OpenInBrowser, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Rounded.Edit, null, tint = Color.White, modifier = Modifier.size(19.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "ISI FOTO & EXPORT DI BROWSER", color = Color.White,
+                                    "ISI FOTO & EXPORT", color = Color.White,
                                     fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
                                 )
                                 Text(
-                                    "Membuka halaman template ini di browser kamu",
+                                    "Pilih foto/video untuk tiap slot, lalu export hasilnya",
                                     color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp,
                                 )
                             }
@@ -495,15 +482,15 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                             Spacer(Modifier.height(8.dp))
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
-                                    .background(Cut.PanelHi).border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                                    .background(Tpl.PanelHi).border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                                     .clickable { downloadPreview(context, t.previewUrl, "template-${t.id}.mp4") }
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Rounded.Download, null, tint = Cut.Paper, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Download, null, tint = Tpl.Paper, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    "Unduh video pratinjau", color = Cut.Paper,
+                                    "Unduh video pratinjau", color = Tpl.Paper,
                                     fontSize = 13.sp, fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -512,13 +499,13 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 
                     if (d.related.isNotEmpty()) {
                         Spacer(Modifier.height(20.dp))
-                        SectionHead("05", "Masih satu edisi")
+                        SectionHead("05", "Template terkait")
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(d.related, key = { it.id }) { r ->
                                 Column(
                                     Modifier.width(128.dp).clip(RoundedCornerShape(6.dp))
-                                        .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
+                                        .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
                                         .clickable {
                                             navController.navigate(
                                                 "template_detail/" + URLEncoder.encode(r.id, "UTF-8")
@@ -526,14 +513,14 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                         }
                                 ) {
                                     Box(
-                                        Modifier.fillMaxWidth().aspectRatio(0.72f).background(Cut.PanelHi)
+                                        Modifier.fillMaxWidth().aspectRatio(0.72f).background(Tpl.PanelHi)
                                     ) {
                                         AsyncImage(
                                             model = rememberTemplateImage(r.coverUrl), contentDescription = r.title,
                                             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                                         )
                                         Box(
-                                            Modifier.align(Alignment.TopStart).background(Cut.Red)
+                                            Modifier.align(Alignment.TopStart).background(Tpl.Red)
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(
@@ -544,7 +531,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                     }
                                     Column(Modifier.padding(8.dp)) {
                                         Text(
-                                            r.title.ifBlank { "Template #${r.id}" }, color = Cut.Paper,
+                                            r.title.ifBlank { "Template #${r.id}" }, color = Tpl.Paper,
                                             fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         )
@@ -554,7 +541,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                                         ).joinToString("  ·  ")
                                         if (meta.isNotEmpty()) {
                                             Spacer(Modifier.height(3.dp))
-                                            CutLabel(meta, size = 8)
+                                            TplLabel(meta, size = 8)
                                         }
                                     }
                                 }

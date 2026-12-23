@@ -1,10 +1,9 @@
 /*
- * Antidop Musik (C) 2026 - Mode Template "ANTIDOP CUTROOM".
- * Bahasa visual sendiri: editorial gelap hitam/kertas/merah sinyal, kartu asimetris
- * bernomor edisi, caption di bawah cover. Data native dari TemplateViralScraper
- * (JSON same-origin lewat WebView tersembunyi; UI-nya bukan WebView situs
- * aslinya). Tombol export membuka halaman
- * template di browser.
+ * Antidop Musik (C) 2026 - Mode Template.
+ * Bahasa visual sendiri: editorial gelap hitam/kertas/merah sinyal, kartu asimetris,
+ * caption di bawah cover. Data dari TemplateViralScraper (JSON same-origin lewat
+ * WebView tersembunyi). Isi foto/render/export berjalan di layar editor dalam
+ * aplikasi (TemplateEditorScreen), tidak keluar ke browser eksternal.
  */
 package com.antidop.music.ui.screens.template
 
@@ -47,11 +46,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -97,8 +94,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Palet Cutroom — dipakai bersama layar detail. */
-internal object Cut {
+/** Palet Template — dipakai bersama layar detail & editor. */
+internal object Tpl {
     val Bg = Color(0xFF0A0A0C)
     val Panel = Color(0xFF141417)
     val PanelHi = Color(0xFF1C1C20)
@@ -158,7 +155,7 @@ internal fun humanTemplateError(e: Exception): String {
 
 /** Label mono huruf kapital ala keterangan foto majalah. */
 @Composable
-internal fun CutLabel(text: String, color: Color = Cut.Muted, size: Int = 10, modifier: Modifier = Modifier) {
+internal fun TplLabel(text: String, color: Color = Tpl.Muted, size: Int = 10, modifier: Modifier = Modifier) {
     Text(
         text.uppercase(), color = color, fontSize = size.sp, modifier = modifier,
         fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp,
@@ -166,27 +163,27 @@ internal fun CutLabel(text: String, color: Color = Cut.Muted, size: Int = 10, mo
 }
 
 @Composable
-internal fun CutChip(label: String, selected: Boolean, accent: Color = Cut.Red, onClick: () -> Unit) {
+internal fun TplChip(label: String, selected: Boolean, accent: Color = Tpl.Red, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(4.dp))
-            .background(if (selected) accent else Cut.Panel)
-            .border(1.dp, if (selected) accent else Cut.Line, RoundedCornerShape(4.dp))
+            .background(if (selected) accent else Tpl.Panel)
+            .border(1.dp, if (selected) accent else Tpl.Line, RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
         Text(
             label, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
-            color = if (selected) Color.White else Cut.Paper.copy(alpha = 0.8f),
+            color = if (selected) Color.White else Tpl.Paper.copy(alpha = 0.8f),
         )
     }
 }
 
 @Composable
-internal fun CutButton(
+internal fun TplButton(
     label: String,
     filled: Boolean = true,
-    accent: Color = Cut.Red,
+    accent: Color = Tpl.Red,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -194,8 +191,8 @@ internal fun CutButton(
     Box(
         modifier
             .clip(RoundedCornerShape(4.dp))
-            .background(if (filled) accent else Cut.Panel)
-            .border(1.dp, if (filled) accent else Cut.Line, RoundedCornerShape(4.dp))
+            .background(if (filled) accent else Tpl.Panel)
+            .border(1.dp, if (filled) accent else Tpl.Line, RoundedCornerShape(4.dp))
             .alpha(if (enabled) 1f else 0.45f)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -203,7 +200,7 @@ internal fun CutButton(
     ) {
         Text(
             label.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp,
-            color = if (filled) Color.White else Cut.Paper,
+            color = if (filled) Color.White else Tpl.Paper,
         )
     }
 }
@@ -212,14 +209,14 @@ internal fun CutButton(
 @Composable
 internal fun SectionHead(index: String, title: String, trailing: String = "") {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(index, color = Cut.Red, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold)
+        Text(index, color = Tpl.Red, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.width(8.dp))
-        Text(title.uppercase(), color = Cut.Paper, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+        Text(title.uppercase(), color = Tpl.Paper, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
         Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f).height(1.dp).background(Cut.Line))
+        Box(Modifier.weight(1f).height(1.dp).background(Tpl.Line))
         if (trailing.isNotEmpty()) {
             Spacer(Modifier.width(10.dp))
-            CutLabel(trailing)
+            TplLabel(trailing)
         }
     }
 }
@@ -231,7 +228,7 @@ internal fun SectionHead(index: String, title: String, trailing: String = "") {
  * (POST /api/resolve-link). Dipakai di beranda dan tab Lacak.
  */
 @Composable
-internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
+internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String, String) -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var link by remember { mutableStateOf("") }
@@ -242,27 +239,27 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .background(Cut.Panel)
-            .border(1.dp, Cut.Red.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+            .background(Tpl.Panel)
+            .border(1.dp, Tpl.Red.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
             .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Link, null, tint = Cut.Red, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Link, null, tint = Tpl.Red, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("LACAK PRESET DARI LINK", color = Cut.Paper, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+            Text("LACAK PRESET DARI LINK", color = Tpl.Paper, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
         }
         Spacer(Modifier.height(4.dp))
         Text(
             "Tempel link TikTok atau YouTube — Antidop mencarikan preset CapCut / Alight Motion-nya.",
-            color = Cut.Muted, fontSize = 12.sp,
+            color = Tpl.Muted, fontSize = 12.sp,
         )
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).height(46.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Cut.Bg)
-                    .border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                    .background(Tpl.Bg)
+                    .border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -270,12 +267,12 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
                     value = link,
                     onValueChange = { link = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = Cut.Paper, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
-                    cursorBrush = SolidColor(Cut.Red),
+                    textStyle = TextStyle(color = Tpl.Paper, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                    cursorBrush = SolidColor(Tpl.Red),
                     modifier = Modifier.weight(1f),
                     decorationBox = { inner ->
                         if (link.isEmpty()) Text(
-                            "https://www.tiktok.com/…", color = Cut.Muted.copy(alpha = 0.6f),
+                            "https://www.tiktok.com/…", color = Tpl.Muted.copy(alpha = 0.6f),
                             fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
                         )
                         inner()
@@ -283,7 +280,7 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
                 )
                 if (link.isNotEmpty()) {
                     Icon(
-                        Icons.Rounded.Close, "Hapus", tint = Cut.Muted,
+                        Icons.Rounded.Close, "Hapus", tint = Tpl.Muted,
                         modifier = Modifier.size(18.dp).clickable { link = ""; result = null },
                     )
                 }
@@ -291,16 +288,16 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier.size(46.dp).clip(RoundedCornerShape(4.dp))
-                    .background(Cut.PanelHi).border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                    .background(Tpl.PanelHi).border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                     .clickable {
                         clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { link = it }
                             ?: Toast.makeText(context, "Clipboard kosong", Toast.LENGTH_SHORT).show()
                     },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.ContentPaste, "Tempel dari clipboard", tint = Cut.Paper, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Icons.Rounded.ContentPaste, "Tempel dari clipboard", tint = Tpl.Paper, modifier = Modifier.size(20.dp)) }
         }
         Spacer(Modifier.height(10.dp))
-        CutButton(
+        TplButton(
             label = if (busy) "Melacak…" else "Lacak preset",
             enabled = !busy && link.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
@@ -315,9 +312,9 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
         if (busy) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(color = Cut.Red, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(color = Tpl.Red, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
-                CutLabel("Menghubungi server preset…")
+                TplLabel("Menghubungi server preset…")
             }
         }
         result?.let { r ->
@@ -325,49 +322,51 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit) {
             if (r.ok) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
-                        .background(Cut.Bg).border(1.dp, Cut.Line, RoundedCornerShape(4.dp)).padding(10.dp),
+                        .background(Tpl.Bg).border(1.dp, Tpl.Line, RoundedCornerShape(4.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (r.coverUrl.isNotEmpty()) {
                         AsyncImage(
                             model = rememberTemplateImage(r.coverUrl), contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.size(width = 44.dp, height = 62.dp).clip(RoundedCornerShape(3.dp))
-                                .background(Cut.PanelHi),
+                                .background(Tpl.PanelHi),
                         )
                         Spacer(Modifier.width(12.dp))
                     }
                     Column(Modifier.weight(1f)) {
-                        CutLabel(r.appLabel, color = Cut.Lime)
+                        TplLabel(r.appLabel, color = Tpl.Lime)
                         Text(
-                            r.title.ifBlank { "Preset ditemukan" }, color = Cut.Paper, fontSize = 14.sp,
+                            r.title.ifBlank { "Preset ditemukan" }, color = Tpl.Paper, fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
-                        if (r.message.isNotBlank()) Text(r.message, color = Cut.Muted, fontSize = 11.sp, maxLines = 2)
+                        if (r.message.isNotBlank()) Text(r.message, color = Tpl.Muted, fontSize = 11.sp, maxLines = 2)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (r.presetUrl.isNotEmpty()) {
-                        CutButton("Buka preset", modifier = Modifier.weight(1f)) { openExternal(context, r.presetUrl) }
-                    }
-                    r.templateId?.let { id ->
-                        CutButton("Lihat detail", filled = false, modifier = Modifier.weight(1f)) { onOpenDetail(id) }
-                    }
-                    if (r.presetUrl.isEmpty() && r.pageUrl.isNotEmpty()) {
-                        CutButton("Buka di browser", modifier = Modifier.weight(1f)) { openExternal(context, r.pageUrl) }
+                    val tid = r.templateId ?: templateIdFromUrl(r.pageUrl)
+                    if (tid != null) {
+                        TplButton("Isi foto & export", modifier = Modifier.weight(1f)) { onOpenEditor(tid, r.title) }
+                        TplButton("Lihat detail", filled = false, modifier = Modifier.weight(1f)) { onOpenDetail(tid) }
+                    } else if (r.presetUrl.isNotEmpty()) {
+                        // Preset CapCut/Alight Motion memang dibuka di aplikasi asalnya.
+                        TplButton(
+                            if (r.appLabel == "Preset") "Buka preset" else "Buka di ${r.appLabel}",
+                            modifier = Modifier.weight(1f),
+                        ) { openExternal(context, r.presetUrl) }
                     }
                 }
             } else {
                 Text(
                     r.message.ifBlank { "Preset tidak ditemukan untuk link itu." },
-                    color = Cut.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    color = Tpl.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 )
             }
         }
     }
 }
 
-// ───────────────────────── Beranda Cutroom ─────────────────────────
+// ───────────────────────── Beranda Template ─────────────────────────
 
 private val RatioOptions = listOf("" to "Semua rasio", "9:16" to "9:16", "16:9" to "16:9", "1:1" to "1:1", "4:5" to "4:5", "3:4" to "3:4")
 private val SlotOptions = listOf<Int?>(null, 1, 2, 3, 4, 5, 6, 8, 10)
@@ -394,6 +393,9 @@ fun TemplateHomeScreen(navController: NavController) {
     val bottomPad = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val openDetail: (String) -> Unit = { id ->
         navController.navigate("template_detail/" + URLEncoder.encode(id, "UTF-8"))
+    }
+    val openEditor: (String, String) -> Unit = { id, title ->
+        navController.navigate(templateEditorRoute("${TemplateViralScraper.BASE}/t/$id", title))
     }
 
     LaunchedEffect(query) {
@@ -449,7 +451,7 @@ fun TemplateHomeScreen(navController: NavController) {
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize().background(Cut.Bg).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(Tpl.Bg).statusBarsPadding(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = bottomPad + 28.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -458,24 +460,23 @@ fun TemplateHomeScreen(navController: NavController) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).background(Cut.Red))
+                    Box(Modifier.size(10.dp).background(Tpl.Red))
                     Spacer(Modifier.width(8.dp))
-                    CutLabel("Antidop Musik — Mode Template", color = Cut.Paper)
+                    TplLabel("Antidop Musik — Mode Template", color = Tpl.Paper)
                     Spacer(Modifier.weight(1f))
-                    CutLabel("Edisi hari ini", color = Cut.Red)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "CUTROOM", color = Cut.Paper, fontSize = 52.sp,
+                    "TEMPLATE", color = Tpl.Paper, fontSize = 52.sp,
                     fontWeight = FontWeight.Black, letterSpacing = (-1).sp, lineHeight = 52.sp,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Template viral, dikurasi ulang", color = Cut.Muted, fontSize = 13.sp,
+                        "Pilih template, isi foto, export langsung", color = Tpl.Muted, fontSize = 13.sp,
                         modifier = Modifier.weight(1f),
                     )
                     Box(
-                        Modifier.rotate(-4f).background(Cut.Lime).padding(horizontal = 8.dp, vertical = 3.dp)
+                        Modifier.rotate(-4f).background(Tpl.Lime).padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             "CAPCUT × ALIGHT", color = Color(0xFF16200A), fontSize = 10.sp,
@@ -484,13 +485,13 @@ fun TemplateHomeScreen(navController: NavController) {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth().height(3.dp).background(Cut.Red))
+                Box(Modifier.fillMaxWidth().height(3.dp).background(Tpl.Red))
                 Spacer(Modifier.height(3.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Cut.Paper.copy(alpha = 0.5f)))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Tpl.Paper.copy(alpha = 0.5f)))
             }
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) { ResolvePanel(openDetail) }
+        item(span = { GridItemSpan(maxLineSpan) }) { ResolvePanel(openDetail, openEditor) }
 
         // Pencarian
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -500,30 +501,30 @@ fun TemplateHomeScreen(navController: NavController) {
                 Row(
                     Modifier.fillMaxWidth().height(50.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Cut.Panel)
-                        .border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                        .background(Tpl.Panel)
+                        .border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Search, null, tint = Cut.Red, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Search, null, tint = Tpl.Red, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = Cut.Paper, fontSize = 15.sp),
-                        cursorBrush = SolidColor(Cut.Red),
+                        textStyle = TextStyle(color = Tpl.Paper, fontSize = 15.sp),
+                        cursorBrush = SolidColor(Tpl.Red),
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
                             if (query.isEmpty()) Text(
-                                "Judul, lagu, atau kata kunci…", color = Cut.Muted, fontSize = 15.sp,
+                                "Judul, lagu, atau kata kunci…", color = Tpl.Muted, fontSize = 15.sp,
                             )
                             inner()
                         },
                     )
                     if (query.isNotEmpty()) {
                         Icon(
-                            Icons.Rounded.Close, "Hapus pencarian", tint = Cut.Muted,
+                            Icons.Rounded.Close, "Hapus pencarian", tint = Tpl.Muted,
                             modifier = Modifier.size(20.dp).clickable { query = "" },
                         )
                     }
@@ -539,8 +540,8 @@ fun TemplateHomeScreen(navController: NavController) {
                         val sel = appFilter == value
                         Box(
                             Modifier.weight(1f).clip(RoundedCornerShape(4.dp))
-                                .background(if (sel) Cut.Paper else Cut.Panel)
-                                .border(1.dp, if (sel) Cut.Paper else Cut.Line, RoundedCornerShape(4.dp))
+                                .background(if (sel) Tpl.Paper else Tpl.Panel)
+                                .border(1.dp, if (sel) Tpl.Paper else Tpl.Line, RoundedCornerShape(4.dp))
                                 .clickable { appFilter = value }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
@@ -548,7 +549,7 @@ fun TemplateHomeScreen(navController: NavController) {
                             Text(
                                 label, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (sel) Cut.Bg else Cut.Paper.copy(alpha = 0.75f),
+                                color = if (sel) Tpl.Bg else Tpl.Paper.copy(alpha = 0.75f),
                             )
                         }
                     }
@@ -556,13 +557,13 @@ fun TemplateHomeScreen(navController: NavController) {
                 Spacer(Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(RatioOptions) { (value, label) ->
-                        CutChip(label, ratioFilter == value) { ratioFilter = value }
+                        TplChip(label, ratioFilter == value) { ratioFilter = value }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SlotOptions) { value ->
-                        CutChip(
+                        TplChip(
                             if (value == null) "Semua slot" else "$value slot",
                             slotsFilter == value, accent = Color(0xFF3E7C1F),
                         ) { slotsFilter = value }
@@ -574,7 +575,7 @@ fun TemplateHomeScreen(navController: NavController) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             SectionHead(
                 "02",
-                if (debouncedQuery.isNotEmpty()) "Hasil “$debouncedQuery”" else "Pilihan redaksi",
+                if (debouncedQuery.isNotEmpty()) "Hasil “$debouncedQuery”" else "Semua template",
                 trailing = when {
                     loading -> "memuat…"
                     total != null -> "$total template"
@@ -589,16 +590,16 @@ fun TemplateHomeScreen(navController: NavController) {
             error != null && items.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                        .background(Cut.Panel).border(1.dp, Cut.Red.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                        .background(Tpl.Panel).border(1.dp, Tpl.Red.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
                         .padding(18.dp),
                 ) {
-                    CutLabel("Gagal memuat", color = Cut.Red, size = 11)
+                    TplLabel("Gagal memuat", color = Tpl.Red, size = 11)
                     Spacer(Modifier.height(6.dp))
-                    Text(error.orEmpty(), color = Cut.Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(error.orEmpty(), color = Tpl.Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CutButton("Coba lagi", modifier = Modifier.weight(1f)) { reload++ }
-                        CutButton("Reset filter", filled = false, modifier = Modifier.weight(1f)) {
+                        TplButton("Coba lagi", modifier = Modifier.weight(1f)) { reload++ }
+                        TplButton("Reset filter", filled = false, modifier = Modifier.weight(1f)) {
                             query = ""; appFilter = ""; ratioFilter = ""; slotsFilter = null
                         }
                     }
@@ -607,16 +608,16 @@ fun TemplateHomeScreen(navController: NavController) {
             items.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                        .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
+                        .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
                         .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("Tidak ada yang cocok", color = Cut.Paper, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Tidak ada yang cocok", color = Tpl.Paper, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.height(4.dp))
-                    Text("Longgarkan filter atau ganti kata kunci.", color = Cut.Muted, fontSize = 12.sp)
+                    Text("Longgarkan filter atau ganti kata kunci.", color = Tpl.Muted, fontSize = 12.sp)
                     if (filterActive) {
                         Spacer(Modifier.height(14.dp))
-                        CutButton("Reset semua filter") {
+                        TplButton("Reset semua filter") {
                             query = ""; appFilter = ""; ratioFilter = ""; slotsFilter = null
                         }
                     }
@@ -635,18 +636,18 @@ fun TemplateHomeScreen(navController: NavController) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     if (error != null) {
-                        Text(error.orEmpty(), color = Cut.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(error.orEmpty(), color = Tpl.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                     }
                     if (hasMore) {
-                        CutButton(
+                        TplButton(
                             label = if (loadingMore) "Memuat…" else "Muat lebih banyak",
                             filled = false, enabled = !loadingMore,
                             modifier = Modifier.fillMaxWidth(),
                         ) { loadMore() }
                     } else {
                         Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                            CutLabel("— Habis. ${items.size} template ditampilkan —")
+                            TplLabel("— Habis. ${items.size} template ditampilkan —")
                         }
                     }
                 }
@@ -661,22 +662,22 @@ private fun TemplateCard(t: TemplateItem, index: Int, hero: Boolean, onClick: ()
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .background(Cut.Panel)
-            .border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
+            .background(Tpl.Panel)
+            .border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
             Modifier.fillMaxWidth()
                 .aspectRatio(if (hero) 1.6f else if (index % 2 == 0) 0.78f else 0.66f)
-                .background(Cut.PanelHi)
+                .background(Tpl.PanelHi)
         ) {
             AsyncImage(
                 model = rememberTemplateImage(t.coverUrl), contentDescription = t.title,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             )
-            // Nomor edisi
+            // Nomor urut
             Box(
-                Modifier.align(Alignment.TopStart).background(Cut.Red)
+                Modifier.align(Alignment.TopStart).background(Tpl.Red)
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
@@ -690,20 +691,20 @@ private fun TemplateCard(t: TemplateItem, index: Int, hero: Boolean, onClick: ()
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
-                    t.appLabel.uppercase(), color = Cut.Paper, fontSize = 9.sp,
+                    t.appLabel.uppercase(), color = Tpl.Paper, fontSize = 9.sp,
                     fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
                 )
             }
             Box(
                 Modifier.align(Alignment.BottomEnd).padding(6.dp).size(26.dp)
-                    .clip(RoundedCornerShape(3.dp)).background(Cut.Lime),
+                    .clip(RoundedCornerShape(3.dp)).background(Tpl.Lime),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.PlayArrow, "Ada pratinjau video", tint = Color(0xFF16200A), modifier = Modifier.size(16.dp)) }
         }
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Text(
                 t.title.ifBlank { "Template #${t.id}" },
-                color = Cut.Paper, fontSize = if (hero) 17.sp else 13.sp,
+                color = Tpl.Paper, fontSize = if (hero) 17.sp else 13.sp,
                 fontWeight = FontWeight.ExtraBold, lineHeight = if (hero) 21.sp else 16.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
@@ -715,42 +716,52 @@ private fun TemplateCard(t: TemplateItem, index: Int, hero: Boolean, onClick: ()
                 if (t.ai) "AI" else null,
                 t.tier.takeIf { it.isNotBlank() && !it.equals("free", true) }?.uppercase(),
             ).joinToString("  ·  ")
-            if (meta.isNotEmpty()) CutLabel(meta, size = 9)
+            if (meta.isNotEmpty()) TplLabel(meta, size = 9)
         }
     }
 }
 
 @Composable
 private fun SkeletonCard() {
-    val a by rememberInfiniteTransition(label = "cutsh").animateFloat(
-        0.35f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "cutsha",
+    val a by rememberInfiniteTransition(label = "tplsh").animateFloat(
+        0.35f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "tplsha",
     )
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-            .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
+            .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(6.dp))
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.72f).background(Cut.PanelHi.copy(alpha = a)))
+        Box(Modifier.fillMaxWidth().aspectRatio(0.72f).background(Tpl.PanelHi.copy(alpha = a)))
         Column(Modifier.padding(10.dp)) {
-            Box(Modifier.fillMaxWidth(0.85f).height(12.dp).background(Cut.PanelHi.copy(alpha = a)))
+            Box(Modifier.fillMaxWidth(0.85f).height(12.dp).background(Tpl.PanelHi.copy(alpha = a)))
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth(0.5f).height(9.dp).background(Cut.PanelHi.copy(alpha = a)))
+            Box(Modifier.fillMaxWidth(0.5f).height(9.dp).background(Tpl.PanelHi.copy(alpha = a)))
         }
     }
 }
 
 // ───────────────────────── Tab Lacak (pengganti editor WebView) ─────────────────────────
 
-/** Lacak preset dari link + tombol membuka halaman template di browser untuk export. */
+/**
+ * Route "template_web/{url}" + tab editor.
+ * URL template (/t/<id>) -> layar editor dalam aplikasi.
+ * Selain itu (tab) -> halaman Lacak Preset.
+ */
 @Composable
 fun TemplateWebScreen(navController: NavController, startUrl: String, isTab: Boolean = false) {
-    val context = LocalContext.current
+    if (templateIdFromUrl(startUrl) != null) {
+        TemplateEditorScreen(navController, startUrl)
+        return
+    }
     val bottomPad = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val openDetail: (String) -> Unit = { id ->
         navController.navigate("template_detail/" + URLEncoder.encode(id, "UTF-8"))
     }
+    val openEditor: (String, String) -> Unit = { id, title ->
+        navController.navigate(templateEditorRoute("${TemplateViralScraper.BASE}/t/$id", title))
+    }
 
     Column(
-        Modifier.fillMaxSize().background(Cut.Bg).statusBarsPadding()
+        Modifier.fillMaxSize().background(Tpl.Bg).statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp)
             .padding(top = 10.dp, bottom = bottomPad + 28.dp)
@@ -759,60 +770,33 @@ fun TemplateWebScreen(navController: NavController, startUrl: String, isTab: Boo
             if (!isTab) {
                 Box(
                     Modifier.size(40.dp).clip(RoundedCornerShape(4.dp))
-                        .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                        .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                         .clickable { navController.popBackStack() },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = Cut.Paper, modifier = Modifier.size(20.dp)) }
+                ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = Tpl.Paper, modifier = Modifier.size(20.dp)) }
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
-                CutLabel("Antidop Cutroom", color = Cut.Red)
-                Text("LACAK PRESET", color = Cut.Paper, fontSize = 30.sp, fontWeight = FontWeight.Black, lineHeight = 32.sp)
+                TplLabel("Template", color = Tpl.Red)
+                Text("LACAK PRESET", color = Tpl.Paper, fontSize = 30.sp, fontWeight = FontWeight.Black, lineHeight = 32.sp)
             }
         }
         Spacer(Modifier.height(12.dp))
-        Box(Modifier.fillMaxWidth().height(3.dp).background(Cut.Red))
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Tpl.Red))
         Spacer(Modifier.height(16.dp))
 
-        ResolvePanel(openDetail)
-        Spacer(Modifier.height(20.dp))
-
-        SectionHead("01", "Render & export")
-        Spacer(Modifier.height(10.dp))
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(6.dp))
-                .padding(14.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(Cut.Red)
-                    .clickable { openExternal(context, startUrl) }
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.OpenInBrowser, null, tint = Color.White, modifier = Modifier.size(19.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    if (startUrl.contains("/t/")) "BUKA HALAMAN TEMPLATE DI BROWSER" else "BUKA SITUS TEMPLATE DI BROWSER",
-                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.height(8.dp))
-            CutLabel(startUrl, size = 9)
-        }
+        ResolvePanel(openDetail, openEditor)
         Spacer(Modifier.height(16.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
-                .background(Cut.Panel).border(1.dp, Cut.Line, RoundedCornerShape(4.dp))
+                .background(Tpl.Panel).border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                 .clickable { navController.navigate("template_home") }
                 .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Refresh, null, tint = Cut.Lime, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Refresh, null, tint = Tpl.Lime, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
-            Text("Lihat galeri template", color = Cut.Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Lihat galeri template", color = Tpl.Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

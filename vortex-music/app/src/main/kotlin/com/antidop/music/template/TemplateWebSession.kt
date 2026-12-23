@@ -321,8 +321,9 @@ object TemplateWebSession {
 
     private val client = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            // Sesi dikunci ke origin situsnya; tautan keluar tidak diikuti
-            // (export memang membuka browser eksternal dari UI).
+            // Sesi dikunci ke origin situsnya; tautan keluar tidak diikuti.
+            // Editor memakai WebView terpisah di layar editor, cookie-nya
+            // berbagi CookieManager proses yang sama dengan sesi ini.
             val host = request.url?.host.orEmpty()
             return !(host == HOST || host.endsWith(".$HOST"))
         }

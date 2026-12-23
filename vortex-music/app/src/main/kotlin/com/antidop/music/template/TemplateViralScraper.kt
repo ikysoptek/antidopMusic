@@ -13,8 +13,8 @@
  * bila WebView+plain gagal, dan job (schema slot/text) / resolveLink / watermark
  * check yang memang
  * tidak punya padanan plain. Kegagalan fallback itu tidak memblokir list/detail.
- * Server tidak punya endpoint render kustom: export membuka halaman template
- * di browser, bukan render palsu di app.
+ * Server tidak punya endpoint render kustom: render/export berjalan di halaman
+ * editor situsnya, yang disematkan dalam aplikasi (layar editor Template).
  */
 package com.antidop.music.template
 
@@ -92,7 +92,7 @@ data class TemplateExportInfo(
     val note: String,
 )
 
-/** Schema slot foto/video preset (bahan baku editor isi-foto di layer browser). */
+/** Schema slot foto/video preset (bahan baku editor isi-foto). */
 data class TemplateSlot(
     val key: String,
     val type: String,
@@ -748,7 +748,7 @@ object TemplateViralScraper {
 
     /**
      * POST /api/watermark/export (jalur HPKE lama; tidak ada padanan plain) — cek status watermark sebelum export.
-     * Ini hanya pengecekan dan tidak memblokir detail/pratinjau; export membuka halaman template di browser.
+     * Ini hanya pengecekan dan tidak memblokir detail/pratinjau/export.
      */
     suspend fun watermarkExportCheck(idOrUrl: String, res: String? = null, fps: Int = 60): WatermarkCheck {
         val id = idOrUrl.trim().replace(Regex("^.*/t/"), "").split('/', '?', '#').firstOrNull().orEmpty()
@@ -768,7 +768,7 @@ object TemplateViralScraper {
             )
         }.getOrElse { e ->
             if (e is CancellationException) throw e
-            WatermarkCheck(false, null, null, "", humanize(e.message, "Pengecekan watermark belum bisa dilakukan. Export lewat browser tetap bisa."))
+            WatermarkCheck(false, null, null, "", humanize(e.message, "Pengecekan watermark belum bisa dilakukan. Export tetap bisa dicoba."))
         }
     }
 
@@ -852,7 +852,7 @@ object TemplateViralScraper {
             id = t.id, title = t.title, app = t.app, slotsRequired = t.slots,
             templateResolution = if (t.width != null && t.height != null) "${t.width}x${t.height}" else t.ratio.ifEmpty { null },
             requestedRes = res ?: (t.height?.toString() ?: "1080"), requestedFps = fps, previewUrl = t.previewUrl,
-            note = "Server tidak menyediakan render kustom; isi foto & export membuka halaman template di browser.",
+            note = "Isi foto & export lewat editor template di aplikasi.",
         )
     }
 

@@ -9,7 +9,6 @@ import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -26,25 +25,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -57,18 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +72,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,13 +91,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.antidop.music.BuildConfig
+import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.R
-import com.antidop.music.constants.MiniPlayerHeight
-import com.antidop.music.constants.NavigationBarHeight
-import com.antidop.music.streak.MusicJourneyManager
-import com.antidop.music.streak.StreakTier
-import com.antidop.music.ui.component.LevelEmblemIcon
-import com.antidop.music.ui.component.StreakFlameIcon
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.utils.DeveloperProfile
 import com.antidop.music.utils.DeveloperProfileRepository
@@ -119,163 +108,240 @@ fun AboutScreen(
     val uriHandler = LocalUriHandler.current
     val configuration = LocalConfiguration.current
     val isTablet = configuration.screenWidthDp >= 600
+    val devProfile by DeveloperProfileRepository.state.collectAsState()
+    LaunchedEffect(Unit) { DeveloperProfileRepository.pollWhileActive() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = if (isTablet) 48.dp else 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .background(settingsBackgroundColor())
+            .windowInsetsPadding(
+                LocalPlayerAwareWindowInsets.current.only(
+                    WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                )
+            )
     ) {
-        Spacer(Modifier.height(92.dp))
-
-        // 1. App Header (Logo + Styled Title "Antidop Musik" + Version)
-        val infiniteTransition = rememberInfiniteTransition(label = "icon_anim")
-        val scale by infiniteTransition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.04f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1500, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "icon_pulse"
+        SettingsHeader(
+            title = stringResource(R.string.about),
+            onBack = { navController.navigateUp() },
+            onLongClickBack = { navController.backToMain() },
         )
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = if (isTablet) 48.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Spacer(Modifier.height(6.dp))
+
+            // Identitas aplikasi
+            SettingsCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+                                CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.antidop_icon),
+                            contentDescription = "Antidop Musik",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(52.dp).clip(CircleShape),
+                        )
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Antidop Musik",
+                            fontFamily = FontFamily.Serif,
+                            fontStyle = FontStyle.Italic,
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = "V${BuildConfig.VERSION_NAME}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = BuildConfig.ARCHITECTURE,
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Periksa pembaruan
+            SettingsCard(
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { navController.navigate("settings/updater") },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 18.dp, vertical = 16.dp,
+                ),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.update),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.check_for_updates),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = "Antidop Musik V${BuildConfig.VERSION_NAME}",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "›",
+                        fontSize = 24.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                    )
+                }
+            }
+
+            // Kartu developer
+            DeveloperHeroVideoCard(profile = devProfile)
+
+            // Tautan sosial
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                SocialLinkCard(
+                    label = "TikTok",
+                    subtitle = "@ikysoptek_",
+                    iconRes = R.drawable.tiktok,
+                    modifier = Modifier.weight(1f),
+                    onClick = { uriHandler.openUri("https://www.tiktok.com/@ikysoptek_") },
+                )
+                SocialLinkCard(
+                    label = "WhatsApp",
+                    subtitle = "Chat langsung",
+                    iconRes = R.drawable.whatsapp,
+                    modifier = Modifier.weight(1f),
+                    onClick = { uriHandler.openUri("https://wa.me/6285835356933") },
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Antidop Musik • V${BuildConfig.VERSION_NAME} • ${BuildConfig.ARCHITECTURE}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun SocialLinkCard(
+    label: String,
+    subtitle: String,
+    iconRes: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    SettingsCard(
+        modifier = modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 20.dp, horizontal = 12.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (isTablet) 76.dp else 64.dp)
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                    }
+                    .size(56.dp)
                     .clip(CircleShape)
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.antidop_icon),
-                    contentDescription = "Antidop Musik Logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(if (isTablet) 68.dp else 56.dp)
-                        .clip(CircleShape)
-                )
-            }
-
-            Spacer(Modifier.width(16.dp))
-
-            Column {
-                Text(
-                    text = "Antidop Musik",
-                    fontFamily = FontFamily.Serif,
-                    fontStyle = FontStyle.Italic,
-                    fontSize = 27.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "V5.0.1 • ${BuildConfig.ARCHITECTURE}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // 2. Check for updates row
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .clickable { navController.navigate("settings/updater") },
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-            ),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .background(MaterialTheme.colorScheme.onSurface),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.update),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    text = stringResource(R.string.check_for_updates),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    painter = painterResource(R.drawable.arrow_forward),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    painter = painterResource(iconRes),
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.size(27.dp),
                 )
             }
-        }
-
-        // 3. Hero Developer Video Card: centang biru + Level 10 + Streak/Rekor 999
-        val devProfile by DeveloperProfileRepository.state.collectAsState()
-        LaunchedEffect(Unit) { DeveloperProfileRepository.pollWhileActive() }
-
-        DeveloperHeroVideoCard(profile = devProfile)
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                androidx.compose.foundation.layout.Box(
-                    modifier = Modifier.size(56.dp).clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurface)
-                        .clickable { uriHandler.openUri("https://www.tiktok.com/@ikysoptek_") },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(painterResource(R.drawable.tiktok), null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(28.dp))
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("TikTok", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                androidx.compose.foundation.layout.Box(
-                    modifier = Modifier.size(56.dp).clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurface)
-                        .clickable { uriHandler.openUri("https://wa.me/6285835356933") },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(painterResource(R.drawable.whatsapp), null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(28.dp))
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("WhatsApp", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
-            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = label,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
+}
 
-    SettingsHeader(title = stringResource(R.string.about), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+/** Nama tampil developer: huruf kecil dekoratif dinormalkan menjadi "IKY VORTEX". */
+private fun developerDisplayName(rawName: String): String {
+    val suffix = rawName.substringAfter('|', "").trim()
+    return when {
+        rawName.contains("ᴠᴏʀᴛᴇx", ignoreCase = true) || rawName.contains("vortex", ignoreCase = true) ->
+            if (suffix.isEmpty()) "IKY VORTEX" else "IKY VORTEX | $suffix"
+        else -> rawName
+    }
 }
 
 @OptIn(UnstableApi::class)
 @Composable
 private fun DeveloperHeroVideoCard(profile: DeveloperProfile) {
-    val developerName = profile.name
+    val developerName = developerDisplayName(profile.name)
     val avatarUrl = profile.avatarUrl
     val context = LocalContext.current
 
@@ -314,17 +380,10 @@ private fun DeveloperHeroVideoCard(profile: DeveloperProfile) {
         }
     }
 
-    // Status video (untuk diagnosis): null = lancar
-    var videoStatus by remember(exoPlayer) { mutableStateOf<String?>(null) }
     DisposableEffect(exoPlayer) {
         var retried = false
         val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                videoStatus = if (playbackState == Player.STATE_BUFFERING) "Memuat video…" else null
-            }
-
             override fun onPlayerError(error: PlaybackException) {
-                videoStatus = "Video gagal: ${error.errorCodeName}"
                 if (!retried) {
                     retried = true
                     exoPlayer?.prepare()
@@ -340,16 +399,15 @@ private fun DeveloperHeroVideoCard(profile: DeveloperProfile) {
         }
     }
 
-    val shape = RoundedCornerShape(30.dp)
-    val borderBrush = rememberRotatingBorderBrush()
+    val shape = RoundedCornerShape(28.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(360.dp)
+            .height(380.dp)
             .clip(shape)
             .background(Color(0xFF0B0D12))
-            .border(width = 2.dp, brush = borderBrush, shape = shape)
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
     ) {
         // Latar: pp sebagai placeholder sebelum video siap (atau gambar jika bukan video)
         AsyncImage(
@@ -387,24 +445,13 @@ private fun DeveloperHeroVideoCard(profile: DeveloperProfile) {
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.18f),
+                            0.0f to Color.Black.copy(alpha = 0.16f),
                             0.45f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.88f)
+                            1.0f to Color.Black.copy(alpha = 0.90f)
                         )
                     )
                 )
         )
-
-        videoStatus?.let { status ->
-            Text(
-                text = status,
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.75f),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(16.dp)
-            )
-        }
 
         Row(
             modifier = Modifier
@@ -417,53 +464,41 @@ private fun DeveloperHeroVideoCard(profile: DeveloperProfile) {
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     // Nama selalu satu baris: ukuran font mengecil otomatis kalau tidak muat
                     FitOneLineText(
                         text = developerName,
-                        maxSize = 24.sp,
+                        maxSize = 23.sp,
                         minSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    // Hanya centang biru
                     VerifiedCheckBadge(modifier = Modifier.size(20.dp))
                 }
 
-                // "Developer": font serif miring + warna gradasi, dalam pil berborder gradasi
                 val pillShape = RoundedCornerShape(50)
                 Box(
                     modifier = Modifier
                         .clip(pillShape)
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .border(
-                            0.8.dp,
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.22f),
-                                    Color.White.copy(alpha = 0.55f),
-                                    Color.White.copy(alpha = 0.22f),
-                                )
-                            ),
-                            pillShape
-                        )
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.35f), pillShape)
                         .padding(horizontal = 14.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = "Developer",
+                        text = profile.role.ifBlank { "Developer" },
                         style = TextStyle(
                             fontFamily = FontFamily.Serif,
                             fontStyle = FontStyle.Italic,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             letterSpacing = 1.2.sp,
-                            color = Color.White.copy(alpha = 0.88f)
+                            color = Color.White.copy(alpha = 0.92f)
                         )
                     )
                 }
@@ -472,7 +507,7 @@ private fun DeveloperHeroVideoCard(profile: DeveloperProfile) {
             MinimalAnimatedAvatarRing(
                 avatarUrl = avatarUrl,
                 contentDescription = developerName,
-                ringSize = 96.dp
+                ringSize = 92.dp
             )
         }
     }
@@ -504,42 +539,6 @@ private fun FitOneLineText(
         },
         modifier = modifier
     )
-}
-
-/** Border kartu: garis perak tipis yang berputar pelan (monokrom, elegan). */
-@Composable
-private fun rememberRotatingBorderBrush(): Brush {
-    val transition = rememberInfiniteTransition(label = "dev_border")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dev_border_angle"
-    )
-    val colors = remember {
-        intArrayOf(
-            0x00FFFFFF,
-            0x66FFFFFF,
-            0xCCFFFFFF.toInt(),
-            0x66FFFFFF,
-            0x00FFFFFF,
-        )
-    }
-    return remember(angle) {
-        object : ShaderBrush() {
-            override fun createShader(size: Size): Shader {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val sweep = android.graphics.SweepGradient(cx, cy, colors, null)
-                val matrix = android.graphics.Matrix().apply { setRotate(angle, cx, cy) }
-                sweep.setLocalMatrix(matrix)
-                return sweep
-            }
-        }
-    }
 }
 
 @Composable

@@ -48,28 +48,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.snapshots.SnapshotStateList
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -89,6 +83,8 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.antidop.music.constants.AccountEmailKey
+import com.antidop.music.constants.AntidopAccountIdKey
+import com.antidop.music.constants.SpotifyAccountEmailKey
 import com.antidop.music.ui.theme.LocalSoftTheme
 import com.antidop.music.ui.theme.SoftDisplayFont
 import com.antidop.music.ui.theme.SoftMonoFont
@@ -96,10 +92,6 @@ import com.antidop.music.ui.theme.SoftNotebookBackground
 import com.antidop.music.ui.theme.SoftPalette
 import com.antidop.music.ui.theme.SoftSansFont
 import com.antidop.music.ui.theme.AntidopObsidianGlass
-import com.antidop.music.ui.utils.crystalLiquidGlassPill
-import com.antidop.music.ui.utils.crystalLiquidGlassSurface
-import com.antidop.music.ui.utils.liquidGlassPill
-import com.antidop.music.ui.utils.obsidianGlassSurface
 import com.antidop.music.utils.rememberPreference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -117,6 +109,28 @@ internal fun vxFg(): Color = if (LocalSoftTheme.current) SoftPalette.ink(vxDark(
 @Composable
 internal fun vxSub(): Color = vxFg().copy(alpha = 0.68f)
 
+/** Palet Tools: latar navy, kartu grup membulat — konsisten dengan halaman Pengaturan. */
+@Composable
+internal fun toolsPageBg(): Color = if (vxDark()) Color(0xFF0C0F16) else Color(0xFFF4F6F9)
+
+@Composable
+internal fun toolsCardBg(): Color = if (vxDark()) Color(0xFF171C26) else Color.White
+
+@Composable
+internal fun toolsTileBg(): Color = if (vxDark()) Color(0xFF232B3A) else Color(0xFFE8EDF4)
+
+@Composable
+internal fun toolsHairline(): Color = vxFg().copy(alpha = if (vxDark()) 0.09f else 0.08f)
+
+/** Semua identitas akun login tersimpan; developer dikenali dari mana pun (seperti Profile). */
+@Composable
+internal fun rememberToolAccountEmails(): List<String> {
+    val antidopId by rememberPreference(AntidopAccountIdKey, "")
+    val ytEmail by rememberPreference(AccountEmailKey, "")
+    val spotifyEmail by rememberPreference(SpotifyAccountEmailKey, "")
+    return remember(antidopId, ytEmail, spotifyEmail) { listOf(antidopId, ytEmail, spotifyEmail) }
+}
+
 @Composable
 internal fun VxCard(
     modifier: Modifier = Modifier,
@@ -124,51 +138,41 @@ internal fun VxCard(
     accentCyan: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val base = modifier.obsidianGlassSurface(
-        shape = RoundedCornerShape(20.dp),
-        accentCyan = accentCyan
-    )
+    val shape = RoundedCornerShape(20.dp)
+    val borderColor = if (accentCyan) {
+        (if (vxDark()) AntidopObsidianGlass.CyanNeon else AntidopObsidianGlass.CyanNeonDeep).copy(alpha = 0.55f)
+    } else toolsHairline()
+    val base = modifier
+        .clip(shape)
+        .background(toolsCardBg())
+        .border(1.dp, borderColor, shape)
     Box(if (onClick != null) base.clickable(onClick = onClick) else base) { content() }
 }
 
 @Composable
 internal fun VxChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    val isDark = vxDark()
-    val isSoft = LocalSoftTheme.current
-    val cyanAccent = if (isDark) AntidopObsidianGlass.CyanNeon else AntidopObsidianGlass.CyanNeonDeep
-    val textColor by animateColorAsState(
-        targetValue = when {
-            isSoft -> vxFg()
-            selected && isDark -> Color(0xFFE0F2FE)
-            selected && !isDark -> AntidopObsidianGlass.CyanNeonDeep
-            isDark -> Color(0xFFCBD5E1)
-            else -> Color(0xFF334155)
-        },
+    val accent = if (vxDark()) Color(0xFF2563EB) else Color(0xFF1D4ED8)
+    val bg by animateColorAsState(
+        targetValue = if (selected) accent else toolsCardBg(),
         animationSpec = tween(180),
-        label = "vxChipTextColor"
+        label = "vxChipBg"
     )
     Row(
         modifier = Modifier
-            .liquidGlassPill(isSelected = selected, shape = CircleShape)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, if (selected) accent else toolsHairline(), CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (selected && !isSoft) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(cyanAccent)
-            )
-        }
         Text(
             text = text,
-            color = textColor,
+            color = if (selected) Color.White else vxSub(),
             fontFamily = SoftSansFont,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            fontSize = 12.5.sp
+            fontSize = 12.5.sp,
+            maxLines = 1
         )
     }
 }
@@ -176,7 +180,7 @@ internal fun VxChip(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun VxScreen(solid: Boolean = false, asTab: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val soft = LocalSoftTheme.current
-    Box(Modifier.fillMaxSize().then(if (solid && !soft) Modifier.background(MaterialTheme.colorScheme.background) else Modifier)) {
+    Box(Modifier.fillMaxSize().then(if (!soft) Modifier.background(toolsPageBg()) else Modifier)) {
         if (soft) SoftNotebookBackground(isDark = vxDark(), modifier = Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize().statusBarsPadding().then(if (asTab) Modifier.padding(top = 64.dp) else Modifier)) { content() }
     }
@@ -184,8 +188,6 @@ internal fun VxScreen(solid: Boolean = false, asTab: Boolean = false, content: @
 
 @Composable
 internal fun VxHeader(title: String, subtitle: String?, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
-    val isDark = vxDark()
-    val cyanAccent = if (isDark) AntidopObsidianGlass.CyanNeon else AntidopObsidianGlass.CyanNeonDeep
     Row(
         Modifier
             .fillMaxWidth()
@@ -195,15 +197,17 @@ internal fun VxHeader(title: String, subtitle: String?, onBack: () -> Unit, trai
         Box(
             Modifier
                 .size(40.dp)
-                .obsidianGlassSurface(shape = CircleShape, accentCyan = true)
+                .clip(CircleShape)
+                .background(toolsCardBg())
+                .border(1.dp, toolsHairline(), CircleShape)
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center
         ) {
-            Text("←", color = if (LocalSoftTheme.current) vxFg() else cyanAccent, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            Text("←", color = vxFg(), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = vxFg(), fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 21.sp, maxLines = 1)
+            Text(title, color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, maxLines = 1)
             if (subtitle != null) Text(subtitle, color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.sp, maxLines = 1)
         }
         if (trailing != null) {
@@ -259,30 +263,25 @@ fun ToolsHubScreen(navController: NavController, asTab: Boolean = false) {
     val rows = remember(displayedTools) { displayedTools.chunked(2) }
 
     val searchBorderColor by animateColorAsState(
-        targetValue = if (!isSoft && isSearchFocused) cyanAccent.copy(alpha = 0.80f) else Color.Transparent,
+        targetValue = if (isSearchFocused) cyanAccent.copy(alpha = 0.80f) else toolsHairline(),
         animationSpec = tween(200),
         label = "toolsSearchBorder"
     )
+    val accountEmails = rememberToolAccountEmails()
+    val isDev = RateLimiter.isDeveloperAny(accountEmails)
 
     VxScreen(asTab = asTab) {
         if (!asTab) VxHeader(stringResource(R.string.tools_header_title), "${ToolsConfig.BRAND} • scraper & API", onBack = { navController.popBackStack() })
 
-        // Floating Obsidian Glass Quick Filter Bar
+        // Bilah cari: kartu navy rata, konsisten grup kartu Pengaturan
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .height(48.dp)
-                .obsidianGlassSurface(
-                    shape = RoundedCornerShape(16.dp),
-                    isHighlighted = isSearchFocused,
-                    accentCyan = isSearchFocused
-                )
-                .then(
-                    if (searchBorderColor.alpha > 0f) {
-                        Modifier.border(1.2.dp, searchBorderColor, RoundedCornerShape(16.dp))
-                    } else Modifier
-                )
+                .clip(RoundedCornerShape(16.dp))
+                .background(toolsCardBg())
+                .border(1.dp, searchBorderColor, RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -350,6 +349,13 @@ fun ToolsHubScreen(navController: NavController, asTab: Boolean = false) {
             }
         }
 
+        if (isDev) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.padding(horizontal = 16.dp)) {
+                ToolBadge("Developer • bebas cooldown & limit")
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
 
         ToolsHubList(
@@ -372,8 +378,8 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
 
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val (email, _) = rememberPreference(AccountEmailKey, "")
-    val isDev = RateLimiter.isDeveloper(email)
+    val accountEmails = rememberToolAccountEmails()
+    val isDev = RateLimiter.isDeveloperAny(accountEmails)
 
     val values = remember { mutableStateMapOf<String, String>().apply { tool.fields.forEach { if (it.default.isNotEmpty()) put(it.key, it.default) } } }
     val files = remember { mutableStateMapOf<String, PickedFile>() }
@@ -383,9 +389,9 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
     var blocks by remember { mutableStateOf<List<Block>>(emptyList()) }
     var cooldown by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(email, loading) {
+    LaunchedEffect(accountEmails, loading) {
         while (true) {
-            cooldown = RateLimiter.remainingMs(ctx, tool.source, email)
+            cooldown = RateLimiter.remainingMs(ctx, tool.source, accountEmails)
             if (cooldown <= 0L && !loading) break
             delay(500)
         }
@@ -407,8 +413,8 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
             val ok = if (f.type == FieldType.IMAGE) files.containsKey(f.key) else !values[f.key].isNullOrBlank() || f.type == FieldType.BOOL || f.type == FieldType.CHOICE
             if (!ok) { error = ctx.getString(R.string.tools_complete_field_error, f.label); return }
         }
-        if (RateLimiter.remainingMs(ctx, tool.source, email) > 0) return
-        RateLimiter.mark(ctx, tool.source, email)
+        if (RateLimiter.remainingMs(ctx, tool.source, accountEmails) > 0) return
+        RateLimiter.mark(ctx, tool.source, accountEmails)
         loading = true; blocks = emptyList()
         scope.launch {
             try {
@@ -421,7 +427,7 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
         }
     }
 
-    val devBadge: (@Composable () -> Unit)? = if (isDev) { { ToolBadge("Bebas cooldown") } } else null
+    val devBadge: (@Composable () -> Unit)? = if (isDev) { { ToolBadge("Developer • bebas cooldown & limit") } } else null
     val waitSec = (cooldown + 999) / 1000
     val canRun = !loading && cooldown <= 0L
     val runLabel = when {
@@ -438,7 +444,8 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(tool.fields, key = { it.key }) { f ->
-                Column {
+                VxCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
                     Text(
                         f.label + if (!f.required) stringResource(R.string.tools_optional_suffix) else "",
                         color = vxSub(), fontFamily = SoftSansFont, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp
@@ -471,6 +478,7 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
                         }
                     }
                 }
+                }
             }
             error?.let { e ->
                 item { VxCard(Modifier.fillMaxWidth()) { Text(e, color = vxFg(), fontFamily = SoftSansFont, fontSize = 13.sp, modifier = Modifier.padding(14.dp)) } }
@@ -494,22 +502,16 @@ private fun VxField(value: String, hint: String, multiline: Boolean, number: Boo
     val cyanAccent = if (isDark) AntidopObsidianGlass.CyanNeon else AntidopObsidianGlass.CyanNeonDeep
     var isFocused by remember { mutableStateOf(false) }
     val focusBorder by animateColorAsState(
-        targetValue = if (!isSoft && isFocused) cyanAccent.copy(alpha = 0.80f) else Color.Transparent,
+        targetValue = if (isFocused) cyanAccent.copy(alpha = 0.80f) else toolsHairline(),
         animationSpec = tween(180),
         label = "vxFieldFocusBorder"
     )
     Box(
         Modifier
             .fillMaxWidth()
-            .obsidianGlassSurface(
-                shape = RoundedCornerShape(16.dp),
-                isHighlighted = isFocused,
-                accentCyan = isFocused
-            )
-            .then(
-                if (focusBorder.alpha > 0f) Modifier.border(1.2.dp, focusBorder, RoundedCornerShape(16.dp))
-                else Modifier
-            )
+            .clip(RoundedCornerShape(14.dp))
+            .background(toolsTileBg().copy(alpha = 0.55f))
+            .border(1.dp, focusBorder, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         if (value.isEmpty()) Text(hint, color = fg.copy(alpha = 0.45f), fontFamily = SoftSansFont, fontSize = 14.sp)
@@ -730,12 +732,9 @@ private fun DownloadButton(label: String, url: String, fileName: String) {
     Box(
         Modifier
             .fillMaxWidth()
-            .obsidianGlassSurface(
-                shape = CircleShape,
-                isHighlighted = true,
-                accentCyan = true,
-                baseTint = if (!isSoft) cyanAccent.copy(alpha = if (isDark) 0.22f else 0.14f) else null
-            )
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (isSoft) toolsCardBg() else cyanAccent.copy(alpha = if (isDark) 0.20f else 0.14f))
+            .border(1.dp, cyanAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
             .clickable { enqueueDownload(ctx, url, fileName) }
             .padding(vertical = 13.dp, horizontal = 16.dp),
         contentAlignment = Alignment.Center,

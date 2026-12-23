@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -166,6 +167,7 @@ import com.antidop.music.utils.dataStore
 import com.antidop.music.utils.makeTimeString
 import com.antidop.music.utils.rememberEnumPreference
 import com.antidop.music.utils.rememberPreference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -179,6 +181,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 object DynamicIslandOverlayState {
     private val _isAppInForeground = MutableStateFlow(false)
@@ -216,27 +219,185 @@ object DynamicIslandOverlayState {
     }
 }
 
-internal fun Bitmap.extractVibrantIslandColor(): Color {
-    val palette = Palette.from(this).maximumColorCount(16).generate()
-    val candidateInt = palette.lightVibrantSwatch?.rgb
-        ?: palette.vibrantSwatch?.rgb
-        ?: palette.dominantSwatch?.rgb
-        ?: return Color(0xFF38BDF8)
+/** Fallback netral bila cover kosong/gagal/grayscale — sengaja BUKAN biru. */
+internal val IslandNeutralAccent = Color(0xFFEDEDF2)
+internal val IslandNeutralBg = Color(0xFF17171C)
 
-    val raw = Color(candidateInt)
-    val maxChannel = max(raw.red, max(raw.green, raw.blue))
-    val minChannel = min(raw.red, min(raw.green, raw.blue))
-    val saturation = if (maxChannel > 0f) (maxChannel - minChannel) / maxChannel else 0f
+/**
+ * Warna aksen Dynamic Island dari cover yang sedang diputar.
+ *
+ * Semua swatch Palette dinilai (populasi x saturasi x kecocokan lightness),
+ * bukan cuma lightVibrant: dulu swatch pertama yang desaturasi langsung
+ * mengembalikan biru hardcoded 0xFF38BDF8 walau swatch lain berwarna, dan
+ * hasil yang lolos pun diputihkan 45% sehingga hue cover pudar.
+ * Mengembalikan null bila tidak ada swatch sama sekali; cover grayscale
+ * menghasilkan abu netral dari warna dominannya. Caller yang menentukan
+ * fallback (netral), fungsi ini tidak pernah mengarang warna biru.
+ */
+internal fun Bitmap.extractVibrantIslandColor(): Color? {
+    val palette = Palette.from(this)
+        .maximumColorCount(24)
+        .resizeBitmapArea(112 * 112)
+        .generate()
+    val swatches = palette.swatches
+    if (swatches.isEmpty()) return null
+    val totalPopulation = swatches.sumOf { it.population }.coerceAtLeast(1).toFloat()
 
-    if (saturation < 0.14f) {
-        return Color(0xFF38BDF8)
+    val colorful = swatches.filter { swatch ->
+        swatch.hsl[1] >= 0.16f && swatch.hsl[2] in 0.06f..0.94f
+    }
+    if (colorful.isEmpty()) {
+        val dominant = palette.dominantSwatch
+            ?: swatches.maxByOrNull { it.population }
+            ?: return null
+        val gray = dominant.hsl[2].coerceIn(0.45f, 0.78f)
+        return Color(gray, gray, gray)
     }
 
-    return if (raw.luminance() < 0.50f) {
-        lerp(raw, Color.White, 0.45f)
+    val best = colorful.maxByOrNull { swatch ->
+        val populationShare = swatch.population / totalPopulation
+        val lightnessFit = (1f - abs(swatch.hsl[2] - 0.52f) * 0.85f).coerceIn(0.35f, 1f)
+        // Akar populasi: warna latar dominan tetap menang, tapi aksen kecil
+        // yang sangat jenuh (logo di cover hitam/putih) masih bisa terpilih.
+        sqrt(populationShare) * (0.30f + swatch.hsl[1]) * lightnessFit
+    } ?: return null
+
+    // Normalisasi HSV: hue dipertahankan persis, saturasi sedikit diangkat,
+    // value dijaga di rentang yang terbaca di atas permukaan gelap island.
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(best.rgb, hsv)
+    hsv[1] = (hsv[1] * 1.12f).coerceIn(0.22f, 0.92f)
+    hsv[2] = hsv[2].coerceIn(0.62f, 0.96f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+/** Aksen terlalu gelap di atas island gelap: cerahkan hue-nya sendiri, jangan ganti biru. */
+internal fun Color.islandReadableOnDark(): Color =
+    if (luminance() < 0.12f) lerp(this, Color.White, 0.38f) else this
+
+/** Versi aksen cover yang kontras di atas permukaan terang tema Soft. */
+internal fun Color.islandSoftAccent(): Color {
+    val saturation = max(red, max(green, blue)) - min(red, min(green, blue))
+    if (saturation < 0.08f) return Color(0xFF3A3A42)
+    return lerp(this, Color.Black, if (luminance() > 0.28f) 0.42f else 0.15f)
+}
+
+/** Permukaan tema Soft: pastel dari hue cover (dulu SkyBlue tetap), netral krem bila aksen netral. */
+internal fun Color.islandSoftSurface(): Color {
+    val saturation = max(red, max(green, blue)) - min(red, min(green, blue))
+    if (saturation < 0.08f) return Color(0xFFF2F0EA)
+    return lerp(
+        com.antidop.music.ui.theme.SoftPalette.SkyBlue,
+        lerp(this, Color.White, 0.66f),
+        0.62f
+    )
+}
+
+/** Cache warna per URL cover agar ganti lagu/overlay tidak mengekstrak ulang. */
+private object IslandArtworkColorCache {
+    private const val MAX_ENTRIES = 32
+    private val entries = LinkedHashMap<String, Color>()
+
+    @Synchronized
+    fun get(url: String): Color? = entries[url]
+
+    @Synchronized
+    fun put(url: String, color: Color) {
+        entries[url] = color
+        while (entries.size > MAX_ENTRIES) {
+            entries.remove(entries.keys.first())
+        }
+    }
+}
+
+/**
+ * Warna aksen + background Dynamic Island mengikuti cover lagu saat ini.
+ * Dipakai bersama island in-app dan system overlay agar tidak divergen.
+ *
+ * - Kunci efek mediaId + thumbnailUrl: tiap lagu/cover ganti, ekstraksi ulang.
+ * - Warna lagu sebelumnya dipertahankan selama cover baru dimuat, lalu
+ *   bertransisi halus (animateColorAsState); kegagalan/cover kosong jatuh
+ *   ke fallback netral, bukan biru dan bukan warna lagu sebelumnya.
+ * - CancellationException diteruskan: hasil ekstraksi lagu lama tidak bisa
+ *   menimpa warna lagu baru (dulu runCatching menelan cancellation).
+ * - Mode dinamis mati: preset pilihan user dipakai apa adanya.
+ */
+@Composable
+internal fun rememberDynamicIslandColors(
+    context: Context,
+    mediaId: String?,
+    thumbnailUrl: String?,
+    accentColorInt: Int,
+    useDynamicAccent: Boolean,
+    bgColorInt: Int,
+    useDynamicBg: Boolean,
+): Pair<Color, Color> {
+    var extractedArtworkColor by remember {
+        mutableStateOf(thumbnailUrl?.let { IslandArtworkColorCache.get(it) })
+    }
+    val dynamicEnabled = useDynamicAccent || useDynamicBg
+
+    LaunchedEffect(mediaId, thumbnailUrl, dynamicEnabled) {
+        val thumb = thumbnailUrl?.takeIf { it.isNotBlank() }
+        if (!dynamicEnabled || thumb == null) {
+            extractedArtworkColor = null
+            return@LaunchedEffect
+        }
+        IslandArtworkColorCache.get(thumb)?.let { cached ->
+            extractedArtworkColor = cached
+            return@LaunchedEffect
+        }
+        val extracted = try {
+            withContext(Dispatchers.IO) {
+                val result = context.imageLoader.execute(
+                    ImageRequest.Builder(context)
+                        .data(thumb)
+                        .size(160, 160)
+                        .allowHardware(false)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
+                val bitmap = result.image?.toBitmap()
+                if (bitmap == null) {
+                    null
+                } else {
+                    withContext(Dispatchers.Default) { bitmap.extractVibrantIslandColor() }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        extractedArtworkColor = extracted
+        if (extracted != null) {
+            IslandArtworkColorCache.put(thumb, extracted)
+        }
+    }
+
+    val targetAccent = if (useDynamicAccent) {
+        extractedArtworkColor ?: IslandNeutralAccent
     } else {
-        raw
+        Color(accentColorInt)
     }
+    val targetBg = if (useDynamicBg) {
+        extractedArtworkColor?.let { lerp(Color(0xFF101014), it, 0.48f).copy(alpha = 1f) }
+            ?: IslandNeutralBg
+    } else {
+        Color(bgColorInt).copy(alpha = 1f)
+    }
+    val accent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "islandAccentColor"
+    )
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "islandBgColor"
+    )
+    return accent to bg
 }
 
 data class DynamicIslandColorPreset(
@@ -290,7 +451,7 @@ fun DynamicIslandOverlay(
     )
     val (accentColorInt, _) = rememberPreference(
         DynamicIslandAccentColorKey,
-        defaultValue = 0xFF38BDF8.toInt()
+        defaultValue = 0xFFEDEDF2.toInt()
     )
     val (useDynamicAccent, _) = rememberPreference(
         DynamicIslandUseDynamicAccentKey,
@@ -298,7 +459,7 @@ fun DynamicIslandOverlay(
     )
     val (bgColorInt, _) = rememberPreference(
         DynamicIslandBgColorKey,
-        defaultValue = 0xFF161D2C.toInt()
+        defaultValue = 0xFF17171C.toInt()
     )
     val (useDynamicBg, _) = rememberPreference(
         DynamicIslandUseDynamicBgKey,
@@ -343,44 +504,15 @@ fun DynamicIslandOverlay(
     val shouldShowIsland = enabled && !isDismissed
     if (!shouldShowIsland) return
 
-    var extractedArtworkColor by remember { mutableStateOf<Color?>(null) }
-
-    LaunchedEffect(metadata?.thumbnailUrl, useDynamicAccent, useDynamicBg) {
-        val thumb = metadata?.thumbnailUrl
-        if (thumb.isNullOrBlank()) {
-            extractedArtworkColor = null
-            return@LaunchedEffect
-        }
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val result = context.imageLoader.execute(
-                    ImageRequest.Builder(context)
-                        .data(thumb)
-                        .allowHardware(false)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
-                extractedArtworkColor = result.image?.toBitmap()?.extractVibrantIslandColor()
-            }
-        }
-    }
-
-    val effectiveAccentColor = remember(accentColorInt, useDynamicAccent, extractedArtworkColor) {
-        if (useDynamicAccent && extractedArtworkColor != null) {
-            extractedArtworkColor!!
-        } else {
-            Color(accentColorInt)
-        }
-    }
-
-    val effectiveBgColor = remember(bgColorInt, useDynamicBg, extractedArtworkColor) {
-        if (useDynamicBg && extractedArtworkColor != null) {
-            lerp(Color(0xFF141A26), extractedArtworkColor!!, 0.58f).copy(alpha = 1f)
-        } else {
-            Color(bgColorInt).copy(alpha = 1f)
-        }
-    }
+    val (effectiveAccentColor, effectiveBgColor) = rememberDynamicIslandColors(
+        context = context,
+        mediaId = metadata?.id,
+        thumbnailUrl = metadata?.thumbnailUrl,
+        accentColorInt = accentColorInt,
+        useDynamicAccent = useDynamicAccent,
+        bgColorInt = bgColorInt,
+        useDynamicBg = useDynamicBg
+    )
 
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
@@ -544,7 +676,7 @@ internal fun DynamicIslandCapsuleSurface(
     val cyanGlassAccent = remember(effectiveAccentColor) {
         effectiveAccentColor
     }
-    val silverGlassEdge = Color(0xFFE2E8F0)
+    val silverGlassEdge = Color(0xFFE8E8EC)
 
     var horizontalDragOffset by remember(effectiveMode) { mutableFloatStateOf(0f) }
     val animatedOffsetX by animateFloatAsState(
@@ -559,11 +691,13 @@ internal fun DynamicIslandCapsuleSurface(
     Surface(
         shape = shape,
         color = if (isSoftIsland) {
-            com.antidop.music.ui.theme.SoftPalette.SkyBlue
+            effectiveAccentColor.islandSoftSurface()
         } else if (isLiquidGlass) {
-            lerp(Color(0xFF0A101D), effectiveBgColor, 0.68f).copy(alpha = 0.78f)
+            // Basis netral (bukan navy) + porsi bg cover lebih besar agar hue
+            // cover tidak selalu tertarik kebiruan.
+            lerp(Color(0xFF0A0A0E), effectiveBgColor, 0.82f).copy(alpha = 0.86f)
         } else {
-            lerp(Color(0xFF070B14), effectiveBgColor, 0.55f).copy(alpha = 0.94f)
+            lerp(Color(0xFF08080B), effectiveBgColor, 0.78f).copy(alpha = 0.96f)
         },
         contentColor = if (isSoftIsland) com.antidop.music.ui.theme.SoftPalette.Ink else Color.White,
         shadowElevation = if (isSystemOverlay || isSoftIsland) 0.dp else 16.dp,
@@ -722,7 +856,7 @@ internal fun DynamicIslandCapsuleSurface(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .blur(safeBlurDp)
-                                .alpha(0.42f)
+                                .alpha(0.48f)
                         )
                     } else {
                         Box(
@@ -746,9 +880,9 @@ internal fun DynamicIslandCapsuleSurface(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.18f),
-                                        Color(0xFF0A1220).copy(alpha = 0.42f),
-                                        Color(0xFF070C16).copy(alpha = 0.68f)
+                                        Color.White.copy(alpha = 0.14f),
+                                        Color.Black.copy(alpha = 0.36f),
+                                        Color.Black.copy(alpha = 0.58f)
                                     )
                                 )
                             )
@@ -860,8 +994,8 @@ internal fun DynamicIslandBallContent(
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "ballRingProgress"
     )
-    val ringColor = remember(accentColor) {
-        if (islandSoft) com.antidop.music.ui.theme.SoftPalette.Blue else if (accentColor.luminance() < 0.30f) Color(0xFF38BDF8) else accentColor
+    val ringColor = remember(accentColor, islandSoft) {
+        if (islandSoft) accentColor.islandSoftAccent() else accentColor.islandReadableOnDark()
     }
 
     Box(
@@ -1009,11 +1143,7 @@ internal fun DynamicIslandSmallContent(
         label = "smallLineProgress"
     )
     val barColor = remember(accentColor, islandSoft) {
-        if (islandSoft) {
-            com.antidop.music.ui.theme.SoftPalette.Blue
-        } else {
-            accentColor
-        }
+        if (islandSoft) accentColor.islandSoftAccent() else accentColor
     }
 
     Box(
@@ -1045,13 +1175,13 @@ internal fun DynamicIslandSmallContent(
                             width = 1.dp,
                             brush = Brush.linearGradient(
                                 listOf(
-                                    Color(0xFFE2E8F0).copy(alpha = 0.72f),
+                                    Color(0xFFE8E8EC).copy(alpha = 0.72f),
                                     barColor.copy(alpha = 0.65f)
                                 )
                             ),
                             shape = RoundedCornerShape(12.dp)
                         )
-                        .background(Color(0xFF141B29))
+                        .background(Color(0xFF1B1B21))
                 )
             } else {
                 Box(
@@ -1059,7 +1189,7 @@ internal fun DynamicIslandSmallContent(
                         .size(44.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(barColor.copy(alpha = 0.24f))
-                        .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                        .border(1.dp, Color(0xFFE8E8EC).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1247,7 +1377,7 @@ internal fun DynamicIslandSmallContent(
                         Brush.horizontalGradient(
                             colors = listOf(
                                 barColor,
-                                Color(0xFFE2E8F0)
+                                Color(0xFFE8E8EC)
                             )
                         )
                     )
@@ -1295,11 +1425,7 @@ internal fun DynamicIslandMediumContent(
     val safeDuration = duration.coerceAtLeast(1L)
     val progress = (position.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     val visibleAccent = remember(accentColor, islandSoft) {
-        if (islandSoft) {
-            com.antidop.music.ui.theme.SoftPalette.Blue
-        } else {
-            accentColor
-        }
+        if (islandSoft) accentColor.islandSoftAccent() else accentColor
     }
 
     Box(
@@ -1339,13 +1465,13 @@ internal fun DynamicIslandMediumContent(
                                     width = 1.dp,
                                     brush = Brush.linearGradient(
                                         listOf(
-                                            Color(0xFFE2E8F0).copy(alpha = 0.72f),
+                                            Color(0xFFE8E8EC).copy(alpha = 0.72f),
                                             visibleAccent.copy(alpha = 0.60f)
                                         )
                                     ),
                                     shape = RoundedCornerShape(12.dp)
                                 )
-                                .background(Color(0xFF141B29))
+                                .background(Color(0xFF1B1B21))
                         )
                     } else {
                         Box(
@@ -1353,7 +1479,7 @@ internal fun DynamicIslandMediumContent(
                                 .size(60.dp)
                                 .clip(RoundedCornerShape(15.dp))
                                 .background(visibleAccent.copy(alpha = 0.24f))
-                                .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                .border(1.dp, Color(0xFFE8E8EC).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1493,7 +1619,7 @@ internal fun DynamicIslandMediumContent(
                             colors = listOf(
                                 Color.Transparent,
                                 visibleAccent.copy(alpha = 0.36f),
-                                Color(0xFFE2E8F0).copy(alpha = 0.28f),
+                                Color(0xFFE8E8EC).copy(alpha = 0.28f),
                                 Color.Transparent
                             )
                         )
@@ -1748,7 +1874,7 @@ internal fun DynamicIslandMediumContent(
                         .clip(RoundedCornerShape(50))
                         .background(
                             Brush.horizontalGradient(
-                                colors = listOf(visibleAccent, Color(0xFFE2E8F0))
+                                colors = listOf(visibleAccent, Color(0xFFE8E8EC))
                             )
                         )
                 )
@@ -1813,12 +1939,11 @@ fun DynamicIslandWaveform(
 
     val phases = listOf(phase1, phase2, phase3, phase4, phase5)
 
-    val visibleWaveColor = remember(accentColor) {
-        if (accentColor.luminance() < 0.30f) {
-            Color(0xFF38BDF8)
-        } else {
-            accentColor
-        }
+    val islandSoft = com.antidop.music.ui.theme.LocalIslandSoft.current
+    val visibleWaveColor = remember(accentColor, islandSoft) {
+        // Di tema Soft aksen sudah digelapkan caller; di tema gelap aksen
+        // yang terlalu gelap dicerahkan hue-nya sendiri (dulu jadi sky blue).
+        if (islandSoft) accentColor else accentColor.islandReadableOnDark()
     }
 
     Canvas(modifier = modifier) {
@@ -1906,7 +2031,7 @@ fun DynamicIslandSettingsDialog(
     )
     val (accentColorInt, onAccentColorChange) = rememberPreference(
         DynamicIslandAccentColorKey,
-        defaultValue = 0xFF38BDF8.toInt()
+        defaultValue = 0xFFEDEDF2.toInt()
     )
     val (useDynamicAccent, onUseDynamicAccentChange) = rememberPreference(
         DynamicIslandUseDynamicAccentKey,
@@ -1914,7 +2039,7 @@ fun DynamicIslandSettingsDialog(
     )
     val (bgColorInt, onBgColorChange) = rememberPreference(
         DynamicIslandBgColorKey,
-        defaultValue = 0xFF161D2C.toInt()
+        defaultValue = 0xFF17171C.toInt()
     )
     val (useDynamicBg, onUseDynamicBgChange) = rememberPreference(
         DynamicIslandUseDynamicBgKey,
@@ -2083,7 +2208,7 @@ fun DynamicIslandSettingsDialog(
                                 colors = listOf(
                                     dlgFg.copy(alpha = 0.22f),
                                     previewAccent.copy(alpha = 0.16f),
-                                    Color(0xFF38BDF8).copy(alpha = 0.12f),
+                                    Color.White.copy(alpha = 0.10f),
                                     dlgFg.copy(alpha = 0.08f)
                                 )
                             )
@@ -2282,7 +2407,7 @@ fun DynamicIslandSettingsDialog(
                             colors = listOf(
                                 dlgFg.copy(alpha = 0.24f),
                                 previewAccent.copy(alpha = 0.18f),
-                                Color(0xFF38BDF8).copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.12f),
                                 dlgFg.copy(alpha = 0.10f)
                             )
                         )
@@ -2353,11 +2478,11 @@ fun DynamicIslandSettingsDialog(
                                 colors = listOf(
                                     dlgFg.copy(alpha = 0.18f),
                                     previewAccent.copy(alpha = 0.22f),
-                                    Color(0xFF38BDF8).copy(alpha = 0.14f)
+                                    Color.White.copy(alpha = 0.08f)
                                 )
                             )
                         )
-                        .background(Color(0xFF0D1730), previewStageShape)
+                        .background(Color(0xFF101014), previewStageShape)
                         .border(1.dp, Color.White.copy(alpha = 0.16f), previewStageShape)
                 ) {
                     Column(
@@ -2393,10 +2518,10 @@ fun DynamicIslandSettingsDialog(
                             if (effectivePreviewMode == DynamicIslandMode.SEDANG) 24.dp else 50.dp
                         )
                         val isPreviewGlass = islandTheme == DynamicIslandTheme.LIQUID_GLASS
-                        val previewCyan = lerp(Color(0xFF67E8F9), previewAccent, 0.30f)
+                        val previewCyan = previewAccent
                         Surface(
                             shape = previewShape,
-                            color = if (isPreviewGlass) Color(0xFF0A1220).copy(alpha = 0.72f) else previewBg,
+                            color = if (isPreviewGlass) lerp(Color(0xFF0A0A0E), previewBg, 0.82f).copy(alpha = 0.86f) else previewBg,
                             shadowElevation = 12.dp,
                             modifier = Modifier.then(
                                 if (isPreviewGlass) {
@@ -2404,7 +2529,7 @@ fun DynamicIslandSettingsDialog(
                                         .background(
                                             Brush.linearGradient(
                                                 colors = listOf(
-                                                    Color(0xFFE2E8F0).copy(alpha = 0.16f),
+                                                    Color(0xFFE8E8EC).copy(alpha = 0.16f),
                                                     previewCyan.copy(alpha = 0.16f),
                                                     Color.Transparent
                                                 )
@@ -2415,7 +2540,7 @@ fun DynamicIslandSettingsDialog(
                                             width = 1.25.dp,
                                             brush = Brush.linearGradient(
                                                 colors = listOf(
-                                                    Color(0xFFE2E8F0).copy(alpha = 0.82f),
+                                                    Color(0xFFE8E8EC).copy(alpha = 0.82f),
                                                     previewCyan.copy(alpha = 0.72f),
                                                     Color.White.copy(alpha = 0.30f)
                                                 )

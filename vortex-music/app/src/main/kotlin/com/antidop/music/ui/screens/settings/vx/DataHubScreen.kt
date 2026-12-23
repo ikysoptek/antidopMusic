@@ -1,6 +1,7 @@
 package com.antidop.music.ui.screens.settings.vx
 
 import android.os.StatFs
+import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,13 +31,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import coil3.annotation.DelicateCoilApi
-import coil3.annotation.ExperimentalCoilApi
-import coil3.imageLoader
 import com.antidop.music.LocalPlayerConnection
 import com.antidop.music.constants.MaxImageCacheSizeKey
 import com.antidop.music.constants.MaxSongCacheSizeKey
 import com.antidop.music.extensions.tryOrNull
+import com.antidop.music.ui.screens.settings.CacheClearResult
+import com.antidop.music.ui.screens.settings.cacheClearMessage
+import com.antidop.music.ui.screens.settings.clearAllDownloads
+import com.antidop.music.ui.screens.settings.clearImageCache
+import com.antidop.music.ui.screens.settings.clearSongCache
+import com.antidop.music.ui.screens.settings.imageCacheSizeBytes
 import com.antidop.music.ui.utils.formatFileSize
 import com.antidop.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
@@ -44,37 +49,66 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalCoilApi::class, DelicateCoilApi::class)
 @Composable
 fun DataHubScreen(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Baca service terbaru setiap komposisi; jangan dikunci di remember/closure
+    // lama karena koneksi pemutar terhubung secara asinkron.
     val service = LocalPlayerConnection.current?.service
-    val imageCache = remember { context.imageLoader.diskCache }
+    val currentService by rememberUpdatedState(service)
 
     var imageSize by remember { mutableLongStateOf(0L) }
     var songSize by remember { mutableLongStateOf(0L) }
     var downloadSize by remember { mutableLongStateOf(0L) }
     var total by remember { mutableLongStateOf(1L) }
     var free by remember { mutableLongStateOf(0L) }
+    var clearingLabel by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val (maxImage, setMaxImage) = rememberPreference(MaxImageCacheSizeKey, 512)
     val (maxSong, setMaxSong) = rememberPreference(MaxSongCacheSizeKey, 1024)
 
-    fun refresh() {
-        imageSize = tryOrNull { imageCache?.size } ?: 0L
-        songSize = tryOrNull { service?.playerCache?.cacheSpace } ?: 0L
-        downloadSize = tryOrNull { service?.downloadCache?.cacheSpace } ?: 0L
-        tryOrNull {
-            val st = StatFs(context.filesDir.path)
-            total = st.totalBytes
-            free = st.availableBytes
+    // Ukuran selalu dibaca segar dari sumbernya (termasuk cache CanvasArt pada
+    // gambar), bukan dari referensi cache yang ditangkap saat pertama tampil.
+    suspend fun refreshSizes() {
+        val sizes = withContext(Dispatchers.IO) {
+            val svc = currentService
+            val stat = tryOrNull { StatFs(context.filesDir.path) }
+            longArrayOf(
+                imageCacheSizeBytes(context),
+                tryOrNull { svc?.playerCache?.cacheSpace } ?: 0L,
+                tryOrNull { svc?.downloadCache?.cacheSpace } ?: 0L,
+                stat?.totalBytes ?: 1L,
+                stat?.availableBytes ?: 0L,
+            )
         }
+        imageSize = sizes[0]
+        songSize = sizes[1]
+        downloadSize = sizes[2]
+        total = sizes[3].coerceAtLeast(1L)
+        free = sizes[4]
     }
+
     LaunchedEffect(Unit) {
         while (isActive) {
-            withContext(Dispatchers.IO) { refresh() }
+            refreshSizes()
             delay(1500)
+        }
+    }
+
+    fun runClear(label: String, action: suspend () -> CacheClearResult) {
+        if (clearingLabel != null) return
+        clearingLabel = label
+        statusMessage = null
+        scope.launch {
+            val result = runCatching { action() }
+                .getOrElse { CacheClearResult(0L, 0L, failures = 1) }
+            refreshSizes()
+            val message = cacheClearMessage(label, result)
+            statusMessage = message
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            clearingLabel = null
         }
     }
 
@@ -129,23 +163,44 @@ fun DataHubScreen(navController: NavController) {
             Spacer(Modifier.height(6.dp))
             VxCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    VxHoldToDeleteButton("Tahan: kosongkan cache lagu") {
-                        scope.launch(Dispatchers.IO) {
-                            tryOrNull { service?.playerCache?.let { c -> c.keys.toList().forEach { k -> c.removeResource(k) } } }
-                            refresh()
-                        }
+                    VxHoldToDeleteButton(
+                        label = if (clearingLabel == "Cache lagu") "Membersihkan cache lagu…"
+                        else "Tahan: kosongkan cache lagu",
+                        enabled = clearingLabel == null,
+                        onReleasedEarly = {
+                            statusMessage = "Tahan tombol sampai penuh untuk mengosongkan cache lagu."
+                        },
+                    ) {
+                        runClear("Cache lagu") { clearSongCache(currentService) }
                     }
-                    VxHoldToDeleteButton("Tahan: kosongkan cache gambar") {
-                        scope.launch(Dispatchers.IO) {
-                            tryOrNull { imageCache?.clear() }
-                            refresh()
-                        }
+                    VxHoldToDeleteButton(
+                        label = if (clearingLabel == "Cache gambar") "Membersihkan cache gambar…"
+                        else "Tahan: kosongkan cache gambar",
+                        enabled = clearingLabel == null,
+                        onReleasedEarly = {
+                            statusMessage = "Tahan tombol sampai penuh untuk mengosongkan cache gambar."
+                        },
+                    ) {
+                        runClear("Cache gambar") { clearImageCache(context) }
                     }
-                    VxHoldToDeleteButton("Tahan: hapus semua unduhan") {
-                        scope.launch(Dispatchers.IO) {
-                            tryOrNull { service?.downloadCache?.let { c -> c.keys.toList().forEach { k -> c.removeResource(k) } } }
-                            refresh()
-                        }
+                    VxHoldToDeleteButton(
+                        label = if (clearingLabel == "Unduhan") "Menghapus unduhan…"
+                        else "Tahan: hapus semua unduhan",
+                        enabled = clearingLabel == null,
+                        onReleasedEarly = {
+                            statusMessage = "Tahan tombol sampai penuh untuk menghapus semua unduhan."
+                        },
+                    ) {
+                        runClear("Unduhan") { clearAllDownloads(context, currentService) }
+                    }
+                    statusMessage?.let { message ->
+                        Text(
+                            text = message,
+                            color = VxAccent.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                        )
                     }
                 }
             }

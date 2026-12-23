@@ -153,8 +153,12 @@ import com.antidop.music.streak.StreakTier
 import com.antidop.music.streak.SummaryPeriodFilter
 import com.antidop.music.streak.TopSongStatItem
 import com.antidop.music.ui.component.DynamicIslandSettingsDialog
-import com.antidop.music.ui.component.ProfileShareCanvasData
-import com.antidop.music.ui.component.ProfileShareCanvasDialog
+import com.antidop.music.ui.component.DeveloperLabel
+import com.antidop.music.ui.component.ProfileBorderDecoration
+import com.antidop.music.ui.component.ProfileBorderPickerDialog
+import com.antidop.music.ui.component.ProfileBorderPreview
+import com.antidop.music.ui.component.ProfileBorderStore
+import com.antidop.music.ui.component.ProfileBorders
 import com.antidop.music.ui.component.SpotifyBrandGreen
 import com.antidop.music.ui.component.SpotifyLogoIcon
 import com.antidop.music.ui.component.StreakDetailModalDialog
@@ -551,10 +555,11 @@ fun ProfileScreen(
     var showTopSongsModal by rememberSaveable { mutableStateOf(false) }
     var showQuickToolsSheet by rememberSaveable { mutableStateOf(false) }
     var showDynamicIslandDialog by rememberSaveable { mutableStateOf(false) }
-    var showShareCanvasDialog by rememberSaveable { mutableStateOf(false) }
+    var showBorderPicker by rememberSaveable { mutableStateOf(false) }
+    var selectedBorderId by remember { mutableStateOf(ProfileBorderStore.get(context)) }
     var selectedPeriod by rememberSaveable { mutableStateOf(SummaryPeriodFilter.ALL) }
 
-    // Akun developer (ikyvortex12@gmail.com): Level 10 – Ikon Musik + statistik 999+
+    // Akun developer: Level 10 – Ikon Musik + statistik 999+ (email tidak ditampilkan di UI)
     val devAccountId by remember {
         context.dataStore.data.map { it[com.antidop.music.constants.AntidopAccountIdKey] }
     }.collectAsState(initial = null)
@@ -570,6 +575,12 @@ fun ProfileScreen(
     }
 
     val effectiveStreakDays = if (isDeveloperAccount) maxOf(streakState.currentStreak, 999) else streakState.currentStreak
+    val effectiveBorder = ProfileBorders.resolve(
+        selectedId = selectedBorderId,
+        level = journeyState.levelSpec.level,
+        streakDays = effectiveStreakDays,
+        isDeveloper = isDeveloperAccount,
+    )
     val levelSpec = journeyState.levelSpec
     val (periodSeconds, periodSongs) = remember(journeyState, selectedPeriod) {
         journeyState.summaryForPeriod(selectedPeriod)
@@ -651,7 +662,7 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // =========================================================================
-            // 1. TOP BAR: Waveform Icon + "Profil" | Quick Tools, Settings (⚙) & Share (🔗)
+            // 1. TOP BAR: Waveform Icon + "Profil" | Quick Tools & Settings
             // =========================================================================
             // Header lama (top bar, identitas, kartu aktivitas) digantikan bagian "Kamu" di atas
             item(key = "profile_top_bar") {
@@ -717,24 +728,6 @@ fun ProfileScreen(
                             ProfileGearIcon(modifier = Modifier.size(20.dp))
                         }
 
-                        // Share button (🔗) — opens detailed Canvas Image Share & Download dialog
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(palette.iconCircleBg, CircleShape)
-                                .border(0.75.dp, palette.borderSubtle, CircleShape)
-                                .clickable { showShareCanvasDialog = true }
-                                .testTag("profile_share_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.share),
-                                contentDescription = com.antidop.music.utils.AppLocaleManager.localized("Share Profile Stats Image", "Bagikan Gambar Statistik Profil"),
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                     }
                 }
             }
@@ -946,6 +939,15 @@ fun ProfileScreen(
                                     }
                                 }
 
+                                // Border profil animasi (dekorasi mengelilingi foto, meluap keluar lingkaran)
+                                ProfileBorderDecoration(
+                                    borderId = effectiveBorder.id,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(124.dp)
+                                        .testTag("profile_border_decoration"),
+                                )
+
                                 // Pencil Edit Button at bottom-right of avatar
                                 Box(
                                     modifier = Modifier
@@ -1013,6 +1015,11 @@ fun ProfileScreen(
                                         fontSize = 10.sp,
                                         color = headerTextPrimary.copy(alpha = 0.65f)
                                     )
+                                }
+
+                                if (isDeveloperAccount) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    DeveloperLabel(modifier = Modifier.testTag("profile_developer_label"))
                                 }
 
                                 Spacer(modifier = Modifier.height(5.dp))
@@ -1087,6 +1094,61 @@ fun ProfileScreen(
             // =========================================================================
             // 3. LEVEL PENDENGAR CARD (Hexagonal Winged Headphone Emblem + XP Bar)
             // =========================================================================
+            item(key = "profile_border_card") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(cardBgBrush, RoundedCornerShape(20.dp))
+                        .border(1.dp, cardBorderBrush, RoundedCornerShape(20.dp))
+                        .clickable { showBorderPicker = true }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("profile_border_card"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ProfileBorderPreview(def = effectiveBorder, size = 62.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = com.antidop.music.utils.AppLocaleManager.localized("Profile Border", "Border Profil"),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (isDeveloperAccount && effectiveBorder.developerOnly) {
+                                "${effectiveBorder.name} • Developer"
+                            } else {
+                                "${effectiveBorder.name} • ${effectiveBorder.requirementLabel()}"
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(effectiveBorder.accent.copy(alpha = 0.16f))
+                            .border(1.dp, effectiveBorder.accent.copy(alpha = 0.55f), RoundedCornerShape(50))
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = com.antidop.music.utils.AppLocaleManager.localized("Change", "Ganti"),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             item(key = "profile_kamu_section") {
                 ProfileKamuSection(
                     navController = navController,
@@ -1979,20 +2041,18 @@ fun ProfileScreen(
     // MODALS & INTERACTIVE SHEETS FOR ALL SYSTEMS
     // =========================================================================
 
-    if (showShareCanvasDialog) {
-        ProfileShareCanvasDialog(
-            data = ProfileShareCanvasData(
-                displayName = displayName,
-                displayHandle = displayHandle,
-                bio = localBio,
-                avatarUri = displayAvatarUri,
-                bannerUri = localBannerUri,
-                bannerIsVideo = localBannerIsVideo,
-                streakState = streakState,
-                journeyState = journeyState,
-                topSongs = mergedTopSongs,
-            ),
-            onDismiss = { showShareCanvasDialog = false }
+    if (showBorderPicker) {
+        ProfileBorderPickerDialog(
+            selectedId = effectiveBorder.id,
+            level = journeyState.levelSpec.level,
+            streakDays = effectiveStreakDays,
+            isDeveloper = isDeveloperAccount,
+            onSelect = { borderId ->
+                selectedBorderId = borderId
+                ProfileBorderStore.set(context, borderId)
+                showBorderPicker = false
+            },
+            onDismiss = { showBorderPicker = false }
         )
     }
 

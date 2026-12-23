@@ -4,11 +4,15 @@
 
 package com.antidop.music.ui.screens.settings
 
+import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -16,13 +20,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +33,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
@@ -50,7 +53,6 @@ import com.antidop.music.constants.MaxImageCacheSizeKey
 import com.antidop.music.constants.MaxSongCacheSizeKey
 import com.antidop.music.extensions.tryOrNull
 import com.antidop.music.ui.component.ActionPromptDialog
-import com.antidop.music.ui.component.IconButton
 import com.antidop.music.ui.component.Material3SettingsItem
 import com.antidop.music.ui.utils.backToMain
 import com.antidop.music.ui.utils.formatFileSize
@@ -59,6 +61,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalCoilApi::class, ExperimentalMaterial3Api::class, DelicateCoilApi::class)
@@ -68,9 +72,10 @@ fun StorageSettings(
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
     val context = LocalContext.current
-    val imageDiskCache = context.imageLoader.diskCache ?: return
-    val playerCache = LocalPlayerConnection.current?.service?.playerCache ?: return
-    val downloadCache = LocalPlayerConnection.current?.service?.downloadCache ?: return
+    // Service dibaca segar; dulu halaman langsung kosong (return) bila cache
+    // belum terhubung, dan referensi cache lama dipakai terus untuk menghapus.
+    val service = LocalPlayerConnection.current?.service
+    val currentService by rememberUpdatedState(service)
 
     val coroutineScope = rememberCoroutineScope()
     val songCacheString = stringResource(R.string.song_cache).lowercase()
@@ -87,72 +92,89 @@ fun StorageSettings(
     var clearDownloads by remember { mutableStateOf(false) }
     var clearCacheDialog by remember { mutableStateOf(false) }
     var clearImageCacheDialog by remember { mutableStateOf(false) }
+    var clearingLabel by remember { mutableStateOf<String?>(null) }
 
     // State for the confirmation dialog
     var showCacheWarningDialog by remember { mutableStateOf(false) }
     var cacheType by remember { mutableStateOf("") }
-    var cacheUsage by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var cacheUsage by remember { mutableLongStateOf(0L) }
     var onConfirmAction by remember { mutableStateOf<() -> Unit>({}) }
 
-
-    var imageCacheSize by remember {
-        androidx.compose.runtime.mutableLongStateOf(imageDiskCache.size)
-    }
-    var playerCacheSize by remember {
-        androidx.compose.runtime.mutableLongStateOf(tryOrNull { playerCache.cacheSpace } ?: 0)
-    }
-    var downloadCacheSize by remember {
-        mutableLongStateOf(tryOrNull { downloadCache.cacheSpace } ?: 0)
-    }
+    var imageCacheSize by remember { mutableLongStateOf(0L) }
+    var playerCacheSize by remember { mutableLongStateOf(0L) }
+    var downloadCacheSize by remember { mutableLongStateOf(0L) }
     val imageCacheProgress by animateFloatAsState(
-        targetValue = (imageCacheSize.toFloat() / (maxImageCacheSize * 1024 * 1024L)).coerceIn(
-            0f,
-            1f
-        ),
+        targetValue = if (maxImageCacheSize > 0) {
+            (imageCacheSize.toFloat() / (maxImageCacheSize * 1024 * 1024L)).coerceIn(0f, 1f)
+        } else {
+            0f
+        },
         label = "imageCacheProgress",
     )
     val playerCacheProgress by animateFloatAsState(
-        targetValue = (playerCacheSize.toFloat() / (maxSongCacheSize * 1024 * 1024L)).coerceIn(
-            0f,
-            1f
-        ),
+        targetValue = if (maxSongCacheSize > 0) {
+            (playerCacheSize.toFloat() / (maxSongCacheSize * 1024 * 1024L)).coerceIn(0f, 1f)
+        } else {
+            0f
+        },
         label = "playerCacheProgress",
     )
 
-    LaunchedEffect(maxImageCacheSize) {
-        SingletonImageLoader.reset()
-        if (maxImageCacheSize == 0) {
-            coroutineScope.launch(Dispatchers.IO) {
-                imageDiskCache.clear()
-            }
+    suspend fun refreshSizes() {
+        val sizes = withContext(Dispatchers.IO) {
+            val svc = currentService
+            longArrayOf(
+                tryOrNull { context.imageLoader.diskCache?.size } ?: 0L,
+                tryOrNull { svc?.playerCache?.cacheSpace } ?: 0L,
+                tryOrNull { svc?.downloadCache?.cacheSpace } ?: 0L,
+            )
         }
+        imageCacheSize = sizes[0]
+        playerCacheSize = sizes[1]
+        downloadCacheSize = sizes[2]
     }
-    LaunchedEffect(maxSongCacheSize) {
-        if (maxSongCacheSize == 0) {
-            coroutineScope.launch(Dispatchers.IO) {
-                playerCache.keys.forEach { key ->
-                    playerCache.removeResource(key)
-                }
-            }
+
+    fun runClear(label: String, action: suspend () -> CacheClearResult) {
+        if (clearingLabel != null) return
+        clearingLabel = label
+        coroutineScope.launch {
+            val result = runCatching { action() }
+                .getOrElse { CacheClearResult(0L, 0L, failures = 1) }
+            refreshSizes()
+            Toast.makeText(
+                context,
+                cacheClearMessage(label, result),
+                Toast.LENGTH_LONG,
+            ).show()
+            clearingLabel = null
         }
     }
 
-    LaunchedEffect(imageDiskCache) {
-        while (isActive) {
-            delay(500)
-            imageCacheSize = imageDiskCache.size
+    // Terapkan batas baru hanya saat nilainya berubah (bukan saat halaman dibuka).
+    var previousMaxImage by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(maxImageCacheSize) {
+        val previous = previousMaxImage
+        previousMaxImage = maxImageCacheSize
+        if (previous != null && previous != maxImageCacheSize) {
+            SingletonImageLoader.reset()
+            if (maxImageCacheSize == 0) {
+                runClear("Cache gambar") { clearImageCache(context) }
+            }
         }
     }
-    LaunchedEffect(playerCache) {
-        while (isActive) {
-            delay(500)
-            playerCacheSize = tryOrNull { playerCache.cacheSpace } ?: 0
+    var previousMaxSong by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(maxSongCacheSize) {
+        val previous = previousMaxSong
+        previousMaxSong = maxSongCacheSize
+        if (previous != null && previous != maxSongCacheSize && maxSongCacheSize == 0) {
+            runClear("Cache lagu") { clearSongCache(currentService) }
         }
     }
-    LaunchedEffect(downloadCache) {
+
+    LaunchedEffect(Unit) {
         while (isActive) {
-            delay(500)
-            downloadCacheSize = tryOrNull { downloadCache.cacheSpace } ?: 0
+            refreshSizes()
+            delay(700)
         }
     }
 
@@ -161,12 +183,8 @@ fun StorageSettings(
             title = stringResource(R.string.clear_all_downloads),
             onDismiss = { clearDownloads = false },
             onConfirm = {
-                coroutineScope.launch(Dispatchers.IO) {
-                    downloadCache.keys.forEach { key ->
-                        downloadCache.removeResource(key)
-                    }
-                }
                 clearDownloads = false
+                runClear("Unduhan") { clearAllDownloads(context, currentService) }
             },
             onCancel = { clearDownloads = false },
             content = {
@@ -179,12 +197,8 @@ fun StorageSettings(
             title = stringResource(R.string.clear_song_cache),
             onDismiss = { clearCacheDialog = false },
             onConfirm = {
-                coroutineScope.launch(Dispatchers.IO) {
-                    playerCache.keys.forEach { key ->
-                        playerCache.removeResource(key)
-                    }
-                }
                 clearCacheDialog = false
+                runClear("Cache lagu") { clearSongCache(currentService) }
             },
             onCancel = { clearCacheDialog = false },
             content = {
@@ -197,11 +211,8 @@ fun StorageSettings(
             title = stringResource(R.string.clear_image_cache),
             onDismiss = { clearImageCacheDialog = false },
             onConfirm = {
-                coroutineScope.launch(Dispatchers.IO) {
-                    imageDiskCache.clear()
-                    com.antidop.music.canvas.CanvasArtRepository.clearCache(context)
-                }
                 clearImageCacheDialog = false
+                runClear("Cache gambar") { clearImageCache(context) }
             },
             onCancel = { clearImageCacheDialog = false },
             content = {
@@ -246,22 +257,30 @@ fun StorageSettings(
     }
 
     Column(
-        Modifier
+        modifier = Modifier
+            .fillMaxSize()
+            .background(settingsBackgroundColor())
             .windowInsetsPadding(
                 LocalPlayerAwareWindowInsets.current.only(
                     WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
                 )
             )
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
     ) {
-        Spacer(
-            Modifier.windowInsetsPadding(
-                LocalPlayerAwareWindowInsets.current.only(
-                    WindowInsetsSides.Top
-                )
-            )
+        // Header tetap di atas area scroll dengan latar solid: konten yang
+        // di-scroll tidak lagi menimpa judul/tombol kembali.
+        SettingsHeader(
+            title = stringResource(R.string.storage),
+            onBack = { navController.navigateUp() },
+            onLongClickBack = { navController.backToMain() },
         )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+        ) {
             SettingsGroup(
                 title = stringResource(R.string.storage),
                 items = listOf(
@@ -274,10 +293,14 @@ fun StorageSettings(
                     ),
                     Material3SettingsItem(
                         icon = painterResource(R.drawable.clear_all),
-                        title = { Text(stringResource(R.string.clear_all_downloads)) },
-                        onClick = {
-                            clearDownloads = true
-                        }
+                        title = {
+                            Text(
+                                if (clearingLabel == "Unduhan") "Menghapus unduhan…"
+                                else stringResource(R.string.clear_all_downloads)
+                            )
+                        },
+                        enabled = clearingLabel == null,
+                        onClick = { clearDownloads = true }
                     )
                 )
             )
@@ -300,7 +323,17 @@ fun StorageSettings(
                                     }
                                 )
                                 Slider(
-                                    value = songCacheValues.indexOf(maxSongCacheSize).toFloat(),
+                                    // Batas bisa diatur dari halaman Data (kelipatan
+                                    // 512) sehingga tidak selalu ada di daftar ini;
+                                    // tampilkan posisi terdekat, bukan "Mati".
+                                    value = if (maxSongCacheSize == -1) {
+                                        (songCacheValues.size - 1).toFloat()
+                                    } else {
+                                        songCacheValues.indices
+                                            .filter { songCacheValues[it] >= 0 }
+                                            .minByOrNull { abs(songCacheValues[it] - maxSongCacheSize) }
+                                            ?.toFloat() ?: 0f
+                                    },
                                     onValueChange = {
                                         val newValue = songCacheValues[it.roundToInt()]
                                         val newLimitInBytes = if (newValue == -1) {
@@ -326,7 +359,7 @@ fun StorageSettings(
                                     modifier = Modifier.fillMaxWidth(),
                                     strokeCap = StrokeCap.Round
                                 )
-                                Spacer(modifier = Modifier.padding(2.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = if (maxSongCacheSize == -1) {
                                         formatFileSize(playerCacheSize)
@@ -344,10 +377,14 @@ fun StorageSettings(
                     ),
                     Material3SettingsItem(
                         icon = painterResource(R.drawable.clear_all),
-                        title = { Text(stringResource(R.string.clear_song_cache)) },
-                        onClick = {
-                            clearCacheDialog = true
-                        }
+                        title = {
+                            Text(
+                                if (clearingLabel == "Cache lagu") "Membersihkan cache lagu…"
+                                else stringResource(R.string.clear_song_cache)
+                            )
+                        },
+                        enabled = clearingLabel == null,
+                        onClick = { clearCacheDialog = true }
                     )
                 )
             )
@@ -369,7 +406,9 @@ fun StorageSettings(
                                     }
                                 )
                                 Slider(
-                                    value = imageCacheValues.indexOf(maxImageCacheSize).toFloat(),
+                                    value = imageCacheValues.indices
+                                        .minByOrNull { abs(imageCacheValues[it] - maxImageCacheSize) }
+                                        ?.toFloat() ?: 0f,
                                     onValueChange = {
                                         val newValue = imageCacheValues[it.roundToInt()]
                                         val newLimitInBytes = newValue * 1024 * 1024L
@@ -391,7 +430,7 @@ fun StorageSettings(
                                     modifier = Modifier.fillMaxWidth(),
                                     strokeCap = StrokeCap.Round
                                 )
-                                Spacer(modifier = Modifier.padding(2.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "${formatFileSize(imageCacheSize)} / ${
                                         formatFileSize(
@@ -405,14 +444,19 @@ fun StorageSettings(
                     ),
                     Material3SettingsItem(
                         icon = painterResource(R.drawable.clear_all),
-                        title = { Text(stringResource(R.string.clear_image_cache)) },
-                        onClick = {
-                            clearImageCacheDialog = true
-                        }
+                        title = {
+                            Text(
+                                if (clearingLabel == "Cache gambar") "Membersihkan cache gambar…"
+                                else stringResource(R.string.clear_image_cache)
+                            )
+                        },
+                        enabled = clearingLabel == null,
+                        onClick = { clearImageCacheDialog = true }
                     )
                 )
             )
-    }
 
-    SettingsHeader(title = stringResource(R.string.storage), onBack = { navController.navigateUp() }, onLongClickBack = { navController.backToMain() })
+            Spacer(modifier = Modifier.height(32.dp))
+        }
+    }
 }

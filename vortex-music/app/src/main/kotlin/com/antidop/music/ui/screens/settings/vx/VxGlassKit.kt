@@ -8,7 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +34,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,7 +66,11 @@ fun Modifier.vxGlassCard(radius: Int = 24): Modifier {
         .border(0.8.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.04f))), shape)
 }
 
-/** Halaman pengaturan Editorial Obsidian: latar #050507, tombol kembali kaca, judul editorial. */
+/**
+ * Halaman pengaturan Editorial Obsidian: latar #050507, header tetap bersolid
+ * di atas daftar (judul tidak lagi tertimpa tombol kembali saat scroll), dan
+ * padding bawah besar agar konten tidak tertutup miniplayer.
+ */
 @Composable
 fun VxPage(
     title: String,
@@ -75,38 +78,47 @@ fun VxPage(
     onBack: () -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().background(VxObsidian)) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 120.dp, bottom = 230.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    Column(Modifier.fillMaxSize().background(VxObsidian)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(VxObsidian)
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            item {
-                Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(R.drawable.arrow_back), "Kembali", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                )
+                if (subtitle != null) {
                     Text(
-                        text = title,
-                        color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold
+                        subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 13.sp,
+                        maxLines = 1,
                     )
-                    if (subtitle != null) {
-                        Text(subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 14.sp)
-                    }
                 }
             }
-            content()
         }
-        Box(
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(start = 16.dp, top = 12.dp)
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.10f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                .clickable(onClick = onBack),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(painterResource(R.drawable.arrow_back), "Kembali", tint = Color.White, modifier = Modifier.size(22.dp))
-        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 210.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
     }
 }
 
@@ -213,35 +225,94 @@ fun VxNavRow(title: String, desc: String? = null, onClick: () -> Unit) {
     }
 }
 
-/** Tombol hapus "tahan": isi merah penuh dalam [holdMillis] baru mengeksekusi; lepas = batal (spring balik). */
+/**
+ * Tombol hapus "tahan": isi merah penuh dalam [holdMillis] baru mengeksekusi;
+ * lepas/geser sebelum penuh = batal.
+ *
+ * Gesture ditulis manual dengan awaitPointerEventScope, BUKAN
+ * detectTapGestures(onPress): pada implementasi lama sesi tekan dibatalkan
+ * saat melewati long-press timeout, sehingga tryAwaitRelease() kembali
+ * sebelum animasi tahan selesai, job animasi ikut dibatalkan, dan
+ * onConfirmed tidak pernah terpanggil (ukuran cache tidak pernah berkurang,
+ * tanpa umpan balik apa pun). Callback juga dibaca lewat rememberUpdatedState
+ * agar tidak mengunci lambda komposisi pertama (mis. service yang saat itu
+ * masih null karena pemutar belum terhubung).
+ */
 @Composable
-fun VxHoldToDeleteButton(label: String, holdMillis: Int = 1300, modifier: Modifier = Modifier, onConfirmed: () -> Unit) {
+fun VxHoldToDeleteButton(
+    label: String,
+    holdMillis: Int = 1300,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onReleasedEarly: (() -> Unit)? = null,
+    onConfirmed: () -> Unit,
+) {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    var done by remember { mutableStateOf(false) }
+    val currentOnConfirmed by androidx.compose.runtime.rememberUpdatedState(onConfirmed)
+    val currentOnReleasedEarly by androidx.compose.runtime.rememberUpdatedState(onReleasedEarly)
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier.fillMaxWidth().height(52.dp).clip(shape)
-            .background(Color(0xFF2A1013).copy(alpha = 0.9f))
-            .border(0.8.dp, Color(0xFFFF5A67).copy(alpha = 0.55f), shape)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        done = false
-                        val job = scope.launch {
-                            progress.animateTo(1f, tween(holdMillis, easing = androidx.compose.animation.core.LinearEasing))
-                            done = true
-                            onConfirmed()
-                            delay(250)
-                            progress.snapTo(0f)
+            .background(Color(0xFF2A1013).copy(alpha = if (enabled) 0.9f else 0.45f))
+            .border(0.8.dp, Color(0xFFFF5A67).copy(alpha = if (enabled) 0.55f else 0.25f), shape)
+            .pointerInput(enabled, holdMillis) {
+                if (!enabled) return@pointerInput
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startUptime = down.uptimeMillis
+                        val startPosition = down.position
+                        var completed = false
+                        var movedTooFar = false
+                        val fillJob = scope.launch {
+                            progress.animateTo(
+                                1f,
+                                tween(holdMillis, easing = androidx.compose.animation.core.LinearEasing),
+                            )
                         }
-                        tryAwaitRelease()
-                        if (!done) {
-                            job.cancel()
-                            scope.launch { progress.animateTo(0f, spring(0.45f, Spring.StiffnessMedium)) }
+                        while (true) {
+                            val event = kotlinx.coroutines.withTimeoutOrNull(50L) {
+                                awaitPointerEvent()
+                            }
+                            val change = event?.changes?.firstOrNull { it.id == down.id }
+                            if (change != null) {
+                                if (!change.pressed) break
+                                if ((change.position - startPosition).getDistance() >
+                                    viewConfiguration.touchSlop * 2f
+                                ) {
+                                    movedTooFar = true
+                                    break
+                                }
+                                change.consume()
+                            }
+                            if (android.os.SystemClock.uptimeMillis() - startUptime >= holdMillis) {
+                                completed = true
+                                break
+                            }
+                        }
+                        fillJob.cancel()
+                        if (completed) {
+                            progress.snapTo(1f)
+                            currentOnConfirmed()
+                            scope.launch {
+                                delay(350)
+                                progress.animateTo(0f, tween(220))
+                            }
+                            // Tunggu jari diangkat agar tidak langsung terpicu lagi.
+                            var stillPressed = true
+                            while (stillPressed) {
+                                val event = awaitPointerEvent()
+                                stillPressed = event.changes.any { it.pressed }
+                            }
+                        } else {
+                            if (!movedTooFar) currentOnReleasedEarly?.invoke()
+                            scope.launch {
+                                progress.animateTo(0f, spring(0.45f, Spring.StiffnessMedium))
+                            }
                         }
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -252,8 +323,13 @@ fun VxHoldToDeleteButton(label: String, holdMillis: Int = 1300, modifier: Modifi
             }.background(Color(0xFFE5383B).copy(alpha = 0.85f))
         )
         Text(
-            text = if (progress.value > 0.02f && progress.value < 1f) "Tahan terus\u2026" else label,
-            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold
+            text = when {
+                !enabled -> label
+                progress.value > 0.02f && progress.value < 1f -> "Tahan terus\u2026"
+                else -> label
+            },
+            color = Color.White.copy(alpha = if (enabled) 1f else 0.55f),
+            fontSize = 15.sp, fontWeight = FontWeight.Bold
         )
     }
 }
