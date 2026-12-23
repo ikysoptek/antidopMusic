@@ -487,6 +487,10 @@ fun TemplateWebScreen(navController: NavController, startUrl: String, isTab: Boo
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     addJavascriptInterface(TemplateWebBridge(ctx.applicationContext), "AntidopBridge")
 
+                    // UA browser biasa: tanpa penanda WebView, supaya pratinjau editor mau berjalan
+                    settings.userAgentString = settings.userAgentString
+                        .replace("; wv", "")
+                        .replace("Version/4.0 ", "")
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val u = request.url
