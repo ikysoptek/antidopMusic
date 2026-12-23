@@ -49,3 +49,17 @@ gradle.buildFinished {
         depth++
     }
 }
+
+// Tangkap pesan error compiler Kotlin (baris "e: ...") sebagai annotation.
+gradle.beforeProject {
+    val capture = org.gradle.api.logging.StandardOutputListener { message ->
+        message.toString().lines().forEach { line ->
+            val t = line.trim()
+            if (t.startsWith("e: ") && !t.startsWith("::")) {
+                println("::error::" + t.replace("%", "%25"))
+            }
+        }
+    }
+    logging.addStandardOutputListener(capture)
+    logging.addStandardErrorListener(capture)
+}
