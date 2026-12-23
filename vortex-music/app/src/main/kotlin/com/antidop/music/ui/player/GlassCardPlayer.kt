@@ -13,6 +13,18 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -20,6 +32,8 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -106,39 +120,42 @@ fun GlassCardPlayer() {
             model = source, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
                 .graphicsLayer {
-                    scaleX = 1.15f
-                    scaleY = 1.15f
+                    scaleX = 1.3f
+                    scaleY = 1.3f
                     translationX = -tilt.first * size.width * 0.06f
                     translationY = tilt.second * size.height * 0.06f
                 }
-                .then(if (customBg == null) Modifier.blur(if (glassy) 18.dp else 50.dp) else Modifier)
+                .then(if (customBg == null) Modifier.blur(if (glassy) 64.dp else 50.dp) else Modifier.blur(10.dp))
         )
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    listOf(tint.copy(alpha = 0.35f), Color.Transparent, Color.Black.copy(alpha = 0.35f))
+                    listOf(tint.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.42f))
                 )
             )
         )
-        Row(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            val shape = RoundedCornerShape(30.dp)
+        Row(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 22.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {
+            val shape = RoundedCornerShape(26.dp)
             Column(
-                Modifier.width(if (glassy) 250.dp else 210.dp).fillMaxHeight()
+                Modifier.width(if (glassy) 196.dp else 210.dp).then(if (glassy) Modifier.fillMaxHeight(0.94f) else Modifier.fillMaxHeight())
                     .then(
                         if (glassy) Modifier.shadow(18.dp, shape, clip = false).clip(shape)
-                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), glass, glass)))
-                            .border(1.5.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.8f), Color.White.copy(alpha = 0.1f), rim)), shape)
+                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f), glass)))
+                            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.18f), rim)), shape)
                         else Modifier
                     )
-                    .padding(14.dp),
+                    .padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
+                if (glassy) Spacer(Modifier.weight(1f))
                 if (glassy)
                 AsyncImage(
                     model = meta?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.weight(1f).aspectRatio(1f, matchHeightConstraintsFirst = true)
-                        .clip(RoundedCornerShape(20.dp))
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                        .shadow(14.dp, RoundedCornerShape(18.dp), clip = false)
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -146,9 +163,10 @@ fun GlassCardPlayer() {
                         Text(meta?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(meta?.artists?.joinToString { it.name }.orEmpty(), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1)
                     }
-                    Text(
-                        if (song?.song?.liked == true) "♥" else "♡", color = Color.White, fontSize = 24.sp,
-                        modifier = Modifier.clickable { connection.service.toggleLike() }.padding(4.dp)
+                    Icon(
+                        if (song?.song?.liked == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "Suka", tint = Color.White,
+                        modifier = Modifier.size(22.dp).clickable { connection.service.toggleLike() }.padding(2.dp)
                     )
                 }
                 LinearProgressIndicator(
@@ -157,10 +175,24 @@ fun GlassCardPlayer() {
                     color = Color.White, trackColor = rim
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    GlassButton("⏮") { connection.seekToPrevious() }
-                    GlassButton(if (playing) "⏸" else "▶") { connection.togglePlayPause() }
-                    GlassButton("⏭") { connection.seekToNext() }
+                    GlassButton(Icons.Rounded.SkipPrevious, "Sebelumnya") { connection.seekToPrevious() }
+                    Box(
+                        Modifier.size(46.dp).shadow(10.dp, RoundedCornerShape(50), clip = false)
+                            .clip(RoundedCornerShape(50))
+                            .background(Brush.verticalGradient(listOf(Color(0xFFFFB020), Color(0xFFF57C00))))
+                            .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(50))
+                            .clickable { connection.togglePlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "Jeda" else "Putar",
+                            tint = Color.White, modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    GlassButton(Icons.Rounded.SkipNext, "Berikutnya") { connection.seekToNext() }
                 }
+                if (glassy) Spacer(Modifier.weight(1f))
             }
             // mode klasik: cover besar di tengah
             if (!glassy) AsyncImage(
@@ -190,19 +222,24 @@ fun GlassCardPlayer() {
                     if (tab == 0) {
                         itemsIndexed(lines) { i, line ->
                             Text(
-                                line.text, fontSize = if (i == active) 24.sp else 18.sp, fontWeight = FontWeight.ExtraBold,
-                                color = Color.White.copy(alpha = if (i == active) 1f else 0.45f),
+                                line.text, fontSize = if (i == active) 27.sp else 19.sp, lineHeight = if (i == active) 34.sp else 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 10f)),
+                                color = Color.White.copy(alpha = if (i == active) 1f else 0.42f),
                                 modifier = Modifier.fillMaxWidth().clickable { connection.player.seekTo(line.time) }
-                                    .padding(vertical = 7.dp)
+                                    .padding(vertical = 8.dp)
                             )
                         }
                     } else {
                         items(queue.drop(currentIndex + 1)) { window ->
                             val item = window.mediaItem.mediaMetadata
                             Row(
-                                Modifier.fillMaxWidth()
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
                                     .clickable { connection.player.seekToDefaultPosition(window.firstPeriodIndex) }
-                                    .padding(vertical = 5.dp),
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AsyncImage(model = item.artworkUri, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)))
@@ -214,26 +251,26 @@ fun GlassCardPlayer() {
                         }
                     }
                 }
-                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassRound("\u263E") {
+                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GlassRound(Icons.Rounded.Bedtime, "Timer tidur") {
                         connection.service.sleepTimer.start(30)
                         android.widget.Toast.makeText(context, "Timer tidur 30 menit", android.widget.Toast.LENGTH_SHORT).show()
                     }
-                    GlassRound("\uD83C\uDFA7") {
+                    GlassRound(Icons.Rounded.Headphones, "Volume") {
                         runCatching { context.startActivity(Intent("android.settings.panel.action.VOLUME")) }
                     }
-                    GlassRound("\u2934") {
+                    GlassRound(Icons.Rounded.Share, "Bagikan") {
                         val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${meta?.id}")
                         context.startActivity(Intent.createChooser(send, "Bagikan"))
                     }
-                    GlassRound("\u2630") { tab = 1 }
-                    GlassRound("\u25A3") { picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                    if (customBg != null) GlassRound("\u21BA") {
+                    GlassRound(Icons.Rounded.QueueMusic, "Antrean") { tab = 1 }
+                    GlassChip("Ganti foto") { picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    if (customBg != null) GlassRound(Icons.Rounded.Refresh, "Reset latar") {
                         customBg = null
                         prefs.edit().remove("bg").apply()
                     }
-                    GlassRound(if (motion) "3D" else "2D") {
+                    GlassChip(if (motion) "Gerak: nyala" else "Gerak: mati") {
                         motion = !motion
                         prefs.edit().putBoolean("motion", motion).apply()
                     }
@@ -244,8 +281,11 @@ fun GlassCardPlayer() {
 }
 
 @Composable
-private fun GlassButton(label: String, onClick: () -> Unit) {
-    Text(label, color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable(onClick = onClick).padding(10.dp))
+private fun GlassButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Icon(
+        icon, contentDescription = label, tint = Color.White,
+        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(50)).clickable(onClick = onClick).padding(5.dp)
+    )
 }
 
 @Composable
@@ -258,14 +298,14 @@ private fun GlassChip(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun GlassRound(label: String, onClick: () -> Unit) {
+private fun GlassRound(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Box(
         Modifier.size(42.dp).clip(RoundedCornerShape(50))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f))))
-            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))))
+            .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(50))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+    ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp)) }
 }
 
 /** Status disimpan global supaya tidak hilang saat layar diputar. */
