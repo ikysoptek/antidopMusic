@@ -312,6 +312,7 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
+            SettingsSearch(navController)
 
             when (selectedTab) {
                 SettingsTab.GENERAL -> {
