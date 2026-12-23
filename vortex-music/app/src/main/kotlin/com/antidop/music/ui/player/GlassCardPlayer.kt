@@ -205,3 +205,36 @@ private fun GlassChip(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp)
     )
 }
+
+/** Status buka/tutup disimpan global supaya tidak hilang saat layar diputar. */
+object GlassCardMode {
+    var open by mutableStateOf(false)
+}
+
+@Composable
+fun GlassCardHost() {
+    if (!GlassCardMode.open) return
+    var ctx: Context = LocalContext.current
+    while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext
+    val activity = ctx as? android.app.Activity
+    LaunchedEffect(Unit) {
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+    val close = {
+        GlassCardMode.open = false
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = close,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false, decorFitsSystemWindows = false
+        )
+    ) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            GlassCardPlayer()
+            Box(Modifier.align(Alignment.TopStart).systemBarsPadding().padding(4.dp)) {
+                GlassChip("✕", close)
+            }
+        }
+    }
+}

@@ -235,6 +235,7 @@ fun BottomSheetPlayer(
     val bottomSheetPageState = LocalBottomSheetPageState.current
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
+    GlassCardHost()
 
     val useNewPlayerDesign by rememberPreference(UseNewPlayerDesignKey, true)
     val hidePlayerThumbnail by rememberPreference(HidePlayerThumbnailKey, false)
@@ -2306,6 +2307,16 @@ fun BottomSheetPlayer(
                                         color = if (isLyricsTabSelected) selectedTabFgColor else unselectedTabFgColor
                                     )
                                 }
+                                Text(
+                                    text = "Kartu Kaca",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = unselectedTabFgColor,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { GlassCardMode.open = true }
+                                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                                )
                             }
 
                             Spacer(modifier = Modifier.height(6.dp))
