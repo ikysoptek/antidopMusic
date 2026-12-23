@@ -40,12 +40,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -53,11 +58,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -77,6 +87,7 @@ import com.antidop.music.LocalDownloadUtil
 import com.antidop.music.LocalPlayerConnection
 import com.antidop.music.R
 import com.antidop.music.extensions.toMediaItem
+import com.antidop.music.lyrics.LyricsEntry
 import com.antidop.music.lyrics.LyricsUtils
 import com.antidop.music.models.MediaMetadata
 import com.antidop.music.playback.ExoDownloadService
@@ -85,6 +96,7 @@ import com.antidop.music.constants.AudioStyleMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Permukaan Liquid Glass: kaca gelap translucent + highlight atas + border tipis. */
@@ -220,7 +232,184 @@ fun PlayerAudioVideoPill(
     }
 }
 
-/** Satu baris lirik aktif yang berjalan real-time dengan sorotan kata aktif. */
+// ─────────────────────────────────────────────────────────────────────────────
+// Karaoke per kata (dipakai player Klasik, Kartu Kaca, Ambient, baris aktif).
+//
+// Sumber timing, urut prioritas:
+//  1. Rich-sync: LyricsEntry.words (timestamp per kata/suku kata dari provider).
+//  2. Interpolasi: lirik hanya punya timestamp per baris -> durasi baris
+//     diperkirakan dari panjang teks (dibatasi jarak ke baris berikutnya),
+//     lalu dibagi ke kata-kata berbobot panjang kata (+jeda tanda baca).
+// Render: kata yang sudah lewat terang penuh, kata aktif menyapu per huruf
+// mengikuti progresnya dan sedikit lebih besar, kata berikutnya redup.
+// Posisi dibaca lewat frame clock (withFrameMillis) di dalam composable ini
+// saja, jadi hanya teks baris aktif yang recompose tiap frame — bukan layar.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Satu kata/suku kata karaoke; [text] sudah termasuk spasi sesudahnya bila ada. */
+data class KaraokeWord(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+/** Kompensasi latensi render/audio supaya sorotan terasa tepat dengan suara. */
+const val KARAOKE_LEAD_MS = 100L
+
+/** Kata-kata karaoke untuk satu baris [LyricsEntry] (rich-sync atau interpolasi). */
+fun karaokeWords(line: LyricsEntry, nextStartMs: Long?): List<KaraokeWord> {
+    val rich = line.words.orEmpty().filter { it.text.isNotBlank() }
+    return karaokeWords(
+        text = line.text.trim(),
+        startMs = line.time,
+        endMs = line.endTime,
+        nextStartMs = nextStartMs,
+        rich = rich.map {
+            KaraokeWord(
+                text = it.text + if (it.hasTrailingSpace) " " else "",
+                startMs = (it.startTime * 1000).toLong(),
+                endMs = (it.endTime * 1000).toLong(),
+            )
+        }.takeIf { it.isNotEmpty() },
+    )
+}
+
+/**
+ * Kata-kata karaoke dari teks baris polos. Bila [rich] tersedia timing-nya
+ * dipakai apa adanya (ujung kata direntangkan seperlunya agar tidak ada
+ * celah redup di tengah vokal yang ditahan); bila tidak, timing diinterpolasi.
+ */
+fun karaokeWords(
+    text: String,
+    startMs: Long,
+    endMs: Long,
+    nextStartMs: Long?,
+    rich: List<KaraokeWord>?,
+): List<KaraokeWord> {
+    if (!rich.isNullOrEmpty()) {
+        return rich.mapIndexed { i, w ->
+            val stretchedEnd = when {
+                i < rich.lastIndex ->
+                    maxOf(w.endMs, minOf(rich[i + 1].startMs, w.endMs + 250L))
+                nextStartMs != null && nextStartMs > w.endMs ->
+                    maxOf(w.endMs, minOf(nextStartMs - 80L, w.endMs + 600L))
+                else -> w.endMs + 300L
+            }
+            w.copy(endMs = stretchedEnd.coerceAtLeast(w.startMs + 1L))
+        }
+    }
+    val tokens = text.split(' ').filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return emptyList()
+    // Perkiraan lama baris dinyanyikan: ~82ms per huruf, dibatasi jarak ke
+    // baris berikutnya supaya sorotan tidak merayap saat jeda instrumental
+    // dan tidak melompat saat baris berdekatan.
+    val chars = text.count { !it.isWhitespace() }.coerceAtLeast(1)
+    val estimated = (chars * 82L).coerceIn(1200L, 6800L)
+    val limit = if (nextStartMs != null) (nextStartMs - startMs - 100L).coerceAtLeast(500L) else estimated
+    val span = when {
+        endMs > startMs -> minOf(endMs - startMs + 200L, limit, 7000L)
+        else -> minOf(estimated, limit)
+    }.coerceAtLeast(500L)
+    // Bobot kata: panjang huruf (sub-linear, kata panjang tidak mendominasi)
+    // ditambah jeda napas sesudah tanda baca.
+    val weights = tokens.map { token ->
+        val letters = token.count { it.isLetterOrDigit() }.coerceAtLeast(1)
+        letters.toDouble().pow(0.85) + if (token.last() in ",.;:!?…") 1.4 else 0.0
+    }
+    val totalWeight = weights.sum().coerceAtLeast(0.001)
+    var cursor = startMs.toDouble()
+    return tokens.mapIndexed { i, token ->
+        val dur = span * weights[i] / totalWeight
+        val word = KaraokeWord(
+            text = if (i < tokens.lastIndex) "$token " else token,
+            startMs = cursor.roundToInt().toLong(),
+            endMs = (cursor + dur).roundToInt().toLong().coerceAtLeast(cursor.roundToInt() + 1L),
+        )
+        cursor += dur
+        word
+    }
+}
+
+/** Filter warna latar sampul: saturasi dinaikkan agar blur tidak kusam. */
+fun vividCoverFilter(saturation: Float = 1.28f): ColorFilter =
+    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(saturation) })
+
+/**
+ * Teks baris lirik aktif dengan sorotan karaoke berjalan per kata.
+ * [positionProvider] dibaca tiap frame; hanya composable ini yang recompose.
+ */
+@Composable
+fun KaraokeLyricText(
+    words: List<KaraokeWord>,
+    positionProvider: () -> Long,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 30.sp,
+    lineHeight: TextUnit = 36.sp,
+    fontWeight: FontWeight = FontWeight.ExtraBold,
+    color: Color = Color.White,
+    dimAlpha: Float = 0.36f,
+    textAlign: TextAlign = TextAlign.Start,
+    maxLines: Int = Int.MAX_VALUE,
+    shadow: Shadow? = Shadow(Color.Black.copy(alpha = 0.38f), Offset(0f, 2f), 12f),
+) {
+    var posMs by remember(words) { mutableLongStateOf(positionProvider()) }
+    LaunchedEffect(words) {
+        while (true) {
+            withFrameMillis {
+                val p = positionProvider()
+                if (p != posMs) posMs = p
+            }
+        }
+    }
+    val now = posMs + KARAOKE_LEAD_MS
+    val annotated = remember(words, now, fontSize, color, dimAlpha) {
+        buildAnnotatedString {
+            words.forEach { word ->
+                when {
+                    now >= word.endMs -> withStyle(SpanStyle(color = color)) { append(word.text) }
+                    now <= word.startMs ->
+                        withStyle(SpanStyle(color = color.copy(alpha = dimAlpha))) { append(word.text) }
+                    else -> {
+                        // Kata aktif: sapuan per huruf mengikuti progres kata,
+                        // ukuran sedikit lebih besar agar terasa "menyala".
+                        val frac = ((now - word.startMs).toFloat() /
+                            (word.endMs - word.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                        val body = word.text.trimEnd()
+                        val tail = word.text.substring(body.length)
+                        val sung = (frac * body.length).roundToInt().coerceIn(0, body.length)
+                        val big = SpanStyle(color = color, fontSize = fontSize * 1.05f)
+                        if (sung > 0) withStyle(big) { append(body.substring(0, sung)) }
+                        if (sung < body.length) {
+                            withStyle(
+                                SpanStyle(
+                                    color = color.copy(alpha = dimAlpha + (1f - dimAlpha) * frac * 0.75f),
+                                    fontSize = fontSize * 1.05f,
+                                )
+                            ) { append(body.substring(sung)) }
+                        }
+                        if (tail.isNotEmpty()) withStyle(SpanStyle(color = color)) { append(tail) }
+                    }
+                }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        modifier = modifier,
+        style = TextStyle(
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = fontWeight,
+            letterSpacing = (-0.4).sp,
+            textAlign = textAlign,
+            shadow = shadow,
+        ),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Satu baris lirik aktif yang berjalan real-time dengan sorotan per kata. */
 @Composable
 fun PlayerActiveLyricLine(
     positionProvider: () -> Long,
@@ -236,44 +425,31 @@ fun PlayerActiveLyricLine(
     }
     if (lines.isEmpty()) return
 
+    // Indeks baris cukup diperbarui berkala; sorotan kata memakai frame clock
+    // di dalam KaraokeLyricText lewat positionProvider.
     var pos by remember { mutableLongStateOf(positionProvider()) }
     LaunchedEffect(lines) {
         while (true) {
             pos = positionProvider()
-            delay(120)
+            delay(200)
         }
     }
-    val idx = LyricsUtils.findCurrentLineIndex(lines, pos)
+    val idx = LyricsUtils.findCurrentLineIndex(lines, pos + KARAOKE_LEAD_MS)
     if (idx < 0) return
     val line = lines[idx]
-    val words = line.words
-    val text = androidx.compose.ui.text.buildAnnotatedString {
-        if (!words.isNullOrEmpty()) {
-            val sec = pos / 1000.0
-            words.forEach { w ->
-                val active = sec >= w.startTime
-                pushStyle(
-                    androidx.compose.ui.text.SpanStyle(
-                        color = if (active) Color.White else Color.White.copy(alpha = 0.50f),
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                    )
-                )
-                append(w.text)
-                if (w.hasTrailingSpace) append(" ")
-                pop()
-            }
-        } else {
-            pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontWeight = FontWeight.Bold))
-            append(line.text)
-            pop()
-        }
+    val words = remember(line, idx, lines) {
+        karaokeWords(line, lines.getOrNull(idx + 1)?.time)
     }
-    Text(
-        text = text,
+    KaraokeLyricText(
+        words = words,
+        positionProvider = positionProvider,
+        modifier = modifier,
         fontSize = 15.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.Bold,
+        dimAlpha = 0.45f,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
+        shadow = null,
     )
 }
 

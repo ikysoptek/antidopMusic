@@ -68,13 +68,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -176,12 +172,13 @@ fun AmbientModeOverlay(
                     model = thumbnailUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().blur(46.dp),
+                    colorFilter = vividCoverFilter(1.26f),
+                    modifier = Modifier.fillMaxSize().blur(60.dp),
                 )
             }
             Box(
                 Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.50f), Color.Black.copy(alpha = 0.72f)))
+                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.34f), Color.Black.copy(alpha = 0.58f)))
                 )
             )
 
@@ -229,7 +226,7 @@ fun AmbientModeOverlay(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(timeStr, color = Color.White, fontSize = 78.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(timeStr, color = Color.White, fontSize = 80.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-2).sp)
                     Text(dateStr, color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.weight(1f))
                     AmbientGlassCard(Modifier.fillMaxWidth()) {
@@ -238,7 +235,7 @@ fun AmbientModeOverlay(
                             Spacer(Modifier.height(16.dp))
                             AmbientTitleRow(songTitle, artistName, isLiked, onLike = { playerConnection?.toggleLike() }, center = true)
                             Spacer(Modifier.height(8.dp))
-                            AmbientLyricLine(lines, activeIndex, positionMs, Modifier.fillMaxWidth().height(58.dp))
+                            AmbientLyricLine(lines, activeIndex, { playerConnection?.player?.currentPosition ?: positionMs }, Modifier.fillMaxWidth().height(58.dp))
                             Spacer(Modifier.height(6.dp))
                             seekUi()
                             Spacer(Modifier.height(6.dp))
@@ -271,8 +268,8 @@ fun AmbientModeOverlay(
                                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                timeStr, color = Color.White, fontSize = 52.sp,
-                                fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                                timeStr, color = Color.White, fontSize = 54.sp,
+                                fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp, maxLines = 1,
                             )
                         }
                         Row(
@@ -303,7 +300,7 @@ fun AmbientModeOverlay(
                             ) {
                                 AmbientTitleRow(songTitle, artistName, isLiked, onLike = {}, center = false, showLike = false)
                                 Spacer(Modifier.height(4.dp))
-                                AmbientLyricLine(lines, activeIndex, positionMs, Modifier.fillMaxWidth().height(44.dp), center = false)
+                                AmbientLyricLine(lines, activeIndex, { playerConnection?.player?.currentPosition ?: positionMs }, Modifier.fillMaxWidth().height(44.dp), center = false)
                                 Spacer(Modifier.height(2.dp))
                                 seekUi()
                                 AmbientControls(isPlaying, onPrev, onPlayPause, onNext, compact = true)
@@ -340,8 +337,8 @@ private fun AmbientGlassCard(modifier: Modifier = Modifier, content: @Composable
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Color(0xFF0B1020).copy(alpha = 0.42f))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f))))
+            .background(Color(0xFF0B1020).copy(alpha = 0.34f))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))))
             .border(
                 1.dp,
                 Brush.linearGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.25f))),
@@ -425,12 +422,16 @@ private fun AmbientTitleRow(title: String, artist: String, liked: Boolean, onLik
     }
 }
 
-/** Baris lirik sinkron tepat di bawah judul/artis; kata aktif disorot bila lirik per-kata tersedia. */
+/**
+ * Baris lirik sinkron tepat di bawah judul/artis dengan sorotan karaoke
+ * berjalan per kata ([KaraokeLyricText]): timing rich-sync dipakai bila ada,
+ * selain itu diinterpolasi dari durasi baris berbobot panjang kata.
+ */
 @Composable
 private fun AmbientLyricLine(
     lines: List<LiveLine>,
     activeIndex: Int,
-    positionMs: Long,
+    positionProvider: () -> Long,
     modifier: Modifier = Modifier,
     center: Boolean = true,
 ) {
@@ -452,39 +453,56 @@ private fun AmbientLyricLine(
             ) { idx ->
                 val line = lines.getOrNull(idx)
                 if (line != null) {
-                    val annotated: AnnotatedString = if (idx == activeIndex && line.words.isNotEmpty()) {
-                        // Spasi diambil persis dari teks baris polos (line.text), bukan ditebak per kata,
-                        // supaya suku kata tidak dipisah spasi ("angin" utuh) dan kata tidak dempet.
-                        buildAnnotatedString {
-                            var pos = 0
-                            line.words.forEachIndexed { i, w ->
-                                val t = w.text
-                                var at = line.text.indexOf(t, pos)
-                                if (at < 0) at = line.text.indexOf(t, pos, ignoreCase = true)
-                                if (at >= 0) {
-                                    if (at > pos) append(line.text.substring(pos, at))
-                                    pos = at + t.length
-                                } else if (i > 0) {
-                                    append(' ')
-                                }
-                                val on = w.startMs <= positionMs + 60L
-                                withStyle(SpanStyle(color = if (on) Color.White else Color.White.copy(alpha = 0.45f))) {
-                                    append(t)
-                                }
-                            }
-                        }
-                    } else AnnotatedString(line.text)
-                    Text(
-                        annotated,
-                        color = Color.White,
-                        fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    val words = remember(line, idx, lines) {
+                        ambientKaraokeWords(line, lines.getOrNull(idx + 1)?.startMs)
+                    }
+                    KaraokeLyricText(
+                        words = words,
+                        positionProvider = positionProvider,
+                        fontSize = 18.sp,
+                        lineHeight = 23.sp,
+                        dimAlpha = 0.40f,
                         textAlign = if (center) TextAlign.Center else TextAlign.Start,
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * Kata karaoke untuk satu [LiveLine]. Bila timing per kata tersedia, teks
+ * tiap kata diambil sebagai irisan persis dari teks baris (termasuk spasi
+ * sesudahnya) supaya suku kata tidak terpisah spasi dan kata tidak dempet;
+ * bila tidak, timing diinterpolasi oleh [karaokeWords].
+ */
+private fun ambientKaraokeWords(line: LiveLine, nextStartMs: Long?): List<KaraokeWord> {
+    if (line.words.isEmpty()) {
+        return karaokeWords(line.text, line.startMs, line.endMs, nextStartMs, rich = null)
+    }
+    val starts = IntArray(line.words.size) { -1 }
+    var pos = 0
+    line.words.forEachIndexed { i, w ->
+        var at = line.text.indexOf(w.text, pos)
+        if (at < 0) at = line.text.indexOf(w.text, pos, ignoreCase = true)
+        if (at >= 0) {
+            starts[i] = at
+            pos = at + w.text.length
+        }
+    }
+    val rich = line.words.mapIndexed { i, w ->
+        val text = if (starts[i] >= 0) {
+            val end = (i + 1 until starts.size).firstOrNull { starts[it] >= 0 }
+                ?.let { starts[it] } ?: line.text.length
+            line.text.substring(starts[i], end)
+        } else {
+            w.text + if (i < line.words.lastIndex) " " else ""
+        }
+        KaraokeWord(text = text, startMs = w.startMs, endMs = w.endMs)
+    }
+    return karaokeWords(line.text, line.startMs, line.endMs, nextStartMs, rich = rich)
 }
 
 @Composable
