@@ -315,6 +315,19 @@ fun AppModeSwitcherDialog(
                     },
                 )
 
+                val pineContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "PineDrama",
+                    subtitle = "Drama pendek, episode gratis",
+                    icon = Icons.Rounded.Movie,
+                    selected = false,
+                    accent = Color(0xFFC8A46A),
+                    onClick = {
+                        pineContext.startActivity(android.content.Intent(pineContext, com.antidop.music.PineDramaActivity::class.java))
+                        onDismiss()
+                    },
+                )
+
                 val context = androidx.compose.ui.platform.LocalContext.current
                 ModeChoiceCard(
                     title = AppLocaleManager.localized("HD Video Compressor", "Kompres Video HD"),

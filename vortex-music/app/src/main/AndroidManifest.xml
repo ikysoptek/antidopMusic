@@ -776,6 +776,7 @@
         </receiver>
 
         <activity android:name=".CompressorActivity" android:exported="false" />
+        <activity android:name=".PineDramaActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
     </application>
 
 </manifest>
