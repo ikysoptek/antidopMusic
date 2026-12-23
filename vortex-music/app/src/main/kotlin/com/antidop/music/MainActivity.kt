@@ -1138,7 +1138,7 @@ class MainActivity : ComponentActivity() {
                 }
                 LaunchedEffect(Unit) { applyTargetModeExtra(intent) }
                 DisposableEffect(Unit) {
-                    val modeListener = java.util.function.Consumer<Intent> { applyTargetModeExtra(it) }
+                    val modeListener = androidx.core.util.Consumer<Intent> { applyTargetModeExtra(it) }
                     addOnNewIntentListener(modeListener)
                     onDispose { removeOnNewIntentListener(modeListener) }
                 }
