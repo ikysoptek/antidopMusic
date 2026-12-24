@@ -854,6 +854,22 @@ class MainActivity : ComponentActivity() {
                 // MiniPlayer ikut turun karena seluruh perhitungan posisinya memakai flag ini.
                 val shouldShowNavigationBar = routeShowsNavigationBar
                 val isStoryViewerRoute = currentRoute?.startsWith("story_viewer") == true
+                // Layar fitur Tools: miniplayer disembunyikan supaya tidak menimpa
+                // konten/tombol bawah layar tool (mis. tombol Render Video Koran).
+                // Semua tool dari hub dibuka lewat satu rute "tools/{toolId}"
+                // (termasuk Video Koran); hub-nya sendiri ("tools_tab"/"tools")
+                // tidak ikut, miniplayer tetap tampil di sana. Motion Poster /
+                // Code Video / Motion Studio adalah layar tool berute sendiri.
+                // Musik TIDAK dimatikan: sheet hanya dilipat ke collapsedBound
+                // 0dp (pola yang sama dengan story_viewer), anchor tetap
+                // collapsed, jadi miniplayer muncul lagi begitu keluar dari
+                // layar tool. Jangan pakai dismiss() — onDismiss player
+                // menghentikan & membersihkan lagu.
+                val isToolFeatureRoute = currentRoute?.startsWith("tools/") == true ||
+                    currentRoute == "motion_poster" ||
+                    currentRoute == "code_video" ||
+                    currentRoute == "motion_studio"
+                val hideMiniPlayer = isStoryViewerRoute || isToolFeatureRoute
 
                 val windowSize = configuration.containerDpSize
                 val isLandscape = windowSize.width > windowSize.height
@@ -877,7 +893,7 @@ class MainActivity : ComponentActivity() {
 
                 val playerBottomSheetState = rememberBottomSheetState(
                     dismissedBound = 0.dp,
-                    collapsedBound = if (isStoryViewerRoute) {
+                    collapsedBound = if (hideMiniPlayer) {
                         0.dp
                     } else {
                         bottomInset +
@@ -922,17 +938,35 @@ class MainActivity : ComponentActivity() {
 
                 val playerAwareWindowInsets = remember(
                     bottomInset,
-                    shouldShowNavigationBar,
+                    navPadding,
+                    useNewMiniPlayerDesign,
                     playerBottomSheetState.isDismissed,
                     showRail,
                     currentRoute,
-                    isStoryViewerRoute,
+                    hideMiniPlayer,
                 ) {
-                    var bottom = bottomInset
-                    if (shouldShowNavigationBar && !showRail) {
-                        bottom += NavigationBarHeight
+                    // Samakan persis dengan posisi chrome asli (collapsedBound
+                    // sheet): navPadding sudah memperhitungkan slim/rail/
+                    // route tanpa navbar, dan desain miniplayer baru punya
+                    // MiniPlayerBottomSpacing di atas navbar. Rumus lama
+                    // (NavigationBarHeight + MiniPlayerHeight) kurang 8dp
+                    // spacing itu dan tanpa napas sama sekali, jadi item
+                    // terakhir daftar tidak pernah bisa scroll melewati
+                    // miniplayer — selalu tertimpa di dasar Beranda.
+                    // hideMiniPlayer (story viewer / layar fitur Tools): miniplayer
+                    // tidak tampil, jadi insets bawah tidak menyisakan ruang
+                    // kosong bekasnya — tombol bawah tool (Render Video Koran,
+                    // ToolActionBar) turun sampai bottomInset saja.
+                    val miniVisible = !playerBottomSheetState.isDismissed && !hideMiniPlayer
+                    var bottom = bottomInset + navPadding
+                    if (miniVisible) {
+                        bottom += MiniPlayerHeight +
+                            (if (useNewMiniPlayerDesign) MiniPlayerBottomSpacing else 0.dp)
                     }
-                    if (!playerBottomSheetState.isDismissed && !isStoryViewerRoute) bottom += MiniPlayerHeight
+                    // Napas 12dp di atas chrome tertinggi yang sedang tampil;
+                    // tanpa nav dan tanpa miniplayer tidak ada tambahan,
+                    // jadi tidak muncul ruang kosong saat miniplayer absen.
+                    if (navPadding > 0.dp || miniVisible) bottom += 12.dp
                     val topOffset = if (
                         currentRoute == Screens.Search.route ||
                         currentRoute == Screens.Profile.route ||

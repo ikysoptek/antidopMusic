@@ -153,11 +153,11 @@ import com.antidop.music.streak.StreakTier
 import com.antidop.music.streak.SummaryPeriodFilter
 import com.antidop.music.streak.TopSongStatItem
 import com.antidop.music.ui.component.DynamicIslandSettingsDialog
-import com.antidop.music.ui.component.DeveloperLabel
 import com.antidop.music.ui.component.ProfileBorderDecoration
 import com.antidop.music.ui.component.ProfileBorderPickerSection
 import com.antidop.music.ui.component.ProfileBorderStore
 import com.antidop.music.ui.component.ProfileBorders
+import com.antidop.music.ui.component.profileBorderOverflowSize
 import com.antidop.music.ui.component.SpotifyBrandGreen
 import com.antidop.music.ui.component.SpotifyLogoIcon
 import com.antidop.music.ui.component.StreakDetailModalDialog
@@ -885,24 +885,24 @@ fun ProfileScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Avatar with glowing ring & bottom-right pencil button
+                            // Avatar: footprint layout 102dp, foto 82dp di tengah,
+                            // kanvas border 123dp (1,5x foto) meluap keluar footprint
+                            // ala avatar decoration. JANGAN pakai Modifier.size(123.dp)
+                            // langsung di dalam Box ini: Compose meng-coerce ukuran anak
+                            // ke batas parent, kanvas menyusut dan ring jatuh di dalam
+                            // foto. Luapan 10,5dp ke tiap sisi aman: padding kartu
+                            // 16dp di kiri, spacer 12dp ke nama di kanan, padding
+                            // atas 58dp / bawah 30dp — ornamen tidak kena clip kartu.
                             Box(
                                 modifier = Modifier
-                                    .size(94.dp)
+                                    .size(102.dp)
                                     .clickable { showEditProfileDialog = true }
                                     .testTag("profile_avatar_box"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(92.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = 1.dp,
-                                            color = headerTextPrimary.copy(alpha = 0.20f),
-                                            shape = CircleShape
-                                        )
-                                        .padding(3.dp)
+                                        .size(82.dp)
                                         .clip(CircleShape)
                                         .background(if (hasCustomBanner || palette.isDark) Color(0xFF14161C) else palette.surfaceRaised),
                                     contentAlignment = Alignment.Center
@@ -923,12 +923,25 @@ fun ProfileScreen(
                                     }
                                 }
 
-                                // Border profil animasi (dekorasi mengelilingi foto, meluap keluar lingkaran)
+                                // Hairline tepi foto (di atas foto, di bawah ring dekorasi)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(82.dp)
+                                        .border(
+                                            width = 1.dp,
+                                            color = headerTextPrimary.copy(alpha = 0.20f),
+                                            shape = CircleShape
+                                        )
+                                )
+
+                                // Border profil animasi: ring + ornamen DI LUAR foto,
+                                // kanvas 123dp meluap dari footprint 102dp tanpa ter-clip
                                 ProfileBorderDecoration(
                                     borderId = effectiveBorder.id,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .size(124.dp)
+                                        .profileBorderOverflowSize(canvasSize = 123.dp, footprintSize = 102.dp)
                                         .testTag("profile_border_decoration"),
                                 )
 
@@ -936,7 +949,7 @@ fun ProfileScreen(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(end = 2.dp, bottom = 2.dp)
+                                        .padding(end = 8.dp, bottom = 8.dp)
                                         .size(28.dp)
                                         .clip(CircleShape)
                                         .background(if (hasCustomBanner || palette.isDark) Color(0xFF1A1C22) else Color.White, CircleShape)
@@ -954,7 +967,7 @@ fun ProfileScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(16.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
 
                             Column(
                                 modifier = Modifier
@@ -994,11 +1007,6 @@ fun ProfileScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
-
-                                if (isDeveloperAccount) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    DeveloperLabel(modifier = Modifier.testTag("profile_developer_label"))
                                 }
 
                                 Spacer(modifier = Modifier.height(5.dp))
@@ -3118,9 +3126,25 @@ private fun EditLocalProfileDialog(
                                 )
                             }
                         }
+                        // Hairline tepi foto + border di luar foto: kanvas 114dp
+                        // (1,5x foto 76dp) meluap 5dp dari footprint 104dp; kotak
+                        // pratinjau setinggi 128dp memberi margin 7dp atas/bawah
+                        // sehingga ornamen tidak kena clip sudut pratinjau.
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .border(
+                                    1.dp,
+                                    if (bannerUri.isNotBlank()) Color.White.copy(alpha = 0.35f)
+                                    else palette.borderStrong,
+                                    CircleShape
+                                )
+                        )
                         ProfileBorderDecoration(
                             borderId = borderSelectedId,
-                            modifier = Modifier.size(104.dp)
+                            modifier = Modifier.profileBorderOverflowSize(
+                                canvasSize = 114.dp, footprintSize = 104.dp
+                            )
                         )
                     }
                 }

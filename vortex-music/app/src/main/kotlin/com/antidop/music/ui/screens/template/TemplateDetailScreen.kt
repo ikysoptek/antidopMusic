@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -127,6 +129,9 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
     var loading by remember { mutableStateOf(true) }
     var muted by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(true) }
+    // Rasio asli berkas pratinjau begitu player melaporkannya; metadata
+    // template hanya tebakan awal kotak pratinjau.
+    var previewAspect by remember(templateId) { mutableStateOf<Float?>(null) }
     val bottomPad = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
     val pageUrl = "${TemplateViralScraper.BASE}/t/$templateId"
 
@@ -198,8 +203,14 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
             }
             else -> {
                 val t = d.item
-                val ratio = if (t.width != null && t.height != null && t.height > 0)
-                    t.width.toFloat() / t.height else 9f / 16f
+                // Kotak pratinjau mengikuti rasio berkas videonya sendiri
+                // bila sudah diketahui player; metadata template (yang bisa
+                // beda dari berkas preview) hanya nilai awal. Dengan rasio
+                // kotak = rasio video, surface terisi penuh tanpa crop dan
+                // tanpa upscale tambahan di luar ukuran tampilnya.
+                val ratio = previewAspect
+                    ?: if (t.width != null && t.height != null && t.height > 0)
+                        t.width.toFloat() / t.height else 9f / 16f
                 // Penomoran seksi tanpa lompat: seksi Lagu hanya ada bila ada lagu.
                 val isiSectionNo = if (d.songs.isNotEmpty()) "03" else "02"
                 val exportSectionNo = if (d.songs.isNotEmpty()) "04" else "03"
@@ -222,6 +233,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                         if (t.previewUrl.isNotEmpty()) {
                             PreviewPlayer(
                                 url = t.previewUrl, muted = muted, playing = playing,
+                                onAspect = { previewAspect = it },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -499,11 +511,29 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
     }
 }
 
-/** Pemutar pratinjau Media3: loop, bisu secara bawaan, jeda saat layar tidak aktif. */
+/**
+ * Pemutar pratinjau Media3: loop, bisu secara bawaan, jeda saat layar tidak
+ * aktif. Sumbernya satu berkas preview.mp4 dari server (tidak ada varian
+ * kualitas/parameter resolusi yang dikenal API-nya), jadi ketajaman
+ * dimaksimalkan dari sisi rendering: track tertinggi dipaksa bila sumbernya
+ * adaptif, rasio kotak mengikuti ukuran video asli lewat [onAspect], dan
+ * PlayerView memakai RESIZE_MODE_FIT di surface ukuran penuh — bukan ZOOM
+ * yang meng-crop lalu meng-upscale frame lebih jauh dari ukuran tampilnya
+ * (itu yang membuat pratinjau terasa burik dibanding di web, yang
+ * menampilkannya lebih kecil). Berkas sumber yang memang kecil tetap tidak
+ * bisa dibuat lebih tajam dari piksel aslinya.
+ */
 @OptIn(UnstableApi::class)
 @Composable
-private fun PreviewPlayer(url: String, muted: Boolean, playing: Boolean, modifier: Modifier = Modifier) {
+private fun PreviewPlayer(
+    url: String,
+    muted: Boolean,
+    playing: Boolean,
+    onAspect: (Float) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
+    val currentOnAspect by rememberUpdatedState(onAspect)
     val player = remember(url) {
         // Pratinjau memakai sesi WebView yang sama (UA + cookie + Referer)
         // supaya /preview.mp4 tidak ditolak gerbang server.
@@ -527,6 +557,27 @@ private fun PreviewPlayer(url: String, muted: Boolean, playing: Boolean, modifie
                 )
             )
             .build().apply {
+            // Jangan pernah memilih track di bawah yang tertinggi yang
+            // didukung: tanpa ini pemutar adaptif bisa berhenti di varian
+            // rendah selama pratinjau pendek berputar. Untuk MP4 progresif
+            // satu berkas ini tidak mengubah apa pun (memang hanya itu
+            // sumbernya), tapi tidak ada lagi jalur yang menurunkannya.
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setForceHighestSupportedBitrate(true)
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+                .build()
+            addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        val pixelRatio = videoSize.pixelWidthHeightRatio
+                            .takeIf { it > 0f } ?: 1f
+                        currentOnAspect(
+                            videoSize.width * pixelRatio / videoSize.height
+                        )
+                    }
+                }
+            })
             setMediaItem(MediaItem.fromUri(url))
             repeatMode = Player.REPEAT_MODE_ONE
             volume = 0f
@@ -557,7 +608,14 @@ private fun PreviewPlayer(url: String, muted: Boolean, playing: Boolean, modifie
             PlayerView(ctx).apply {
                 this.player = player
                 useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                // FIT di kotak yang rasionya sudah disamakan dengan video:
+                // frame tampil utuh pada ukuran surface penuh, tanpa crop
+                // dan upscale ekstra ala ZOOM.
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                setSurfaceType(PlayerView.SURFACE_TYPE_SURFACE_VIEW)
+                // Frame terakhir tetap tampil saat loop/reset, bukan kedip
+                // ke cover burik di bawahnya.
+                setKeepContentOnPlayerReset(true)
                 setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,

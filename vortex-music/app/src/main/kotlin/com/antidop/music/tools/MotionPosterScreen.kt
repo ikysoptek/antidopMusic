@@ -24,6 +24,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.ui.theme.SoftDisplayFont
 import com.antidop.music.ui.theme.SoftMonoFont
 import com.antidop.music.ui.theme.SoftSansFont
@@ -620,7 +622,19 @@ fun MotionPosterScreen(
                 status?.let { Text(it, color = vxSub(), fontFamily = SoftMonoFont, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp)) }
                 if (audioUri == null && selectedMediaId == null) Text("Tanpa lagu: video dibuat bisu.", color = vxSub(), fontFamily = SoftSansFont, fontSize = 11.5.sp, modifier = Modifier.padding(top = 4.dp))
             }
-            item { Spacer(Modifier.height(140.dp)) }
+            item {
+                // Dulu spacer tetap 140dp untuk miniplayer. Sekarang miniplayer
+                // disembunyikan di rute tool ini (MainActivity), jadi spacer
+                // mengikuti insets bawah yang sebenarnya: tidak ada ruang
+                // kosong bekas miniplayer. Saat layar ini dibuka sebagai
+                // dialog dari player, insets tetap memuat miniplayer sehingga
+                // jarak bawahnya sama seperti sebelumnya.
+                val bottomPad = maxOf(
+                    LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
+                    12.dp,
+                )
+                Spacer(Modifier.height(bottomPad))
+            }
         }
     }
 }

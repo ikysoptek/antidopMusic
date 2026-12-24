@@ -53,8 +53,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
@@ -77,24 +79,31 @@ private fun fmtClock(ms: Long): String {
 
 /**
  * Pemutar landscape dua gaya:
- *  - Kartu Kaca (ala video referensi): satu kartu kaca kecil premium di kiri
- *    berisi cover di bagian atas kartu + judul/artis + prev/pause/next +
- *    progress + volume ramping. Tidak ada cover tengah terpisah dan tidak
- *    ada pill Audio/Video, sehingga latar dan lirik kanan lega.
+ *  - Kartu Kaca (ala video referensi): satu kartu kaca transparan
+ *    mengambang di kiri berisi cover di bagian atas kartu + judul/artis +
+ *    progress + prev/pause/next polos + volume ramping. Cover TIDAK
+ *    terpisah di tengah (itu tata letak Klasik di awal video referensi);
+ *    foto custom menjadi latar, cover lagu tetap di dalam kartu. Teks/ikon
+ *    kartu beradaptasi gelap di atas foto terang seperti referensi.
  *  - Klasik: kartu poster solid gelap di kiri berisi cover + judul +
  *    progress + kontrol besar, lirik mengisi sisa kanan. Tinggi cover
  *    dianggarkan dari tinggi layar (lihat [GlassCardPlayer]) supaya baris
  *    kontrol tidak pernah tertekan menyusut oleh Column.
- * Latar foto sendiri / blur sampul vivid memenuhi layar tanpa overlay
- * terang; penggelapan hanya gradien lokal halus di belakang area lirik.
+ * Latar foto sendiri / sampul diperbesar vivid dan TAJAM (tanpa blur)
+ * memenuhi layar; penggelapan hanya gradien lokal halus di belakang area
+ * lirik kanan.
  * Keduanya: area lirik diberi strip cadangan atas/bawah sehingga pill, chip
  * bawah, dan tombol X tidak pernah menimpa teks lirik; chrome (pill + chip +
  * X) auto-hide ~3,6 detik dan muncul lagi saat layar disentuh.
- * Gerak 3D HANYA pada latar: dua layer latar (beda skala/blur/offset)
- * berparallax mengikuti sensor gravity/accelerometer dengan smoothing
- * spring. Kartu, cover, lirik, kontrol, X, dan chip diam total. Mati lewat
- * chip "Gerak 3D" = latar diam; skala animasi sistem 0 (reduced motion)
- * juga mematikan gerak latar. Sorotan karaoke per kata tetap
+ * Gerak 3D berlapis mengikuti sensor gravity/accelerometer dengan
+ * smoothing spring: latar bergeser berlawanan paling kecil, lirik sedang,
+ * kartu kaca paling besar + tilt rotationX/Y (cameraDistance) + sheen
+ * bergerak mengikuti kemiringan, cover di dalam kartu berparallax ekstra
+ * kecil. Selisih amplitudo antar-layer yang terasa sebagai kedalaman.
+ * Mati lewat chip "Gerak 3D" = semua layer kembali rata diam; skala
+ * animasi sistem 0 (reduced motion) juga mematikan gerak. Klasik tetap
+ * kartu solid diam (hanya latarnya ikut bergeser seperti sebelumnya).
+ * Sorotan karaoke per kata tetap
  * ([KaraokeLyricText]).
  */
 @Composable
@@ -173,14 +182,34 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         }
     }
 
-    // Preferensi lama "plain_bg" diabaikan: latar default blur sampul.
+    // Preferensi lama "plain_bg" diabaikan: latar default sampul tajam.
     val source: String? = if (usePhoto) customBg else meta?.thumbnailUrl
     var accent by remember { mutableStateOf(Color(0xFF444A55)) }
+    // Luminansi rata-rata latar: foto terang (anime langit biru di video
+    // referensi) memakai tinta gelap di kartu kaca, sampul gelap memakai
+    // putih. Dihitung dari bitmap kecil yang sama untuk palet aksen.
+    var lightBg by remember { mutableStateOf(false) }
     LaunchedEffect(source) {
         val result = coil3.SingletonImageLoader.get(context).execute(
             coil3.request.ImageRequest.Builder(context).data(source).size(96).allowHardware(false).build()
         )
         result.image?.toBitmap()?.let { bitmap ->
+            var lumSum = 0.0
+            var lumCount = 0
+            var py = 0
+            while (py < bitmap.height) {
+                var px = 0
+                while (px < bitmap.width) {
+                    val c = bitmap.getPixel(px, py)
+                    lumSum += 0.2126 * android.graphics.Color.red(c) +
+                        0.7152 * android.graphics.Color.green(c) +
+                        0.0722 * android.graphics.Color.blue(c)
+                    lumCount++
+                    px += 4
+                }
+                py += 4
+            }
+            lightBg = lumCount > 0 && lumSum / lumCount > 138.0
             val palette = androidx.palette.graphics.Palette.from(bitmap).generate()
             accent = Color(
                 palette.getVibrantColor(
@@ -191,6 +220,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     }
     val tint by animateColorAsState(accent, tween(600), label = "accent")
     val glassy = GlassCardMode.glassy
+    // Tinta kartu kaca; Klasik selalu putih di atas kartu solid gelapnya.
+    val glassInk = if (lightBg) Color(0xFF14181F) else Color.White
 
     // ── Gerak 3D ──────────────────────────────────────────────────────────
     // Target tilt dari sensor (gravity lebih stabil, fallback accelerometer),
@@ -228,8 +259,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     baseY = mapped.second
                     return
                 }
-                var tx = ((mapped.first - bx) / 4.2f).coerceIn(-0.9f, 0.9f)
-                var ty = (-(mapped.second - by) / 4.2f).coerceIn(-0.9f, 0.9f)
+                var tx = ((mapped.first - bx) / 3.6f).coerceIn(-1f, 1f)
+                var ty = (-(mapped.second - by) / 3.6f).coerceIn(-1f, 1f)
                 if (abs(tx) < 0.03f) tx = 0f
                 if (abs(ty) < 0.03f) ty = 0f
                 tilt.targetX = tx
@@ -259,9 +290,9 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             val ty = if (effectiveMotion) tilt.targetY.coerceIn(-1f, 1f) else 0f
             // Spring semi-implicit: kaku secukupnya, damping di bawah kritis
             // sedikit supaya gerakan natural, tidak kaku/patah.
-            tilt.velX += ((tx - tilt.curX) * 70f - tilt.velX * 13f) * dt
+            tilt.velX += ((tx - tilt.curX) * 52f - tilt.velX * 11f) * dt
             tilt.curX += tilt.velX * dt
-            tilt.velY += ((ty - tilt.curY) * 70f - tilt.velY * 13f) * dt
+            tilt.velY += ((ty - tilt.curY) * 52f - tilt.velY * 11f) * dt
             tilt.curY += tilt.velY * dt
             tiltTick.longValue = frame
             if (!effectiveMotion && abs(tilt.curX) < 0.001f && abs(tilt.curY) < 0.001f &&
@@ -279,33 +310,37 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     val depthFactor = if (depth) 1f else 0.25f
 
     val onSeek: (Long) -> Unit = { connection.player.seekTo(it) }
-    val titleBlock: @Composable (Boolean) -> Unit = { inCard ->
+    val titleBlock: @Composable (Boolean, Color) -> Unit = { inCard, ink ->
         TitleRow(
             title = meta?.title.orEmpty(),
             artist = meta?.artists?.joinToString { it.name }.orEmpty(),
             liked = song?.song?.liked == true,
             inCard = inCard,
+            ink = ink,
             onLike = { connection.service.toggleLike() },
         )
     }
-    val seekBlock: @Composable () -> Unit = {
-        SeekBar(position, duration, onSeek)
+    val seekBlock: @Composable (Color) -> Unit = { ink ->
+        SeekBar(position, duration, onSeek, ink)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TimeLabel(fmtClock(position))
-            TimeLabel(fmtClock(duration))
+            TimeLabel(fmtClock(position), ink)
+            TimeLabel(fmtClock(duration), ink)
         }
     }
-    val controls: @Composable (Boolean) -> Unit = { inCard ->
+    val controls: @Composable (Boolean, Color) -> Unit = { inCard, ink ->
         TransportControls(
             playing = playing,
             compact = inCard,
+            // Kaca: kontrol polos tanpa lingkaran oranye seperti referensi.
+            plain = inCard && glassy,
+            ink = ink,
             onPrev = { connection.seekToPrevious() },
             onPlayPause = { connection.togglePlayPause() },
             onNext = { connection.seekToNext() },
         )
     }
 
-    val volumeRow: @Composable () -> Unit = {
+    val volumeRow: @Composable (Color) -> Unit = { ink ->
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -313,12 +348,13 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         ) {
             Icon(
                 Icons.Rounded.Headphones, contentDescription = null,
-                tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp),
+                tint = ink.copy(alpha = 0.85f), modifier = Modifier.size(16.dp),
             )
             // Slider ramping custom: Slider Material3 bawaan track/thumb-nya
             // besar chunky di kartu kecil (lihat screenshot), jadi track
             // tipis + thumb kecil digambar sendiri seperti SeekBar.
             SlimVolumeSlider(
+                ink = ink,
                 fraction = volumeLevel.toFloat() / maxVolume,
                 onFraction = { frac ->
                     volumeLevel = (frac * maxVolume).roundToInt().coerceIn(0, maxVolume)
@@ -326,11 +362,15 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 },
                 modifier = Modifier.weight(1f),
             )
+            // Lebar minimum + satu baris: "100%" tidak pernah menyusut/
+            // terpotong tepi kartu, slider yang mengalah lebarnya.
             Text(
                 "${volumeLevel * 100 / maxVolume}%",
-                color = Color.White.copy(alpha = 0.85f),
+                color = ink.copy(alpha = 0.85f),
                 fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, softWrap = false, textAlign = TextAlign.End,
                 style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.widthIn(min = 36.dp),
             )
         }
     }
@@ -350,88 +390,43 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             }
             .clipToBounds()
     ) {
-        // ── Latar: SATU-SATUNYA yang bergerak 3D ─────────────────────────
-        // Dua layer gambar yang sama beda skala/blur/offset: layer belakang
-        // lebih besar + lebih blur + bergeser lebih jauh, layer depan lebih
-        // tajam + bergeser lebih sedikit. Selisih geraknya yang terasa
-        // sebagai kedalaman. Kartu/cover/lirik/kontrol tidak ikut bergerak.
-        // Tidak ada overlay putih/terang (penyebab washed-out); saturasi +
-        // kontras dinaikkan, penggelapan hanya gradien lokal di kanan
-        // belakang area lirik.
-        if (usePhoto) {
-            // Belakang: foto sendiri diperbesar + blur, amplitudo terbesar.
-            AsyncImage(
-                model = customBg, contentDescription = null, contentScale = ContentScale.Crop,
-                colorFilter = vividCoverFilter(1.22f, contrast = 1.06f),
-                modifier = Modifier.fillMaxSize()
-                    .graphicsLayer {
-                        tiltTick.longValue
-                        scaleX = 1.18f; scaleY = 1.18f
-                        translationX = -tilt.curX * size.width * 0.038f * depthFactor
-                        translationY = -tilt.curY * size.height * 0.038f * depthFactor
-                    }
-                    .blur(if (depth) 16.dp else 6.dp)
-            )
-            // Depan: foto tajam vivid hampir penuh; alpha 0,97 membiarkan
-            // layer blur di belakangnya menyembul sangat tipis di tepi
-            // subjek saat bergeser (ghost kedalaman), tanpa memudarkan foto.
-            AsyncImage(
-                model = customBg, contentDescription = null, contentScale = ContentScale.Crop,
-                colorFilter = vividCoverFilter(1.14f, contrast = 1.08f),
-                alpha = 0.97f,
-                modifier = Modifier.fillMaxSize()
-                    .graphicsLayer {
-                        tiltTick.longValue
-                        scaleX = 1.07f; scaleY = 1.07f
-                        translationX = -tilt.curX * size.width * 0.016f * depthFactor
-                        translationY = -tilt.curY * size.height * 0.016f * depthFactor
-                    }
-            )
-        } else {
-            // Blur sampul dua layer: belakang blur kuat skala besar, depan
-            // blur sedang semi-transparan skala lebih kecil. Blur depan yang
-            // lebih ringan menjaga blob warna tetap pekat (tidak kusam).
-            AsyncImage(
-                model = source, contentDescription = null, contentScale = ContentScale.Crop,
-                colorFilter = vividCoverFilter(1.42f, contrast = 1.10f),
-                modifier = Modifier.fillMaxSize()
-                    .graphicsLayer {
-                        tiltTick.longValue
-                        scaleX = 1.42f; scaleY = 1.42f
-                        translationX = -tilt.curX * size.width * 0.048f * depthFactor
-                        translationY = -tilt.curY * size.height * 0.048f * depthFactor
-                    }
-                    .blur(64.dp)
-            )
-            AsyncImage(
-                model = source, contentDescription = null, contentScale = ContentScale.Crop,
-                colorFilter = vividCoverFilter(1.34f, contrast = 1.08f),
-                alpha = 0.55f,
-                modifier = Modifier.fillMaxSize()
-                    .graphicsLayer {
-                        tiltTick.longValue
-                        scaleX = 1.20f; scaleY = 1.20f
-                        translationX = -tilt.curX * size.width * 0.020f * depthFactor
-                        translationY = -tilt.curY * size.height * 0.020f * depthFactor
-                    }
-                    .blur(30.dp)
-            )
-        }
-        // Penggelapan lokal HANYA di belakang area lirik (kanan) + vignette
-        // bawah tipis untuk chip; sisi kiri/kartu dibiarkan vivid penuh.
+        // ── Latar: foto/sampul TAJAM vivid memenuhi layar ────────────────
+        // Tanpa blur sama sekali (keluhan build #48: blur berat membuat
+        // latar jadi blob biru dan 3D terasa hilang). Sampul persegi yang
+        // di-crop landscape memang melunak alami saat diperbesar, persis
+        // latar merah di video referensi; foto custom tampil setajam
+        // aslinya. Skala 1,14 memberi ruang gerak parallax tanpa tepi
+        // kosong. Latar adalah layer TERJAUH: bergeser berlawanan arah
+        // tilt dengan amplitudo terkecil; kartu/lirik bergeser searah
+        // tilt lebih besar (lihat di bawah), selisihnya = kedalaman.
+        AsyncImage(
+            model = source, contentDescription = null, contentScale = ContentScale.Crop,
+            colorFilter = if (usePhoto) vividCoverFilter(1.16f, contrast = 1.05f)
+            else vividCoverFilter(1.30f, contrast = 1.07f),
+            modifier = Modifier.fillMaxSize()
+                .graphicsLayer {
+                    tiltTick.longValue
+                    scaleX = 1.14f; scaleY = 1.14f
+                    translationX = -tilt.curX * size.width * 0.024f * depthFactor
+                    translationY = -tilt.curY * size.height * 0.034f * depthFactor
+                }
+        )
+        // Penggelapan lokal HANYA di belakang area lirik (kanan) supaya
+        // teks putih terbaca di atas foto terang, + vignette bawah tipis
+        // untuk chip; sisi kiri/kartu dibiarkan vivid penuh.
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    0.42f to Color.Transparent,
-                    0.70f to Color.Black.copy(alpha = 0.14f),
-                    1f to Color.Black.copy(alpha = 0.30f),
+                    0.50f to Color.Transparent,
+                    0.78f to Color.Black.copy(alpha = 0.10f),
+                    1f to Color.Black.copy(alpha = 0.24f),
                 )
             )
         )
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.16f))
+                    listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.14f))
                 )
             )
         )
@@ -451,17 +446,38 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             // semua baris lain + padding Row + system bars dianggarkan, dan
             // kartu wrap-content (bukan fillMaxHeight), jadi kontrol selalu
             // mendapat tinggi penuhnya.
-            // Kaca non-cover: padding 28 + spacer 10/8/4/4 + judul ~40 +
-            // kontrol 56 + progress ~34 + volume 26 = ~210dp.
-            val glassCoverBudget = (maxHeight - 272.dp).coerceAtLeast(56.dp)
+            // Cadangan non-cover dihitung dari komponen aslinya, BUKAN angka
+            // ajaib: rumus lama (maxHeight - 272) hanya menyisakan 38dp untuk
+            // system bars, padahal status bar + gesture bar landscape lebih
+            // tinggi dari itu. Selisihnya menekan Column kartu dan baris
+            // TERAKHIR (volume) terpotong clip(shape) di dasar kartu: label
+            // persen kepotong tepi dan slider mepet dasar. Sekarang inset
+            // vertikal asli + padding Row 24 + 6dp pengaman ikut dianggarkan,
+            // dan bagian teks diskalakan fontScale supaya font besar tidak
+            // mengulang potongan yang sama.
+            val barsPadding = WindowInsets.systemBars.asPaddingValues()
+            val barsVertical = barsPadding.calculateTopPadding() +
+                barsPadding.calculateBottomPadding()
+            val fontScale = LocalDensity.current.fontScale
+            // Judul: ikon hati 40dp, atau dua baris teks bila font diperbesar.
+            val titleHeight = maxOf(40.dp, 38.dp * fontScale)
+            val timeHeight = 14.dp * fontScale
+            // Kaca non-cover: padding 12+16 + spacer 8/4/2/4 + kontrol 56 +
+            // seekbar 20 + volume 26 = 148dp; dianggarkan 150dp (2dp
+            // pengaman ekstra) + judul + label waktu.
+            val glassNonCover = 150.dp + titleHeight + timeHeight
+            val glassCoverBudget = (maxHeight - barsVertical - 30.dp - glassNonCover)
+                .coerceAtLeast(48.dp)
             val glassPanel = minOf(
-                (maxWidth * 0.27f).coerceIn(196.dp, 248.dp),
-                maxOf(glassCoverBudget + 32.dp, 188.dp),
+                (maxWidth * 0.285f).coerceIn(204.dp, 262.dp),
+                maxOf(glassCoverBudget + 24.dp, 192.dp),
             )
-            val glassCover = minOf(glassPanel - 32.dp, glassCoverBudget)
-            // Klasik non-cover: padding 28 + spacer 12/8/6 + judul ~40 +
-            // progress ~34 + kontrol 62 = ~190dp.
-            val classicCoverBudget = (maxHeight - 250.dp).coerceAtLeast(64.dp)
+            val glassCover = minOf(glassPanel - 24.dp, glassCoverBudget)
+            // Klasik non-cover: padding 28 + spacer 12/8/6 + seekbar 20 +
+            // kontrol 62 = 136dp tetap + judul + label waktu.
+            val classicNonCover = 136.dp + titleHeight + timeHeight
+            val classicCoverBudget = (maxHeight - barsVertical - 30.dp - classicNonCover)
+                .coerceAtLeast(56.dp)
             val classicPanel = minOf(
                 (maxWidth * 0.30f).coerceIn(220.dp, 264.dp),
                 maxOf(classicCoverBudget + 32.dp, 212.dp),
@@ -474,13 +490,25 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (glassy) {
-                    // ── Kartu Kaca: satu kartu kecil kiri, cover di dalam ──
-                    // Kaca berlapis: gradien putih alpha bertingkat + sheen
-                    // diagonal statis + border gradien terang + highlight
-                    // tepi atas + bayangan lembut. Kartu TIDAK ikut tilt.
+                    // ── Kartu Kaca: mengambang di kiri, cover di dalam ──
+                    // Kaca sungguhan: isi sangat transparan (warna latar
+                    // menembus seperti referensi), border gradien terang,
+                    // highlight tepi atas, bayangan lembut, dan sheen yang
+                    // BERGERAK mengikuti tilt. Kartu adalah layer terdepan:
+                    // parallax terbesar + tilt rotationX/Y perspektif.
+                    // Semua dibaca di graphicsLayer/drawBehind (fase draw),
+                    // sensor tidak memicu recomposition.
                     val shape = RoundedCornerShape(26.dp)
                     Box(
                         Modifier.width(glassPanel)
+                            .graphicsLayer {
+                                tiltTick.longValue
+                                cameraDistance = 14f * density
+                                translationX = tilt.curX * 30.dp.toPx() * depthFactor
+                                translationY = tilt.curY * 18.dp.toPx() * depthFactor
+                                rotationY = tilt.curX * 7f * depthFactor
+                                rotationX = -tilt.curY * 5f * depthFactor
+                            }
                             .shadow(
                                 30.dp, shape, clip = false,
                                 ambientColor = Color.Black.copy(alpha = 0.45f),
@@ -492,21 +520,10 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 .clip(shape)
                                 .background(
                                     Brush.verticalGradient(
-                                        0f to Color.White.copy(alpha = 0.26f),
-                                        0.38f to Color.White.copy(alpha = 0.10f),
-                                        0.72f to tint.copy(alpha = 0.14f),
-                                        1f to Color.Black.copy(alpha = 0.20f),
-                                    )
-                                )
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.14f),
-                                            Color.Transparent,
-                                            Color.Black.copy(alpha = 0.06f),
-                                        ),
-                                        start = Offset.Zero,
-                                        end = Offset(420f, 720f),
+                                        0f to Color.White.copy(alpha = 0.20f),
+                                        0.35f to Color.White.copy(alpha = 0.06f),
+                                        0.70f to tint.copy(alpha = 0.10f),
+                                        1f to Color.Black.copy(alpha = 0.16f),
                                     )
                                 )
                                 .border(
@@ -520,24 +537,62 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                     ),
                                     shape,
                                 )
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                // Bawah lebih lega (16) supaya baris volume
+                                // tidak mepet lengkung dasar kartu. Samping
+                                // 12: cover hampir selebar kartu seperti
+                                // referensi.
+                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
+                            // Cover berparallax ekstra kecil DI DALAM kartu
+                            // (layer di antara latar dan kartu) + tilt
+                            // halus sendiri: terasa melayang di atas kaca.
                             CoverImage(
                                 meta?.thumbnailUrl,
-                                Modifier.size(glassCover),
+                                Modifier.size(glassCover)
+                                    .graphicsLayer {
+                                        tiltTick.longValue
+                                        cameraDistance = 16f * density
+                                        translationX = tilt.curX * 7.dp.toPx() * depthFactor
+                                        translationY = tilt.curY * 5.dp.toPx() * depthFactor
+                                        rotationY = tilt.curX * 3.5f * depthFactor
+                                        rotationX = -tilt.curY * 2.5f * depthFactor
+                                    },
                                 radius = 18.dp,
                                 bordered = true,
                             )
-                            Spacer(Modifier.height(10.dp))
-                            titleBlock(true)
                             Spacer(Modifier.height(8.dp))
-                            controls(true)
+                            // Urutan referensi: judul -> progress ->
+                            // kontrol -> volume.
+                            titleBlock(true, glassInk)
                             Spacer(Modifier.height(4.dp))
-                            seekBlock()
+                            seekBlock(glassInk)
+                            Spacer(Modifier.height(2.dp))
+                            controls(true, glassInk)
                             Spacer(Modifier.height(4.dp))
-                            volumeRow()
+                            volumeRow(glassInk)
                         }
+                        // Sheen kaca bergerak: pita cahaya diagonal yang
+                        // bergeser mengikuti tilt, digambar di fase draw.
+                        Box(
+                            Modifier.matchParentSize().clip(shape)
+                                .drawBehind {
+                                    tiltTick.longValue
+                                    val cx = size.width * (0.5f + tilt.curX * 0.6f)
+                                    val cy = size.height * (0.5f + tilt.curY * 0.35f)
+                                    drawRect(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                Color.White.copy(alpha = 0.16f),
+                                                Color.Transparent,
+                                            ),
+                                            start = Offset(cx - size.width * 0.55f, cy - size.height * 0.30f),
+                                            end = Offset(cx + size.width * 0.55f, cy + size.height * 0.30f),
+                                        )
+                                    )
+                                }
+                        )
                         // Border dalam sangat tipis (efek ketebalan kaca).
                         Box(
                             Modifier.matchParentSize().padding(1.dp)
@@ -590,11 +645,11 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             bordered = false,
                         )
                         Spacer(Modifier.height(12.dp))
-                        titleBlock(true)
+                        titleBlock(true, Color.White)
                         Spacer(Modifier.height(8.dp))
-                        seekBlock()
+                        seekBlock(Color.White)
                         Spacer(Modifier.height(6.dp))
-                        controls(false)
+                        controls(false, Color.White)
                     }
                     Spacer(Modifier.width(24.dp))
                 }
@@ -615,6 +670,19 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     state = listState,
                     modifier = Modifier.weight(1f)
                         .fillMaxHeight()
+                        // Lirik layer tengah: parallax sedang + tilt sangat
+                        // halus, di antara latar (kecil berlawanan) dan
+                        // kartu (besar). Klasik: diam total seperti semula.
+                        .graphicsLayer {
+                            tiltTick.longValue
+                            if (glassy) {
+                                cameraDistance = 16f * density
+                                translationX = tilt.curX * 14.dp.toPx() * depthFactor
+                                translationY = tilt.curY * 9.dp.toPx() * depthFactor
+                                rotationY = tilt.curX * 2.5f * depthFactor
+                                rotationX = -tilt.curY * 1.8f * depthFactor
+                            }
+                        }
                         // Strip cadangan: pill (atas) dan chip (bawah) berada
                         // di luar area lirik, jadi teks tidak pernah tertutup
                         // chrome, baik saat chrome tampil maupun auto-hide.
@@ -750,7 +818,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                         .background(Color.White.copy(alpha = 0.20f))
                         .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(50))
                         .padding(horizontal = 14.dp, vertical = 5.dp),
-                ) { volumeRow() }
+                ) { volumeRow(Color.White) }
             }
 
             // Baris ikon kecil + pill (kanan bawah, di strip cadangan)
@@ -873,7 +941,8 @@ private fun CoverImage(
             model = url, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // Sheen diagonal STATIS tipis (cover tidak ikut gerak 3D).
+        // Sheen diagonal tipis di permukaan cover; gerak parallax cover
+        // datang dari graphicsLayer pemanggil (mode kaca).
         Box(
             Modifier.fillMaxSize().background(
                 Brush.linearGradient(
@@ -891,12 +960,14 @@ private fun CoverImage(
 }
 
 @Composable
-private fun TitleRow(title: String, artist: String, liked: Boolean, inCard: Boolean, onLike: () -> Unit) {
-    val shadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 1f), 8f)
+private fun TitleRow(title: String, artist: String, liked: Boolean, inCard: Boolean, ink: Color, onLike: () -> Unit) {
+    // Bayangan hanya untuk tinta putih di atas latar gelap; tinta gelap
+    // di atas foto terang tampil bersih seperti referensi.
+    val shadow = if (ink == Color.White) Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 1f), 8f) else null
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                title, color = Color.White,
+                title, color = ink,
                 fontSize = if (inCard) 16.sp else 17.5.sp,
                 fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp,
                 maxLines = if (inCard) 1 else 2, overflow = TextOverflow.Ellipsis,
@@ -904,7 +975,7 @@ private fun TitleRow(title: String, artist: String, liked: Boolean, inCard: Bool
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                artist, color = Color.White.copy(alpha = 0.78f),
+                artist, color = ink.copy(alpha = 0.74f),
                 fontSize = if (inCard) 12.5.sp else 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -914,24 +985,24 @@ private fun TitleRow(title: String, artist: String, liked: Boolean, inCard: Bool
         Icon(
             if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             contentDescription = "Suka",
-            tint = if (liked) Color(0xFFFF5D73) else Color.White,
+            tint = if (liked) Color(0xFFFF5D73) else ink,
             modifier = Modifier.size(40.dp).clip(RoundedCornerShape(50)).clickable(onClick = onLike).padding(9.dp),
         )
     }
 }
 
 @Composable
-private fun TimeLabel(text: String) {
+private fun TimeLabel(text: String, ink: Color) {
     Text(
-        text, color = Color.White.copy(alpha = 0.78f),
+        text, color = ink.copy(alpha = 0.78f),
         fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
         style = TextStyle(fontFeatureSettings = "tnum"),
     )
 }
 
-/** Progress tipis ala referensi: isian putih, sisa transparan; bisa diketuk/digeser. */
+/** Progress tipis ala referensi: isian tinta kartu, sisa transparan; bisa diketuk/digeser. */
 @Composable
-private fun SeekBar(position: Long, duration: Long, onSeek: (Long) -> Unit) {
+private fun SeekBar(position: Long, duration: Long, onSeek: (Long) -> Unit, ink: Color) {
     var dragFrac by remember { mutableStateOf<Float?>(null) }
     val target = (position.toFloat() / duration.coerceAtLeast(1L)).coerceIn(0f, 1f)
     val animated by animateFloatAsState(target, tween(180), label = "seek")
@@ -960,16 +1031,16 @@ private fun SeekBar(position: Long, duration: Long, onSeek: (Long) -> Unit) {
     ) {
         Box(
             Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.32f))
+                .background(ink.copy(alpha = 0.30f))
         )
         Box(
             Modifier.fillMaxWidth(frac).height(3.5.dp).clip(RoundedCornerShape(50))
-                .background(Color.White)
+                .background(ink)
         )
         if (dragFrac != null) {
             Box(
                 Modifier.fillMaxWidth(frac).wrapContentWidth(Alignment.End)
-                    .size(11.dp).clip(RoundedCornerShape(50)).background(Color.White)
+                    .size(11.dp).clip(RoundedCornerShape(50)).background(ink)
             )
         }
     }
@@ -979,13 +1050,16 @@ private fun SeekBar(position: Long, duration: Long, onSeek: (Long) -> Unit) {
 private fun TransportControls(
     playing: Boolean,
     compact: Boolean,
+    plain: Boolean,
+    ink: Color,
     onPrev: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
 ) {
     // Ukuran tetap yang terbaca di kedua kartu: play 56dp (kaca) / 62dp
-    // (klasik), prev/next ikon 30dp dengan target sentuh 48dp. Tidak ada
-    // scale/tilt — kontrol diam total, gerak 3D hanya di latar.
+    // (klasik), prev/next ikon 30dp dengan target sentuh 48dp. Mode kaca
+    // [plain]: ikon polos tanpa lingkaran oranye/kaca seperti video
+    // referensi; Klasik mempertahankan lingkaran oranye solidnya.
     val playSize = if (compact) 56.dp else 62.dp
     val sideSize = 48.dp
     Row(
@@ -995,41 +1069,54 @@ private fun TransportControls(
     ) {
         Box(
             Modifier.size(sideSize).clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = if (compact) 0.14f else 0.08f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                .then(
+                    if (plain) Modifier
+                    else Modifier
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                )
                 .clickable(onClick = onPrev),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 Icons.Rounded.SkipPrevious, contentDescription = "Sebelumnya",
-                tint = Color.White, modifier = Modifier.size(30.dp),
+                tint = ink, modifier = Modifier.size(30.dp),
             )
         }
         Box(
             Modifier.size(playSize)
-                .shadow(16.dp, RoundedCornerShape(50), clip = false, ambientColor = Color(0xFFF57C00).copy(alpha = 0.55f), spotColor = Color(0xFFF57C00).copy(alpha = 0.55f))
-                .clip(RoundedCornerShape(50))
-                .background(Brush.verticalGradient(listOf(Color(0xFFFFB020), Color(0xFFF57C00))))
-                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+                .then(
+                    if (plain) Modifier.clip(RoundedCornerShape(50))
+                    else Modifier
+                        .shadow(16.dp, RoundedCornerShape(50), clip = false, ambientColor = Color(0xFFF57C00).copy(alpha = 0.55f), spotColor = Color(0xFFF57C00).copy(alpha = 0.55f))
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.verticalGradient(listOf(Color(0xFFFFB020), Color(0xFFF57C00))))
+                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+                )
                 .clickable(onClick = onPlayPause),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (playing) "Jeda" else "Putar",
-                tint = Color.White, modifier = Modifier.size(30.dp),
+                tint = if (plain) ink else Color.White,
+                modifier = Modifier.size(if (plain) 36.dp else 30.dp),
             )
         }
         Box(
             Modifier.size(sideSize).clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = if (compact) 0.14f else 0.08f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                .then(
+                    if (plain) Modifier
+                    else Modifier
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                )
                 .clickable(onClick = onNext),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 Icons.Rounded.SkipNext, contentDescription = "Berikutnya",
-                tint = Color.White, modifier = Modifier.size(30.dp),
+                tint = ink, modifier = Modifier.size(30.dp),
             )
         }
     }
@@ -1042,6 +1129,7 @@ private fun TransportControls(
  */
 @Composable
 private fun SlimVolumeSlider(
+    ink: Color,
     fraction: Float,
     onFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -1068,18 +1156,18 @@ private fun SlimVolumeSlider(
     ) {
         Box(
             Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.30f))
+                .background(ink.copy(alpha = 0.30f))
         )
         Box(
             Modifier.fillMaxWidth(frac).height(4.dp).clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.95f))
+                .background(ink.copy(alpha = 0.95f))
         )
         Box(
             Modifier.offset(x = (maxWidth - 13.dp) * frac)
                 .size(13.dp)
                 .shadow(4.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f))
                 .clip(RoundedCornerShape(50))
-                .background(Color.White)
+                .background(if (ink == Color.White) Color.White else ink)
                 .border(0.5.dp, Color.Black.copy(alpha = 0.10f), RoundedCornerShape(50))
         )
     }
@@ -1127,7 +1215,7 @@ object GlassCardMode {
     var open by mutableStateOf(false)
     var choosing by mutableStateOf(false)
     var glassy by mutableStateOf(true)
-    // Preferensi lama; tidak dipakai lagi (latar default blur sampul),
+    // Preferensi lama; tidak dipakai lagi (latar default sampul tajam),
     // dibiarkan ada supaya tidak ada migrasi/crash.
     var plainBg by mutableStateOf(false)
     var customBg by mutableStateOf<String?>(null)
@@ -1156,7 +1244,7 @@ fun GlassCardHost() {
         GlassCardMode.photoBg = prefs.getBoolean("photo_bg", savedBg != null)
         GlassCardMode.motion = prefs.getBoolean("motion", true)
         GlassCardMode.depth = prefs.getBoolean("depth", true)
-        // "plain_bg" lama sengaja tidak dibaca: latar default blur sampul.
+        // "plain_bg" lama sengaja tidak dibaca: latar default sampul tajam.
     }
     val sheetPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()

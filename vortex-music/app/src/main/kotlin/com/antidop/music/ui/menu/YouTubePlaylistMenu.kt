@@ -82,7 +82,7 @@ import com.antidop.music.ui.component.NewActionGrid
 import com.antidop.music.ui.component.YouTubeListItem
 import com.antidop.music.ui.utils.resize
 import com.antidop.music.utils.joinByBullet
-import com.antidop.music.utils.makeTimeString
+import com.antidop.music.utils.makeSongDurationString
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -316,7 +316,7 @@ fun YouTubePlaylistMenu(
                         Text(
                             text = joinByBullet(
                                 song.artists.joinToString { it.name },
-                                makeTimeString(song.duration * 1000L),
+                                makeSongDurationString(song.duration),
                             )
                         )
                     },

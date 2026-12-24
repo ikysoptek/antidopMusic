@@ -123,7 +123,7 @@ import com.antidop.music.ui.menu.PlayerMenu
 import com.antidop.music.ui.menu.QueueMenu
 import com.antidop.music.ui.menu.SelectionMediaMetadataMenu
 import com.antidop.music.ui.utils.ShowMediaInfo
-import com.antidop.music.utils.makeTimeString
+import com.antidop.music.utils.makeSongDurationString
 import com.antidop.music.utils.rememberPreference
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -673,10 +673,12 @@ fun Queue(
                         style = MaterialTheme.typography.bodyMedium,
                     )
 
-                    Text(
-                        text = makeTimeString(queueLength * 1000L),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    makeSongDurationString(queueLength)?.let { queueDurationText ->
+                        Text(
+                            text = queueDurationText,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
             }
 

@@ -2,20 +2,34 @@
  * Antidop Musik Project (C) 2026
  *
  * Border profil animasi ala avatar decoration: murni Canvas (tanpa gambar eksternal).
- * Desain: HANYA ring tipis metalik di LUAR foto profil + ornamen yang menempel /
- * mengelilingi ring (sedikit menjorok keluar). Bagian dalam lingkaran tidak pernah
- * diisi cakram/gradien/huruf — foto pengguna selalu tampil apa adanya.
+ * Desain: ring metalik bergradien sweep di LUAR foto profil (pusat ring 1,065R,
+ * ada celah bersih dari tepi foto) + ornamen yang berakar di ring lalu menjorok
+ * keluar ala avatar decoration Discord. Kanvas dekorasi 1,5x diameter foto.
+ * Bagian dalam lingkaran tidak pernah diisi cakram/gradien/huruf — foto
+ * pengguna selalu tampil apa adanya.
  *
  * Semua gerakan adalah fungsi fase p ∈ [0,1) dengan jumlah siklus bulat
  * (rotasi 360°·k·p, denyut sin(2π·k·p), partikel fract(k·p+offset) yang memudar
  * di kedua ujung hidupnya), sehingga loop menyambung mulus tanpa patahan.
- * Partikel dibatasi sedikit, satu Path scratch dipakai ulang, dan di galeri hanya
- * border terpasang yang dianimasikan (sisanya pose statis elegan) demi performa.
+ * Partikel dibatasi sedikit dan satu Path scratch dipakai ulang. Animasi digerakkan
+ * rememberInfiniteTransition (profil/pratinjau tunggal) atau satu clock bersama
+ * ~30fps (galeri picker, semua pratinjau bergerak); fase dibaca di fase draw saja
+ * sehingga tidak ada rekomposisi per frame. Kanvas yang lebih besar dari footprint
+ * layout-nya WAJIB memakai profileBorderOverflowSize: Modifier.size yang lebih
+ * besar dari parent akan di-coerce Compose ke batas parent dan ring jatuh ke
+ * dalam foto (akar bug border di dalam + tampak diam di build #48).
  */
 package com.antidop.music.ui.component
 
 import android.content.Context
+import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +54,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,15 +79,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.antidop.music.ui.theme.rememberReduceMotionEnabled
 import com.antidop.music.utils.AppLocaleManager
 import kotlin.math.PI
 import kotlin.math.abs
@@ -118,29 +134,29 @@ object ProfileBorders {
     val all: List<ProfileBorderDef> = listOf(
         ProfileBorderDef(NONE_ID, "Tanpa Border", "Polos, tanpa dekorasi", Color(0xFF94A3B8)),
         // --- Gratis sejak awal: minimalis premium, ring tipis bersih ---
-        ProfileBorderDef("neon_orbit", "Neon Orbit", "Ring neon + satelit kecil berorbit", Color(0xFF22D3EE), periodSec = 10f),
-        ProfileBorderDef("sakura", "Sakura Drift", "Ring rose-gold + kelopak melayang", Color(0xFFF2A7C3), periodSec = 12f),
-        ProfileBorderDef("ocean", "Gelombang Laut", "Ring biru + ombak di busur bawah", Color(0xFF38BDF8), periodSec = 9f),
+        ProfileBorderDef("neon_orbit", "Neon Orbit", "Ring neon + satelit kecil berorbit", Color(0xFF22D3EE), periodSec = 8f),
+        ProfileBorderDef("sakura", "Sakura Drift", "Ring rose-gold + kelopak melayang", Color(0xFFF2A7C3), periodSec = 10f),
+        ProfileBorderDef("ocean", "Gelombang Laut", "Ring biru + ombak di busur bawah", Color(0xFF38BDF8), periodSec = 8f),
         // --- Hadiah level (makin tinggi makin berlapis & mewah) ---
-        ProfileBorderDef("aurora", "Aurora Borealis", "Pita aurora bergelombang di busur atas", Color(0xFF34D399), minLevel = 2, periodSec = 13f),
-        ProfileBorderDef("crystal", "Kristal Es", "Kristal faset menjulang di atas ring", Color(0xFF7DD3FC), minLevel = 3, periodSec = 11f),
+        ProfileBorderDef("aurora", "Aurora Borealis", "Pita aurora bergelombang di busur atas", Color(0xFF34D399), minLevel = 2, periodSec = 10f),
+        ProfileBorderDef("crystal", "Kristal Es", "Kristal faset menjulang di atas ring", Color(0xFF7DD3FC), minLevel = 3, periodSec = 9f),
         ProfileBorderDef("volt", "Petir Plasma", "Ring emas + petir di kedua sisi", Color(0xFFFACC15), minLevel = 4, periodSec = 7f),
         ProfileBorderDef("flame", "Api Membara", "Lidah api bergradien di busur bawah", Color(0xFFF97316), minLevel = 5, periodSec = 6f),
-        ProfileBorderDef("lava", "Lava Magma", "Ring obsidian retak berpijar", Color(0xFFEF4444), minLevel = 6, periodSec = 10f),
-        ProfileBorderDef("hologram", "Hologram Prism", "Ring hologram + sapuan pindaian", Color(0xFF67E8F9), minLevel = 7, periodSec = 9f),
-        ProfileBorderDef("galaxy", "Galaksi Nebula", "Lengan spiral bintang + planet berorbit", Color(0xFFA78BFA), minLevel = 8, periodSec = 15f),
-        ProfileBorderDef("dragon_gold", "Naga Emas", "Naga ramping melingkari ring ganda emas", Color(0xFFF59E0B), minLevel = 9, periodSec = 13f),
-        ProfileBorderDef("crown_icon", "Mahkota Ikon", "Mahkota permata + sayap emas + laurel", Color(0xFFFBBF24), minLevel = 10, periodSec = 11f),
+        ProfileBorderDef("lava", "Lava Magma", "Ring obsidian retak berpijar", Color(0xFFEF4444), minLevel = 6, periodSec = 9f),
+        ProfileBorderDef("hologram", "Hologram Prism", "Ring hologram + sapuan pindaian", Color(0xFF67E8F9), minLevel = 7, periodSec = 8f),
+        ProfileBorderDef("galaxy", "Galaksi Nebula", "Lengan spiral bintang + planet berorbit", Color(0xFFA78BFA), minLevel = 8, periodSec = 12f),
+        ProfileBorderDef("dragon_gold", "Naga Emas", "Naga ramping melingkari ring ganda emas", Color(0xFFF59E0B), minLevel = 9, periodSec = 10f),
+        ProfileBorderDef("crown_icon", "Mahkota Ikon", "Mahkota permata + sayap emas + laurel", Color(0xFFFBBF24), minLevel = 10, periodSec = 9f),
         // --- Hadiah streak harian ---
-        ProfileBorderDef("fireflies", "Kunang-Kunang", "Cahaya kunang-kunang mengelilingi ring", Color(0xFFA3E635), minStreak = 3, periodSec = 10f),
+        ProfileBorderDef("fireflies", "Kunang-Kunang", "Cahaya kunang-kunang mengelilingi ring", Color(0xFFA3E635), minStreak = 3, periodSec = 9f),
         ProfileBorderDef("wings_silver", "Sayap Perak", "Sayap berlapis bulu perak di kedua sisi", Color(0xFFE2E8F0), minStreak = 7, periodSec = 8f),
-        ProfileBorderDef("comet", "Hujan Komet", "Dua komet berekor cahaya berorbit", Color(0xFF93C5FD), minStreak = 14, periodSec = 10f),
-        ProfileBorderDef("phoenix", "Phoenix Bangkit", "Sayap api phoenix + ekor membara", Color(0xFFFB923C), minStreak = 30, periodSec = 9f),
-        ProfileBorderDef("celestial_dragon", "Naga Langit", "Naga langit mengejar mutiara + awan garis", Color(0xFF2DD4BF), minStreak = 100, periodSec = 14f),
+        ProfileBorderDef("comet", "Hujan Komet", "Dua komet berekor cahaya berorbit", Color(0xFF93C5FD), minStreak = 14, periodSec = 8f),
+        ProfileBorderDef("phoenix", "Phoenix Bangkit", "Sayap api phoenix + ekor membara", Color(0xFFFB923C), minStreak = 30, periodSec = 8f),
+        ProfileBorderDef("celestial_dragon", "Naga Langit", "Naga langit mengejar mutiara + awan garis", Color(0xFF2DD4BF), minStreak = 100, periodSec = 11f),
         // --- Eksklusif developer ---
         ProfileBorderDef(
             DEVELOPER_ID, "Antidop Prime", "Hitam, emas & merah — mahkota + sayap gelap, khusus developer",
-            Color(0xFFDC2626), developerOnly = true, periodSec = 12f,
+            Color(0xFFDC2626), developerOnly = true, periodSec = 9f,
         ),
     )
 
@@ -172,97 +188,107 @@ object ProfileBorderStore {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Komponen dekorasi. Kanvas diasumsikan 1,5x diameter avatar: ring utama di luar
+// tepi lingkaran foto (celah bersih), sisanya ruang luapan untuk ornamen.
+// ---------------------------------------------------------------------------------------------
+
+const val PROFILE_BORDER_OVERFLOW = 1.5f
+
 /**
- * Label istimewa akun developer: pill kecil premium menyatu dengan header —
- * gradien gelap keemasan + border emas tipis + mahkota mini + teks rapi.
- * (Tanpa menampilkan email, tanpa warna norak.)
+ * Ukur anak sebesar [canvasSize] tetapi laporkan footprint layout hanya
+ * [footprintSize], digambar terpusat meluap keluar footprint.
+ *
+ * Ini WAJIB untuk dekorasi yang lebih besar dari kotak avatarnya: tanpa ini,
+ * Modifier.size(kanvas) di dalam parent yang lebih kecil di-coerce Compose ke
+ * batas parent (kanvas menyusut, ring jatuh di DALAM foto dan ornamen hilang).
+ * Dengan modifier ini kanvas benar-benar sebesar [canvasSize] (= 1,5x diameter
+ * foto) sementara layout di sekitarnya hanya menyediakan [footprintSize];
+ * luapannya tidak ter-clip selama ancestor tidak memasang clip dan ada padding
+ * kartu yang cukup (diatur di ProfileScreen).
+ */
+fun Modifier.profileBorderOverflowSize(canvasSize: Dp, footprintSize: Dp): Modifier =
+    this.layout { measurable, _ ->
+        val canvasPx = canvasSize.roundToPx()
+        val footprintPx = footprintSize.roundToPx()
+        val placeable = measurable.measure(Constraints.fixed(canvasPx, canvasPx))
+        layout(footprintPx, footprintPx) {
+            val offset = (footprintPx - canvasPx) / 2
+            placeable.placeRelative(offset, offset)
+        }
+    }
+
+/**
+ * Reduced motion yang SEJATI: aksesibilitas "Remove animations" Android mematikan
+ * ketiga skala animasi sekaligus. ANIMATOR_DURATION_SCALE == 0 sendirian biasanya
+ * cuma setelan developer-options (kecepatan animasi view) dan TIDAK boleh
+ * membekukan border; infinite transition Compose pun memang mengabaikannya.
  */
 @Composable
-fun DeveloperLabel(modifier: Modifier = Modifier) {
-    val gold = Color(0xFFD4AF37)
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(Color(0xFF161009), Color(0xFF2B1E0E), Color(0xFF161009))
-                )
-            )
-            .border(
-                width = 0.8.dp,
-                brush = Brush.horizontalGradient(
-                    listOf(gold.copy(alpha = 0.30f), gold.copy(alpha = 0.90f), gold.copy(alpha = 0.30f))
-                ),
-                shape = RoundedCornerShape(50),
-            )
-            .padding(horizontal = 9.dp, vertical = 3.5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Canvas(Modifier.size(11.dp)) {
-            val w = size.width
-            val h = size.height
-            val crownPath = Path().apply {
-                moveTo(w * 0.06f, h * 0.82f)
-                lineTo(w * 0.02f, h * 0.30f)
-                lineTo(w * 0.32f, h * 0.55f)
-                lineTo(w * 0.50f, h * 0.16f)
-                lineTo(w * 0.68f, h * 0.55f)
-                lineTo(w * 0.98f, h * 0.30f)
-                lineTo(w * 0.94f, h * 0.82f)
-                close()
-            }
-            drawPath(crownPath, Brush.verticalGradient(listOf(Color(0xFFF6E2A0), gold)))
-            drawCircle(Color(0xFFDC2626), w * 0.09f, Offset(w * 0.50f, h * 0.68f))
-        }
-        Text(
-            text = "Developer",
-            color = Color(0xFFF3DFA7),
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.9.sp,
-            maxLines = 1,
-        )
+private fun rememberTrueReduceMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            val resolver = context.contentResolver
+            Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f &&
+                Settings.Global.getFloat(resolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f &&
+                Settings.Global.getFloat(resolver, Settings.Global.WINDOW_ANIMATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Komponen dekorasi. Canvas diasumsikan 1,35× diameter avatar: ring utama tepat
-// di luar tepi lingkaran foto, sisanya ruang luapan untuk ornamen.
-// ---------------------------------------------------------------------------------------------
+private fun fract(x: Float): Float = x - floor(x)
 
-const val PROFILE_BORDER_OVERFLOW = 1.35f
-
+/**
+ * Dekorasi border. [modifier] harus memberi kanvas sebesar
+ * PROFILE_BORDER_OVERFLOW x diameter foto (lihat profileBorderOverflowSize).
+ * [sharedClock] (detik berjalan, dipakai galeri picker) membuat banyak pratinjau
+ * bergerak dari satu clock bersama; tanpa itu dipakai infinite transition sendiri.
+ */
 @Composable
 fun ProfileBorderDecoration(
     borderId: String,
     modifier: Modifier = Modifier,
     animated: Boolean = true,
+    sharedClock: State<Float>? = null,
 ) {
     val def = remember(borderId) { ProfileBorders.byId(borderId) }
-    val reduceMotion = rememberReduceMotionEnabled()
-    // Pose statis deterministik per border (sapuan cahaya tidak seragam di galeri).
-    var phase by remember(borderId) {
-        mutableFloatStateOf(0.16f + (abs(borderId.hashCode()) % 40) / 200f)
+    val reduceMotion = rememberTrueReduceMotion()
+    // Offset fase deterministik per border (sapuan cahaya tidak seragam di galeri,
+    // dan pose statis saat reduced motion tetap elegan).
+    val staticPhase = remember(borderId) {
+        0.16f + (abs(borderId.hashCode()) % 40) / 200f
     }
     val scratch = remember { Path() }
-    val shouldAnimate = animated && !reduceMotion && def != null && def.id != ProfileBorders.NONE_ID
-    LaunchedEffect(borderId, shouldAnimate) {
-        if (!shouldAnimate || def == null) return@LaunchedEffect
-        val startPhase = phase
-        var startNanos = -1L
-        while (true) {
-            withFrameNanos { frame ->
-                if (startNanos < 0L) startNanos = frame
-                val elapsedSec = (frame - startNanos) / 1_000_000_000f
-                phase = (startPhase + elapsedSec / def.periodSec) % 1f
-            }
-        }
+    val shouldAnimate = animated && !reduceMotion && def != null &&
+        def.id != ProfileBorders.NONE_ID
+    // Satu infinite transition per dekorasi tunggal; fase hanya dibaca di fase
+    // draw Canvas di bawah, jadi tidak ada rekomposisi per frame.
+    val ownPhase: State<Float>? = if (shouldAnimate && sharedClock == null && def != null) {
+        val transition = rememberInfiniteTransition(label = "profileBorder")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = (def.periodSec * 1000f).toInt().coerceAtLeast(1000),
+                    easing = LinearEasing,
+                ),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "profileBorderPhase",
+        )
+    } else {
+        null
     }
     if (def == null || def.id == ProfileBorders.NONE_ID) return
     Canvas(modifier) {
-        // Membaca `phase` di fase draw: hanya canvas yang digambar ulang per frame,
-        // tanpa rekomposisi. Satu clock per dekorasi, tanpa alokasi Path per frame.
+        val phase = when {
+            sharedClock != null && shouldAnimate ->
+                fract(sharedClock.value / def.periodSec + staticPhase)
+            ownPhase != null -> fract(ownPhase.value + staticPhase)
+            else -> staticPhase
+        }
         drawProfileBorder(def.id, phase, scratch)
     }
 }
@@ -299,14 +325,14 @@ fun ProfileBorderPreview(
     modifier: Modifier = Modifier,
     animated: Boolean = true,
     dimmed: Boolean = false,
+    sharedClock: State<Float>? = null,
 ) {
     Box(modifier.size(size).alpha(if (dimmed) 0.48f else 1f), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .size(size / PROFILE_BORDER_OVERFLOW)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), CircleShape),
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             if (!avatarUri.isNullOrBlank()) {
@@ -320,7 +346,15 @@ fun ProfileBorderPreview(
                 NeutralPersonIcon(Modifier.fillMaxSize(0.62f))
             }
         }
-        ProfileBorderDecoration(def.id, Modifier.fillMaxSize(), animated = animated)
+        // Hairline tepi foto (di atas foto, di bawah ring dekorasi yang meluap keluar)
+        Box(
+            Modifier
+                .size(size / PROFILE_BORDER_OVERFLOW)
+                .border(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f), CircleShape)
+        )
+        ProfileBorderDecoration(
+            def.id, Modifier.fillMaxSize(), animated = animated, sharedClock = sharedClock,
+        )
     }
 }
 
@@ -346,6 +380,24 @@ fun ProfileBorderPickerSection(
     val cardBg = scheme.surfaceContainerHigh
     val hairline = scheme.outlineVariant.copy(alpha = 0.55f)
     val equipped = ProfileBorders.byId(selectedId)
+    // Satu clock bersama (~30fps) untuk SEMUA pratinjau galeri: semua border
+    // bergerak, tapi hanya satu loop frame dan fase dibaca di fase draw saja.
+    val reduceMotion = rememberTrueReduceMotion()
+    val sharedClock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) return@LaunchedEffect
+        var startNanos = -1L
+        var lastUpdateNanos = 0L
+        while (true) {
+            withFrameNanos { frame ->
+                if (startNanos < 0L) startNanos = frame
+                if (lastUpdateNanos == 0L || frame - lastUpdateNanos >= 33_000_000L) {
+                    lastUpdateNanos = frame
+                    sharedClock.floatValue = (frame - startNanos) / 1_000_000_000f
+                }
+            }
+        }
+    }
 
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -413,10 +465,11 @@ fun ProfileBorderPickerSection(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(contentAlignment = Alignment.TopEnd) {
-                        // Hanya yang terpasang dianimasikan; sisanya pose statis (hemat baterai).
+                        // Semua pratinjau bergerak dari clock bersama di atas.
                         ProfileBorderPreview(
                             def = def, size = 78.dp, avatarUri = avatarUri,
-                            animated = selected, dimmed = !unlocked,
+                            animated = true, dimmed = !unlocked,
+                            sharedClock = sharedClock,
                         )
                         if (selected) {
                             Box(
@@ -498,11 +551,11 @@ private fun LockBadge(modifier: Modifier = Modifier) {
 
 // ---------------------------------------------------------------------------------------------
 // Mesin gambar Canvas. R = radius avatar; semua ukuran relatif terhadap R.
-// Disiplin ruang: tidak ada isian di dalam 0,98R — hanya ring di ≥1,0R dan
-// ornamen yang berakar di ring lalu menjorok keluar (maks ≈1,32R).
+// Disiplin ruang: tidak ada isian di dalam 1,0R — ring berpusat di 1,065R
+// (tepi dalamnya ≈1,03R, celah bersih dari foto) dan ornamen berakar di ring
+// lalu menjorok keluar (maks ≈1,44R, kanvas 1,5R).
 // ---------------------------------------------------------------------------------------------
 
-private fun fract(x: Float): Float = x - floor(x)
 private fun pulse(p: Float, cycles: Int, offset: Float = 0f): Float =
     0.5f + 0.5f * sin((2.0 * PI * (cycles * p + offset)).toFloat())
 
@@ -539,34 +592,52 @@ private fun DrawScope.dashedRing(
     )
 }
 
+/** Radius pusat ring utama (relatif R foto): di luar tepi foto dengan celah bersih. */
+private const val RING_R = 1.065f
+
 /**
- * Ring metalik tipis-elegan di luar foto: glow lembut berlapis, badan ring
- * bergradasi gelap→terang (tiga lapisan stroke), hairline dalam, dan sapuan
- * cahaya (shine arc) yang berputar pelan + pantulan redup di sisi berlawanan.
+ * Ring metalik mewah di luar foto: glow lembut berdenyut, badan ring bergradasi
+ * sweep (gelap-terang-gelap mengelilingi lingkaran, seperti logam dipoles),
+ * hairline dalam, dan sapuan shine terang berputar dengan kilau bintang di
+ * kepalanya — gerakan harus TERLIHAT, bukan samar. [width] adalah ketebalan
+ * relatif lama; badan ring digambar 1,6x-nya agar tegas di ukuran avatar.
  * [double] menambah ring luar hairline untuk tema level tinggi / eksklusif.
  */
 private fun DrawScope.metallicRing(
-    c: Offset, r: Float, p: Float,
+    scratch: Path, c: Offset, r: Float, p: Float,
     deep: Color, main: Color, light: Color,
-    width: Float = 0.038f, shineDir: Int = 1, shineCycles: Int = 1, double: Boolean = false,
+    width: Float = 0.034f, shineDir: Int = 1, shineCycles: Int = 2, double: Boolean = false,
 ) {
-    // Glow lembut di luar ring (inner edge tetap ≥1,0R — foto tidak tertutup)
-    ringStroke(c, r * 1.05f, main, r * 0.09f, alpha = 0.09f + 0.04f * pulse(p, 2))
-    ringStroke(c, r * 1.035f, main, r * 0.05f, alpha = 0.10f)
-    // Badan ring metalik
-    ringStroke(c, r * 1.02f, deep, r * (width * 1.6f), alpha = 0.95f)
-    ringStroke(c, r * 1.02f, main, r * width)
-    ringStroke(c, r * 0.998f, light, r * 0.011f, alpha = 0.50f)
+    val w = r * width * 1.6f
+    // Glow lembut di luar ring (tepi dalam tetap >1,0R — foto tidak tertutup)
+    ringStroke(c, r * 1.10f, main, r * 0.13f, alpha = 0.10f + 0.06f * pulse(p, 2))
+    ringStroke(c, r * 1.085f, main, r * 0.08f, alpha = 0.14f)
+    // Alas gelap sedikit lebih lebar: memberi kedalaman / bayangan ring
+    ringStroke(c, r * RING_R, deep, w * 1.55f, alpha = 0.95f)
+    // Badan ring metalik bergradasi sweep
+    drawCircle(
+        brush = Brush.sweepGradient(
+            listOf(deep, main, light, main, deep, main, light, main, deep),
+            center = c,
+        ),
+        radius = r * RING_R, center = c, style = Stroke(w),
+    )
+    // Sorotan cahaya tetap dari atas-kiri (sumber cahaya) + hairline dalam
+    arcSeg(c, r * RING_R, -168f, 96f, Color.White, w * 0.42f, alpha = 0.20f)
+    ringStroke(c, r * 1.030f, light, r * 0.012f, alpha = 0.55f)
     if (double) {
-        ringStroke(c, r * 1.078f, main, r * 0.015f, alpha = 0.80f)
-        ringStroke(c, r * 1.078f, light, r * 0.006f, alpha = 0.45f)
+        ringStroke(c, r * 1.148f, main, r * 0.020f, alpha = 0.85f)
+        ringStroke(c, r * 1.148f, light, r * 0.008f, alpha = 0.50f)
     }
-    // Sapuan cahaya berputar (tiga lapisan memudar di ujung)
+    // Sapuan shine berputar: tiga lapisan memudar + kilau di kepala sapuan
     val shine = -90f + shineDir * 360f * shineCycles * p
-    arcSeg(c, r * 1.02f, shine - 40f, 80f, light, r * (width * 1.2f), alpha = 0.18f)
-    arcSeg(c, r * 1.02f, shine - 25f, 50f, Color.White, r * (width * 0.95f), alpha = 0.36f)
-    arcSeg(c, r * 1.02f, shine - 11f, 22f, Color.White, r * (width * 0.65f), alpha = 0.65f)
-    arcSeg(c, r * 1.02f, shine + 162f, 36f, light, r * (width * 0.9f), alpha = 0.14f)
+    arcSeg(c, r * RING_R, shine - 42f, 84f, light, w * 1.35f, alpha = 0.30f)
+    arcSeg(c, r * RING_R, shine - 26f, 52f, lerp(light, Color.White, 0.6f), w * 1.0f, alpha = 0.58f)
+    arcSeg(c, r * RING_R, shine - 13f, 26f, Color.White, w * 0.62f, alpha = 0.95f)
+    arcSeg(c, r * RING_R, shine + 158f, 44f, light, w * 0.9f, alpha = 0.20f)
+    val glint = pt(c, r * RING_R, shine)
+    drawCircle(light, r * 0.075f, glint, alpha = 0.35f)
+    sparkle(scratch, glint, r * 0.095f, Color.White, 0.92f, rotDeg = shine + 45f)
 }
 
 /** Bintang kilau 4 sudut, kecil & halus. */
@@ -591,7 +662,7 @@ private fun DrawScope.sparkle(
 private fun DrawScope.gemDiamond(
     scratch: Path, c: Offset, r: Float, deg: Float, size: Float, color: Color, alpha: Float = 1f,
 ) {
-    val center = pt(c, r * 1.02f, deg)
+    val center = pt(c, r * RING_R, deg)
     rotate(deg + 90f, center) {
         scratch.reset()
         scratch.moveTo(center.x, center.y - size)
@@ -649,16 +720,16 @@ private fun DrawScope.wingLayered(
     back: Color, mid: Color, front: Color,
     flapDeg: Float, scale: Float = 1f, alpha: Float = 0.97f, veinColor: Color? = null,
 ) {
-    val origin = Offset(c.x + side * r * 0.94f, c.y + r * 0.12f)
+    val origin = Offset(c.x + side * r * 0.99f, c.y + r * 0.10f)
     rotate(side * flapDeg, origin) {
         // Baris belakang: bulu panjang menyapu ke atas-luar
         for (f in 0 until 4) {
             val t = f / 3f
-            val dir = if (side > 0) -74f + t * 58f else 254f - t * 58f
+            val dir = if (side > 0) -66f + t * 72f else 246f - t * 72f
             val base = Offset(origin.x, origin.y - r * 0.05f + t * r * 0.10f)
             feather(
                 scratch, base, dir,
-                len = r * scale * (0.48f - 0.16f * t), width = r * scale * 0.135f,
+                len = r * scale * (0.56f - 0.19f * t), width = r * scale * 0.145f,
                 color = lerp(back, mid, t), alpha = alpha * (0.94f - 0.10f * t),
                 veinColor = veinColor,
             )
@@ -666,11 +737,11 @@ private fun DrawScope.wingLayered(
         // Baris depan: bulu pendek lebih terang menimpa pangkal
         for (f in 0 until 3) {
             val t = f / 2f
-            val dir = if (side > 0) -66f + t * 44f else 246f - t * 44f
+            val dir = if (side > 0) -58f + t * 56f else 238f - t * 56f
             val base = Offset(origin.x - side * r * 0.015f, origin.y - r * 0.03f + t * r * 0.08f)
             feather(
                 scratch, base, dir,
-                len = r * scale * (0.34f - 0.09f * t), width = r * scale * 0.115f,
+                len = r * scale * (0.40f - 0.11f * t), width = r * scale * 0.125f,
                 color = lerp(mid, front, t), alpha = alpha,
                 veinColor = veinColor,
             )
@@ -679,8 +750,11 @@ private fun DrawScope.wingLayered(
         rotate(side * -28f, origin) {
             drawOval(
                 color = mid,
-                topLeft = Offset(origin.x - r * scale * 0.10f, origin.y - r * scale * 0.065f),
-                size = Size(r * scale * 0.20f, r * scale * 0.13f),
+                topLeft = Offset(
+                    origin.x - r * scale * 0.085f + side * r * 0.03f,
+                    origin.y - r * scale * 0.055f,
+                ),
+                size = Size(r * scale * 0.17f, r * scale * 0.11f),
                 alpha = alpha,
             )
         }
@@ -781,7 +855,7 @@ private fun DrawScope.crownRefined(
     scratch: Path, c: Offset, r: Float, width: Float, height: Float,
     main: Color, light: Color, deep: Color, gemColor: Color, bob: Float,
 ) {
-    val baseY = c.y - r * 0.965f + bob
+    val baseY = c.y - r * 1.005f + bob
     val left = c.x - width / 2
     val right = c.x + width / 2
     val leftTip = Offset(left + width * 0.05f, baseY - height * 0.74f)
@@ -827,10 +901,10 @@ private fun DrawScope.laurel(
         for (i in 0 until 5) {
             val t = i / 4f
             val deg = 90f + side * (16f + i * 14f)
-            val base = pt(c, r * 1.045f, deg)
+            val base = pt(c, r * 1.09f, deg)
             feather(
                 scratch, base, deg + side * 88f,
-                len = r * (0.17f + 0.05f * t), width = r * 0.075f,
+                len = r * (0.20f + 0.06f * t), width = r * 0.082f,
                 color = lerp(deep, light, t), alpha = alpha,
             )
         }
@@ -887,9 +961,9 @@ private fun DrawScope.starField(
 ) {
     for (i in 0 until count) {
         val deg = degFrom + hash01(i, salt) * degSpan
-        val pos = pt(c, r * (1.09f + hash01(i, salt + 1) * 0.15f), deg)
+        val pos = pt(c, r * (1.13f + hash01(i, salt + 1) * 0.19f), deg)
         val twinkle = 0.25f + 0.75f * pulse(p, 3, hash01(i, salt + 2))
-        sparkle(scratch, pos, r * 0.055f, color, twinkle * 0.85f, rotDeg = 45f * p + i * 17f)
+        sparkle(scratch, pos, r * 0.062f, color, twinkle * 0.9f, rotDeg = 45f * p + i * 17f)
     }
 }
 
@@ -900,7 +974,7 @@ private fun DrawScope.embers(
     for (i in 0 until count) {
         val life = fract(cycles * p + hash01(i, salt))
         val deg = hash01(i, salt + 1) * 360f + life * 24f
-        val pos = pt(c, r * (1.10f + life * 0.15f), deg)
+        val pos = pt(c, r * (1.13f + life * 0.19f), deg)
         drawCircle(
             color, r * 0.020f * (1f - life * 0.4f), pos,
             alpha = sin((PI * life).toFloat()) * 0.85f,
@@ -921,17 +995,17 @@ private fun DrawScope.dragonSlim(
 ) {
     val twoPi = (2.0 * PI).toFloat()
     val headDeg = headBaseDeg + dir * 9f * sin(twoPi * p)
-    val thickness = r * 0.072f
+    val thickness = r * 0.078f
     val segments = 30
     // Badan dari ekor ke kepala agar kepala di lapisan teratas
     for (i in segments downTo 0) {
         val t = i.toFloat() / segments
         val deg = headDeg - dir * t * spanDeg
         val wave = sin(twoPi * (2 * p - t * 1.5f)) * r * 0.018f
-        val center = pt(c, r * 1.055f + wave, deg)
+        val center = pt(c, r * 1.095f + wave, deg)
         val segR = thickness * (1f - t * 0.58f) * (0.90f + 0.10f * sin((PI * (1f - t)).toFloat()))
         if (i % 4 == 2 && i in 3 until segments - 3) {
-            val finBase = pt(c, r * 1.055f + wave + segR * 0.55f, deg)
+            val finBase = pt(c, r * 1.095f + wave + segR * 0.55f, deg)
             flame(scratch, finBase, deg, segR * 1.7f, segR * 1.05f, accent, lerp(accent, Color.White, 0.45f), 0.88f)
         }
         drawCircle(lerp(body, accent, t * 0.22f), segR, center)
@@ -949,7 +1023,7 @@ private fun DrawScope.dragonSlim(
     }
     // Rumbai ekor
     val tailDeg = headDeg - dir * spanDeg
-    val tailCenter = pt(c, r * 1.055f, tailDeg)
+    val tailCenter = pt(c, r * 1.095f, tailDeg)
     for (k in -1..1) {
         feather(
             scratch, tailCenter, tailDeg - dir * 92f + k * 30f,
@@ -957,7 +1031,7 @@ private fun DrawScope.dragonSlim(
         )
     }
     // Kepala kecil: moncong searah tangen gerak
-    val headCenter = pt(c, r * 1.065f, headDeg)
+    val headCenter = pt(c, r * 1.105f, headDeg)
     val hs = r * 0.115f
     val faceDeg = headDeg + dir * 90f
     rotate(faceDeg, headCenter) {
@@ -1019,7 +1093,7 @@ private fun DrawScope.dragonSlim(
         drawPath(scratch, accent, style = Stroke(hs * 0.07f, cap = StrokeCap.Round))
     }
     if (pearl) {
-        val pearlCenter = pt(c, r * 1.15f, headDeg + dir * 27f)
+        val pearlCenter = pt(c, r * 1.20f, headDeg + dir * 27f)
         val glow = 0.6f + 0.4f * pulse(p, 2)
         drawCircle(Color(0xFF99F6E4), r * 0.15f * glow, pearlCenter, alpha = 0.25f)
         drawCircle(Color(0xFF0F766E), r * 0.095f, pearlCenter)
@@ -1037,39 +1111,40 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
     when (id) {
         // ---- Gratis: minimalis premium ----
         "neon_orbit" -> {
-            metallicRing(c, r, p, Color(0xFF155E75), Color(0xFF22D3EE), Color(0xFFCFFAFE), width = 0.034f)
+            metallicRing(scratch, c, r, p, Color(0xFF155E75), Color(0xFF22D3EE), Color(0xFFCFFAFE), width = 0.034f)
             val dash = r * 0.16f
             val gap = r * 0.13f
-            dashedRing(c, r * 1.135f, Color(0xFFA78BFA), r * 0.020f, dash, gap, -p * (dash + gap) * 4, alpha = 0.55f)
+            dashedRing(c, r * 1.185f, Color(0xFFA78BFA), r * 0.022f, dash, gap, -p * (dash + gap) * 4, alpha = 0.60f)
             val satDeg = 360f * p - 90f
-            arcSeg(c, r * 1.135f, satDeg - 54f, 48f, Color(0xFF22D3EE), r * 0.030f, alpha = 0.32f)
-            arcSeg(c, r * 1.135f, satDeg - 30f, 25f, Color(0xFFA5F3FC), r * 0.034f, alpha = 0.55f)
-            val sat = pt(c, r * 1.135f, satDeg)
-            drawCircle(Color(0xFF22D3EE), r * 0.085f, sat, alpha = 0.28f)
-            drawCircle(Color.White, r * 0.042f, sat)
-            drawCircle(Color(0xFF0891B2), r * 0.026f, sat)
+            arcSeg(c, r * 1.185f, satDeg - 54f, 48f, Color(0xFF22D3EE), r * 0.034f, alpha = 0.38f)
+            arcSeg(c, r * 1.185f, satDeg - 30f, 25f, Color(0xFFA5F3FC), r * 0.038f, alpha = 0.65f)
+            val sat = pt(c, r * 1.185f, satDeg)
+            drawCircle(Color(0xFF22D3EE), r * 0.105f, sat, alpha = 0.32f)
+            drawCircle(Color.White, r * 0.052f, sat)
+            drawCircle(Color(0xFF0891B2), r * 0.032f, sat)
+            sparkle(scratch, sat, r * 0.10f, Color.White, 0.75f, rotDeg = satDeg)
             starField(scratch, c, r, p, count = 3, salt = 5, color = Color(0xFFCFFAFE))
         }
 
         "sakura" -> {
             val pink = Color(0xFFF2A7C3)
-            metallicRing(c, r, p, Color(0xFF8A4B5E), pink, Color(0xFFFFF0F5), width = 0.034f, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF8A4B5E), pink, Color(0xFFFFF0F5), width = 0.034f, shineDir = -1)
             blossom(
-                scratch, pt(c, r * 1.09f, -138f), r * 0.155f, pink, 0.96f,
+                scratch, pt(c, r * 1.14f, -138f), r * 0.175f, pink, 0.97f,
                 rotDeg = -18f + 13f * sin(twoPi * p),
             )
             blossom(
-                scratch, pt(c, r * 1.085f, 44f), r * 0.115f, pink, 0.92f,
+                scratch, pt(c, r * 1.135f, 44f), r * 0.135f, pink, 0.94f,
                 rotDeg = 24f - 11f * sin(twoPi * p + 1.4f),
             )
             for (i in 0 until 7) {
                 val life = fract(p + hash01(i, 13))
                 val deg = hash01(i, 14) * 360f + life * 72f
-                val pos = pt(c, r * (1.10f + 0.09f * sin(twoPi * (2 * life + hash01(i, 15)))), deg)
+                val pos = pt(c, r * (1.15f + 0.10f * sin(twoPi * (2 * life + hash01(i, 15)))), deg)
                 val alpha = sin((PI * life).toFloat()).coerceIn(0f, 1f)
                 feather(
                     scratch, pt(pos, -r * 0.05f, deg + 90f + life * 200f), deg + 90f + life * 200f,
-                    len = r * (0.105f + hash01(i, 16) * 0.045f), width = r * 0.075f,
+                    len = r * (0.12f + hash01(i, 16) * 0.05f), width = r * 0.085f,
                     color = lerp(pink, Color.White, hash01(i, 17) * 0.55f), alpha = alpha * 0.92f,
                     veinColor = Color(0xFFEC4899),
                 )
@@ -1077,7 +1152,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
         }
 
         "ocean" -> {
-            metallicRing(c, r, p, Color(0xFF075985), Color(0xFF38BDF8), Color(0xFFE0F2FE), width = 0.034f)
+            metallicRing(scratch, c, r, p, Color(0xFF075985), Color(0xFF38BDF8), Color(0xFFE0F2FE), width = 0.034f)
             // Ombak beriak di busur bawah (tiga lapisan)
             val waveCols = arrayOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFFBAE6FD))
             for (layer in 0 until 3) {
@@ -1085,7 +1160,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                 val dirSign = if (layer % 2 == 0) 1f else -1f
                 for (s in 0..31) {
                     val deg = 28f + s * 4f
-                    val rad = r * (1.065f + layer * 0.052f) +
+                    val rad = r * (1.11f + layer * 0.058f) +
                         r * 0.030f * sin((deg * PI / 180.0 * 5 + dirSign * twoPi * 2 * p + layer * 1.1f).toFloat())
                     val pos = pt(c, rad, deg)
                     if (s == 0) scratch.moveTo(pos.x, pos.y) else scratch.lineTo(pos.x, pos.y)
@@ -1097,7 +1172,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
             }
             // Buih + mutiara kecil di dasar + gelembung naik di sisi
             for (i in 0 until 6) {
-                val pos = pt(c, r * 1.185f, 42f + i * 19f)
+                val pos = pt(c, r * 1.26f, 42f + i * 19f)
                 drawCircle(Color.White, r * 0.020f, pos, alpha = 0.35f + 0.55f * pulse(p, 2, i * 0.21f))
             }
             gemDiamond(scratch, c, r, 90f, r * 0.070f, Color(0xFFBAE6FD))
@@ -1105,7 +1180,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                 val life = fract(2 * p + hash01(i, 21))
                 val side = if (i % 2 == 0) 1f else -1f
                 val pos = Offset(
-                    c.x + side * r * (1.13f + 0.05f * sin(twoPi * (life * 2 + hash01(i, 22)))),
+                    c.x + side * r * (1.19f + 0.05f * sin(twoPi * (life * 2 + hash01(i, 22)))),
                     c.y + r * 0.68f - life * r * 1.36f,
                 )
                 val alpha = sin((PI * life).toFloat())
@@ -1116,20 +1191,20 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
 
         // ---- Level 2–10: makin berlapis ----
         "aurora" -> {
-            metallicRing(c, r, p, Color(0xFF134E4A), Color(0xFF34D399), Color(0xFFD1FAE5), width = 0.032f, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF134E4A), Color(0xFF34D399), Color(0xFFD1FAE5), width = 0.032f, shineDir = -1)
             val ribbonCols = arrayOf(Color(0xFF34D399), Color(0xFF2DD4BF), Color(0xFF818CF8))
             for (layer in 0 until 3) {
                 scratch.reset()
                 for (s in 0..39) {
                     val deg = -168f + s * 4f
-                    val rad = r * (1.075f + layer * 0.058f) +
+                    val rad = r * (1.12f + layer * 0.065f) +
                         r * 0.034f * sin((deg * PI / 180.0 * 3 + twoPi * p + layer * 1.25f).toFloat())
                     val pos = pt(c, rad, deg)
                     if (s == 0) scratch.moveTo(pos.x, pos.y) else scratch.lineTo(pos.x, pos.y)
                 }
                 drawPath(
-                    scratch, ribbonCols[layer], alpha = 0.40f - layer * 0.05f,
-                    style = Stroke(r * (0.046f - layer * 0.009f), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    scratch, ribbonCols[layer], alpha = 0.48f - layer * 0.06f,
+                    style = Stroke(r * (0.056f - layer * 0.010f), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
                 if (layer == 0) {
                     drawPath(
@@ -1143,31 +1218,31 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
         }
 
         "crystal" -> {
-            metallicRing(c, r, p, Color(0xFF155E75), Color(0xFF7DD3FC), Color.White, width = 0.034f, double = true)
+            metallicRing(scratch, c, r, p, Color(0xFF155E75), Color(0xFF7DD3FC), Color.White, width = 0.034f, double = true)
             val light = Color(0xFFE0F2FE)
             val mid = Color(0xFF38BDF8)
             val deep = Color(0xFF0369A1)
             val cluster = arrayOf(
-                Triple(-152f, 0.19f, 0.105f), Triple(-122f, 0.26f, 0.13f),
-                Triple(-90f, 0.295f, 0.145f), Triple(-58f, 0.26f, 0.13f),
-                Triple(-28f, 0.19f, 0.105f),
+                Triple(-152f, 0.22f, 0.115f), Triple(-122f, 0.30f, 0.14f),
+                Triple(-90f, 0.34f, 0.155f), Triple(-58f, 0.30f, 0.14f),
+                Triple(-28f, 0.22f, 0.115f),
             )
             for ((index, shardDef) in cluster.withIndex()) {
                 val (deg, len, width) = shardDef
                 val breathe = 1f + 0.045f * pulse(p, 2, index * 0.17f)
                 crystalShard(
-                    scratch, pt(c, r * 1.015f, deg), deg,
+                    scratch, pt(c, r * 1.04f, deg), deg,
                     r * len * breathe, r * width, light, mid, deep, 0.96f,
                 )
             }
-            crystalShard(scratch, pt(c, r * 1.015f, 168f), 168f, r * 0.135f, r * 0.085f, light, mid, deep, 0.9f)
-            crystalShard(scratch, pt(c, r * 1.015f, 12f), 12f, r * 0.135f, r * 0.085f, light, mid, deep, 0.9f)
+            crystalShard(scratch, pt(c, r * 1.04f, 168f), 168f, r * 0.16f, r * 0.09f, light, mid, deep, 0.92f)
+            crystalShard(scratch, pt(c, r * 1.04f, 12f), 12f, r * 0.16f, r * 0.09f, light, mid, deep, 0.92f)
             gemDiamond(scratch, c, r, 90f, r * 0.075f, Color(0xFFA5F3FC))
             starField(scratch, c, r, p, count = 6, salt = 41, color = Color.White)
         }
 
         "volt" -> {
-            metallicRing(c, r, p, Color(0xFF713F12), Color(0xFFFACC15), Color(0xFFFEF9C3), width = 0.034f, shineCycles = 2)
+            metallicRing(scratch, c, r, p, Color(0xFF713F12), Color(0xFFFACC15), Color(0xFFFEF9C3), width = 0.034f, shineCycles = 2)
             // Busur listrik bergerigi halus di atas & bawah
             for (arcIndex in 0 until 2) {
                 val from = if (arcIndex == 0) -162f else 18f
@@ -1176,7 +1251,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                     for (s in 0..36) {
                         val deg = from + s * 4f
                         val jitter = r * 0.020f * sin((deg * PI / 180.0 * 11 + twoPi * 4 * p + arcIndex * 2.0f).toFloat())
-                        val pos = pt(c, r * 1.095f + jitter, deg)
+                        val pos = pt(c, r * 1.15f + jitter, deg)
                         if (s == 0) scratch.moveTo(pos.x, pos.y) else scratch.lineTo(pos.x, pos.y)
                     }
                     drawPath(
@@ -1190,13 +1265,13 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
             for (i in 0 until 2) {
                 val deg = if (i == 0) -14f else 194f
                 val flicker = 0.55f + 0.45f * pulse(p, 6, i * 0.37f)
-                bolt(scratch, pt(c, r * 1.13f, deg), deg, r * 0.165f, Color(0xFFFACC15), flicker)
+                bolt(scratch, pt(c, r * 1.19f, deg), deg, r * 0.19f, Color(0xFFFACC15), flicker)
             }
             embers(c, r, p, count = 6, salt = 51, color = Color(0xFFA5F3FC), cycles = 2)
         }
 
         "flame" -> {
-            metallicRing(c, r, p, Color(0xFF7C2D12), Color(0xFFF97316), Color(0xFFFDE68A), width = 0.036f, shineCycles = 2)
+            metallicRing(scratch, c, r, p, Color(0xFF7C2D12), Color(0xFFF97316), Color(0xFFFDE68A), width = 0.036f, shineCycles = 2)
             // Lidah api bergradien mengelilingi busur bawah, ujung melengkung ke atas-samping
             for (row in 0 until 2) {
                 val count = if (row == 0) 11 else 10
@@ -1204,10 +1279,10 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                     val deg = 18f + (i + row * 0.5f) * (144f / 10f)
                     val t = 1f - abs(deg - 90f) / 78f
                     val flicker = 0.88f + 0.12f * sin(twoPi * 3 * p + i * 2.1f + row * 1.3f)
-                    val len = r * (0.15f + 0.18f * t) * flicker * (if (row == 0) 1f else 0.66f)
+                    val len = r * (0.17f + 0.20f * t) * flicker * (if (row == 0) 1f else 0.66f)
                     val sway = (if (deg < 90f) -1f else 1f) * r * 0.040f * t
                     flame(
-                        scratch, pt(c, r * 0.995f, deg), deg, len, r * (0.095f + 0.05f * t),
+                        scratch, pt(c, r * 1.03f, deg), deg, len, r * (0.105f + 0.055f * t),
                         outer = if (row == 0) Color(0xFFDC2626) else Color(0xFFF97316),
                         inner = Color(0xFFFBBF24),
                         alpha = if (row == 0) 0.96f else 0.85f, sway = sway,
@@ -1220,21 +1295,28 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
 
         "lava" -> {
             // Ring obsidian tebal-ramping dengan retakan berpijar
-            ringStroke(c, r * 1.045f, Color(0xFFDC2626), r * 0.09f, alpha = 0.10f + 0.05f * pulse(p, 2))
-            ringStroke(c, r * 1.03f, Color(0xFF1C1917), r * 0.088f)
-            ringStroke(c, r * 1.03f, Color(0xFF292524), r * 0.068f)
-            ringStroke(c, r * 0.99f, Color(0xFF78716C), r * 0.010f, alpha = 0.55f)
+            ringStroke(c, r * 1.11f, Color(0xFFDC2626), r * 0.13f, alpha = 0.12f + 0.07f * pulse(p, 2))
+            ringStroke(c, r * RING_R, Color(0xFF1C1917), r * 0.095f)
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    listOf(Color(0xFF1C1917), Color(0xFF44403C), Color(0xFF292524), Color(0xFF57534E), Color(0xFF1C1917)),
+                    center = c,
+                ),
+                radius = r * RING_R, center = c, style = Stroke(r * 0.074f),
+            )
+            ringStroke(c, r * 1.028f, Color(0xFFA8A29E), r * 0.012f, alpha = 0.60f)
             for (i in 0 until 9) {
                 val start = hash01(i, 71) * 360f
                 val glow = 0.45f + 0.55f * pulse(p, 2, hash01(i, 72))
-                arcSeg(c, r * 1.03f, start, 13f + hash01(i, 73) * 14f, Color(0xFFEA580C), r * 0.034f, alpha = glow)
-                arcSeg(c, r * 1.03f, start + 2.5f, 8f, Color(0xFFFDE68A), r * 0.014f, alpha = glow)
+                arcSeg(c, r * RING_R, start, 13f + hash01(i, 73) * 14f, Color(0xFFEA580C), r * 0.038f, alpha = glow)
+                arcSeg(c, r * RING_R, start + 2.5f, 8f, Color(0xFFFDE68A), r * 0.016f, alpha = glow)
             }
-            arcSeg(c, r * 1.03f, -90f + 360f * p - 26f, 52f, Color(0xFFFDBA74), r * 0.020f, alpha = 0.35f)
+            arcSeg(c, r * RING_R, -90f + 360f * 2 * p - 26f, 52f, Color(0xFFFDBA74), r * 0.030f, alpha = 0.55f)
+            sparkle(scratch, pt(c, r * RING_R, -90f + 360f * 2 * p), r * 0.09f, Color.White, 0.85f, rotDeg = 360f * p)
             // Serpihan obsidian di atas + tetesan lava di bawah
             for (deg in floatArrayOf(-118f, -90f, -62f)) {
                 crystalShard(
-                    scratch, pt(c, r * 1.03f, deg), deg, r * 0.17f, r * 0.10f,
+                    scratch, pt(c, r * 1.06f, deg), deg, r * 0.20f, r * 0.11f,
                     Color(0xFF44403C), Color(0xFF292524), Color(0xFFEA580C), 0.97f,
                 )
             }
@@ -1243,25 +1325,25 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                 val drip = 0.5f + 0.5f * sin(twoPi * p + i * 1.9f)
                 val len = r * (0.12f + 0.09f * drip)
                 flame(
-                    scratch, pt(c, r * 1.02f, deg), deg, len, r * 0.075f,
+                    scratch, pt(c, r * 1.05f, deg), deg, len, r * 0.082f,
                     Color(0xFFF97316), Color(0xFFFDE68A), 0.95f,
                 )
-                drawCircle(Color(0xFFFDE68A), r * 0.026f, pt(c, r * 1.02f + len, deg), alpha = 0.9f)
+                drawCircle(Color(0xFFFDE68A), r * 0.028f, pt(c, r * 1.05f + len, deg), alpha = 0.9f)
             }
             embers(c, r, p, count = 6, salt = 74, color = Color(0xFFFB923C))
         }
 
         "hologram" -> {
-            metallicRing(c, r, p, Color(0xFF164E63), Color(0xFF22D3EE), Color.White, width = 0.030f, shineCycles = 2)
+            metallicRing(scratch, c, r, p, Color(0xFF164E63), Color(0xFF22D3EE), Color.White, width = 0.030f, shineCycles = 2)
             val magenta = Color(0xFFF472B6)
-            arcSeg(c, r * 1.068f, 360f * p + 24f, 72f, magenta, r * 0.016f, alpha = 0.65f)
-            arcSeg(c, r * 1.068f, 360f * p + 204f, 52f, magenta, r * 0.016f, alpha = 0.50f)
+            arcSeg(c, r * 1.15f, 360f * p + 24f, 72f, magenta, r * 0.020f, alpha = 0.75f)
+            arcSeg(c, r * 1.15f, 360f * p + 204f, 52f, magenta, r * 0.020f, alpha = 0.60f)
             val dash = r * 0.13f
             val gap = r * 0.10f
-            dashedRing(c, r * 1.125f, Color(0xFF22D3EE), r * 0.018f, dash, gap, p * (dash + gap) * 5, alpha = 0.50f)
+            dashedRing(c, r * 1.21f, Color(0xFF22D3EE), r * 0.020f, dash, gap, p * (dash + gap) * 5, alpha = 0.60f)
             for (i in 0 until 6) {
                 val deg = -360f * p + i * 60f + 18f
-                val pos = pt(c, r * 1.125f, deg)
+                val pos = pt(c, r * 1.21f, deg)
                 val s = r * (0.042f + 0.014f * pulse(p, 5, i * 0.19f))
                 rotate(deg + 45f, pos) {
                     drawRect(
@@ -1274,13 +1356,13 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
         }
 
         "galaxy" -> {
-            metallicRing(c, r, p, Color(0xFF312E81), Color(0xFF8B5CF6), Color(0xFFEDE9FE), width = 0.036f, double = true, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF312E81), Color(0xFF8B5CF6), Color(0xFFEDE9FE), width = 0.036f, double = true, shineDir = -1)
             // Dua lengan spiral bintang di luar ring
             for (arm in 0 until 2) {
                 for (i in 0 until 16) {
                     val t = i / 15f
                     val deg = 360f * p + arm * 180f + t * 192f
-                    val pos = pt(c, r * (1.00f + t * 0.24f), deg)
+                    val pos = pt(c, r * (1.04f + t * 0.28f), deg)
                     val twinkle = 0.35f + 0.65f * pulse(p, 3, hash01(i + arm * 40, 81))
                     drawCircle(
                         lerp(Color.White, if (arm == 0) Color(0xFF8B5CF6) else Color(0xFFEC4899), t),
@@ -1290,7 +1372,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
             }
             starField(scratch, c, r, p, count = 8, salt = 84, color = Color.White)
             // Planet bercincin berorbit pelan
-            val planet = pt(c, r * 1.155f, -360f * p + 38f)
+            val planet = pt(c, r * 1.20f, -360f * p + 38f)
             drawCircle(Color(0xFFF59E0B), r * 0.082f, planet)
             drawCircle(Color(0xFFFDE68A), r * 0.066f, Offset(planet.x - r * 0.016f, planet.y - r * 0.016f))
             rotate(-18f, planet) {
@@ -1305,7 +1387,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
 
         "dragon_gold" -> {
             metallicRing(
-                c, r, p, Color(0xFF92400E), Color(0xFFF59E0B), Color(0xFFFEF3C7),
+                scratch, c, r, p, Color(0xFF92400E), Color(0xFFF59E0B), Color(0xFFFEF3C7),
                 width = 0.036f, double = true,
             )
             dragonSlim(
@@ -1325,13 +1407,13 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
             val flap = 4.5f * sin(twoPi * 2 * p)
             wingLayered(scratch, c, r, -1, goldDeep, gold, goldLight, flapDeg = flap, scale = 0.92f)
             wingLayered(scratch, c, r, 1, goldDeep, gold, goldLight, flapDeg = flap, scale = 0.92f)
-            metallicRing(c, r, p, goldDeep, gold, goldLight, width = 0.040f, double = true)
+            metallicRing(scratch, c, r, p, goldDeep, gold, goldLight, width = 0.040f, double = true)
             laurel(scratch, c, r, Color(0xFF65A30D), goldLight)
             gemDiamond(scratch, c, r, 0f, r * 0.072f, Color(0xFF3B82F6))
             gemDiamond(scratch, c, r, 90f, r * 0.072f, Color(0xFF10B981))
             gemDiamond(scratch, c, r, 180f, r * 0.072f, Color(0xFFEF4444))
             crownRefined(
-                scratch, c, r, width = r * 0.60f, height = r * 0.32f,
+                scratch, c, r, width = r * 0.64f, height = r * 0.37f,
                 main = gold, light = goldLight, deep = goldDeep,
                 gemColor = Color(0xFFEF4444), bob = r * 0.018f * sin(twoPi * 2 * p),
             )
@@ -1340,21 +1422,21 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
 
         // ---- Streak ----
         "fireflies" -> {
-            metallicRing(c, r, p, Color(0xFF2F3B1E), Color(0xFF9DBE5A), Color(0xFFECFCCB), width = 0.032f, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF2F3B1E), Color(0xFF9DBE5A), Color(0xFFECFCCB), width = 0.032f, shineDir = -1)
             // Ranting daun kecil di busur bawah
             for (side in intArrayOf(-1, 1)) {
                 for (i in 0 until 3) {
                     val deg = 90f + side * (34f + i * 17f)
                     feather(
-                        scratch, pt(c, r * 1.03f, deg), deg + side * 72f,
-                        len = r * 0.17f, width = r * 0.070f,
+                        scratch, pt(c, r * 1.07f, deg), deg + side * 72f,
+                        len = r * 0.20f, width = r * 0.080f,
                         color = lerp(Color(0xFF365314), Color(0xFF84CC16), i / 2.5f), alpha = 0.92f,
                     )
                 }
             }
             for (i in 0 until 9) {
                 val deg = hash01(i, 101) * 360f + 40f * sin(twoPi * p + i * 1.31f)
-                val pos = pt(c, r * (1.09f + 0.09f * sin(twoPi * 2 * p + i * 2.17f)), deg)
+                val pos = pt(c, r * (1.16f + 0.10f * sin(twoPi * 2 * p + i * 2.17f)), deg)
                 val glow = pulse(p, 3, hash01(i, 102))
                 drawCircle(Color(0xFFBEF264), r * 0.075f * glow, pos, alpha = 0.20f * glow)
                 drawCircle(Color(0xFFF7FEE7), r * 0.023f, pos, alpha = 0.35f + 0.65f * glow)
@@ -1371,14 +1453,14 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                 scratch, c, r, 1, Color(0xFF94A3B8), Color(0xFFCBD5E1), Color.White,
                 flapDeg = flap, scale = 1f,
             )
-            metallicRing(c, r, p, Color(0xFF64748B), Color(0xFFCBD5E1), Color.White, width = 0.036f)
+            metallicRing(scratch, c, r, p, Color(0xFF64748B), Color(0xFFCBD5E1), Color.White, width = 0.036f)
             gemDiamond(scratch, c, r, -90f, r * 0.064f, Color(0xFF93C5FD))
             // Bulu jatuh perlahan di sisi
             for (i in 0 until 3) {
                 val life = fract(p + hash01(i, 111))
                 val side = if (i % 2 == 0) 1f else -1f
                 val pos = Offset(
-                    c.x + side * r * (1.15f + 0.05f * sin(twoPi * (2 * life + hash01(i, 112)))),
+                    c.x + side * r * (1.24f + 0.05f * sin(twoPi * (2 * life + hash01(i, 112)))),
                     c.y - r * 0.62f + life * r * 1.24f,
                 )
                 feather(
@@ -1391,7 +1473,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
         }
 
         "comet" -> {
-            metallicRing(c, r, p, Color(0xFF1E3A8A), Color(0xFF60A5FA), Color(0xFFDBEAFE), width = 0.034f)
+            metallicRing(scratch, c, r, p, Color(0xFF1E3A8A), Color(0xFF60A5FA), Color(0xFFDBEAFE), width = 0.034f)
             starField(scratch, c, r, p, count = 9, salt = 121, color = Color(0xFFBFDBFE))
             // Dua komet berlawanan: ekor busur meruncing + kepala bercahaya
             for (k in 0 until 2) {
@@ -1399,12 +1481,12 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                 for (tail in 0 until 6) {
                     val t = tail / 5f
                     arcSeg(
-                        c, r * 1.125f, headDeg - (tail + 1) * 13f, 11.5f,
+                        c, r * 1.19f, headDeg - (tail + 1) * 13f, 11.5f,
                         lerp(Color.White, Color(0xFF2563EB), t),
                         r * (0.050f - 0.007f * tail), alpha = 0.72f - 0.11f * tail,
                     )
                 }
-                val head = pt(c, r * 1.125f, headDeg)
+                val head = pt(c, r * 1.19f, headDeg)
                 drawCircle(Color(0xFF93C5FD), r * 0.105f, head, alpha = 0.30f)
                 drawCircle(Color.White, r * 0.044f, head)
                 sparkle(scratch, head, r * 0.105f, Color.White, 0.85f, rotDeg = headDeg)
@@ -1412,18 +1494,18 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
         }
 
         "phoenix" -> {
-            metallicRing(c, r, p, Color(0xFF7C2D12), Color(0xFFFB923C), Color(0xFFFDE68A), width = 0.036f, shineCycles = 2)
+            metallicRing(scratch, c, r, p, Color(0xFF7C2D12), Color(0xFFFB923C), Color(0xFFFDE68A), width = 0.036f, shineCycles = 2)
             // Sayap api: bulu lidah api berlapis menyapu ke atas di kedua sisi
             val flap = sin(twoPi * 2 * p)
             for (side in intArrayOf(-1, 1)) {
                 for (f in 0 until 5) {
                     val t = f / 4f
                     val dir = (if (side > 0) -78f + t * 62f else 258f - t * 62f) - side * 5f * flap
-                    val base = Offset(c.x + side * r * 0.95f, c.y + r * (0.17f - t * 0.11f))
+                    val base = Offset(c.x + side * r * 1.00f, c.y + r * (0.17f - t * 0.11f))
                     flame(
                         scratch, base, dir,
-                        len = r * (0.50f - 0.16f * t) * (1f + 0.05f * sin(twoPi * 3 * p + f)),
-                        width = r * 0.150f,
+                        len = r * (0.57f - 0.18f * t) * (1f + 0.05f * sin(twoPi * 3 * p + f)),
+                        width = r * 0.160f,
                         outer = lerp(Color(0xFFDC2626), Color(0xFFF97316), t),
                         inner = Color(0xFFFDE68A), alpha = 0.95f,
                         sway = side * r * 0.028f * flap,
@@ -1434,9 +1516,9 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
             for (k in -1..1) {
                 val deg = -90f + k * 19f
                 flame(
-                    scratch, pt(c, r * 0.99f, deg), deg,
-                    len = r * (if (k == 0) 0.30f else 0.235f) * (1f + 0.06f * sin(twoPi * 3 * p + k)),
-                    width = r * 0.105f,
+                    scratch, pt(c, r * 1.03f, deg), deg,
+                    len = r * (if (k == 0) 0.35f else 0.27f) * (1f + 0.06f * sin(twoPi * 3 * p + k)),
+                    width = r * 0.115f,
                     outer = Color(0xFFEA580C), inner = Color(0xFFFDE68A), alpha = 0.96f,
                     sway = k * r * 0.02f,
                 )
@@ -1445,8 +1527,8 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
             for (k in -2..2) {
                 val deg = 90f + k * 15f
                 flame(
-                    scratch, pt(c, r * 0.99f, deg), deg,
-                    len = r * (0.335f - abs(k) * 0.04f), width = r * 0.115f,
+                    scratch, pt(c, r * 1.03f, deg), deg,
+                    len = r * (0.38f - abs(k) * 0.045f), width = r * 0.125f,
                     outer = lerp(Color(0xFFF59E0B), Color(0xFFDC2626), abs(k) / 2.5f),
                     inner = Color(0xFFFDE68A), alpha = 0.94f,
                     sway = r * 0.035f * sin(twoPi * 2 * p + k * 1.2f),
@@ -1457,7 +1539,7 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
 
         "celestial_dragon" -> {
             metallicRing(
-                c, r, p, Color(0xFF134E4A), Color(0xFF2DD4BF), Color(0xFFCCFBF1),
+                scratch, c, r, p, Color(0xFF134E4A), Color(0xFF2DD4BF), Color(0xFFCCFBF1),
                 width = 0.034f, double = true, shineDir = -1,
             )
             dragonSlim(
@@ -1465,8 +1547,8 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                 body = Color(0xFF0F766E), belly = Color(0xFFCCFBF1), accent = Color(0xFFF59E0B),
                 headBaseDeg = -148f, spanDeg = 238f, dir = -1, pearl = true,
             )
-            cloudStroke(Offset(c.x - r * 0.74f, c.y + r * 1.06f), r * 0.17f, Color.White, 0.72f)
-            cloudStroke(Offset(c.x + r * 0.74f, c.y + r * 1.06f), r * 0.17f, Color.White, 0.72f)
+            cloudStroke(Offset(c.x - r * 0.78f, c.y + r * 1.13f), r * 0.18f, Color.White, 0.78f)
+            cloudStroke(Offset(c.x + r * 0.78f, c.y + r * 1.13f), r * 0.18f, Color.White, 0.78f)
             starField(scratch, c, r, p, count = 5, salt = 141, color = Color(0xFF99F6E4), degFrom = -175f, degSpan = 170f)
         }
 
@@ -1486,17 +1568,18 @@ private fun DrawScope.drawProfileBorder(id: String, p: Float, scratch: Path) {
                 flapDeg = flap, scale = 0.96f, veinColor = gold,
             )
             // Ring emas ganda di atas obsidian + hairline merah di tepi foto
-            ringStroke(c, r * 1.05f, crimson, r * 0.10f, alpha = 0.10f + 0.05f * pulse(p, 2))
-            metallicRing(c, r, p, Color(0xFF451A03), gold, goldLight, width = 0.042f, double = true)
-            ringStroke(c, r * 0.985f, crimson, r * 0.012f, alpha = 0.75f)
-            arcSeg(c, r * 1.078f, -360f * p + 30f, 92f, crimson, r * 0.020f, alpha = 0.80f)
+            ringStroke(c, r * 1.12f, crimson, r * 0.14f, alpha = 0.12f + 0.07f * pulse(p, 2))
+            metallicRing(scratch, c, r, p, Color(0xFF451A03), gold, goldLight, width = 0.046f, double = true)
+            ringStroke(c, r * 1.028f, crimson, r * 0.013f, alpha = 0.80f)
+            arcSeg(c, r * 1.148f, -360f * p + 30f, 92f, crimson, r * 0.026f, alpha = 0.90f)
+            arcSeg(c, r * 1.148f, -360f * p + 210f, 92f, crimson, r * 0.026f, alpha = 0.55f)
             laurel(scratch, c, r, Color(0xFF92400E), goldLight, alpha = 0.92f)
             gemDiamond(scratch, c, r, 0f, r * 0.078f, crimson)
             gemDiamond(scratch, c, r, 90f, r * 0.078f, crimson)
             gemDiamond(scratch, c, r, 180f, r * 0.078f, crimson)
             // Mahkota hitam-emas dengan permata merah
             crownRefined(
-                scratch, c, r, width = r * 0.58f, height = r * 0.32f,
+                scratch, c, r, width = r * 0.62f, height = r * 0.37f,
                 main = Color(0xFF292524), light = Color(0xFF78716C), deep = Color(0xFF0C0A09),
                 gemColor = crimson, bob = r * 0.016f * sin(twoPi * 2 * p),
             )

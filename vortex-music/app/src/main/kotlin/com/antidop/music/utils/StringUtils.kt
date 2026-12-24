@@ -23,6 +23,12 @@ fun makeTimeString(duration: Long?): String {
     }
 }
 
+/** Durasi lagu (detik) untuk daftar lagu: null bila tidak diketahui (0 atau negatif),
+ *  supaya joinByBullet menyembunyikan bagian durasi alih-alih menampilkan "0:00".
+ *  makeTimeString sendiri tetap mengembalikan "0:00" untuk posisi pemutaran. */
+fun makeSongDurationString(durationSeconds: Int?): String? =
+    durationSeconds?.takeIf { it > 0 }?.let { makeTimeString(it * 1000L) }
+
 fun md5(str: String): String {
     val md = MessageDigest.getInstance("MD5")
     return BigInteger(1, md.digest(str.toByteArray())).toString(16).padStart(32, '0')

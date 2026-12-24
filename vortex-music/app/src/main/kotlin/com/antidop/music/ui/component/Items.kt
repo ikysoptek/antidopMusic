@@ -123,7 +123,7 @@ import com.antidop.music.models.MediaMetadata
 import com.antidop.music.playback.queues.LocalAlbumRadio
 import com.antidop.music.ui.utils.resize
 import com.antidop.music.utils.joinByBullet
-import com.antidop.music.utils.makeTimeString
+import com.antidop.music.utils.makeSongDurationString
 import com.antidop.music.utils.rememberEnumPreference
 import com.antidop.music.utils.rememberPreference
 import com.antidop.music.utils.reportException
@@ -484,7 +484,7 @@ fun SongListItem(
             title = song.song.title,
             subtitle = joinByBullet(
                 song.artists.joinToString { it.name },
-                makeTimeString(song.song.duration * 1000L)
+                makeSongDurationString(song.song.duration)
             ),
             badges = {
                 ProviderMiniBadge(provider = providerOrigin)
@@ -558,7 +558,7 @@ fun SongGridItem(
         Text(
             text = joinByBullet(
                 song.artists.joinToString { it.name },
-                makeTimeString(song.song.duration * 1000L)
+                makeSongDurationString(song.song.duration)
             ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1082,8 +1082,10 @@ fun MediaMetadataListItem(
         subtitle = if (mediaMetadata.suggestedBy != null) {
             buildAnnotatedString {
                 append(mediaMetadata.artists.joinToString { it.name })
-                append(" • ")
-                append(makeTimeString(mediaMetadata.duration * 1000L))
+                makeSongDurationString(mediaMetadata.duration)?.let { durationText ->
+                    append(" • ")
+                    append(durationText)
+                }
                 append(" • ")
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
                     append(mediaMetadata.suggestedBy)
@@ -1093,7 +1095,7 @@ fun MediaMetadataListItem(
             AnnotatedString(
                 joinByBullet(
                     mediaMetadata.artists.joinToString { it.name },
-                    makeTimeString(mediaMetadata.duration * 1000L)
+                    makeSongDurationString(mediaMetadata.duration)
                 )
             )
         },
@@ -1161,12 +1163,12 @@ fun YouTubeListItem(
         ListItem(
             title = item.title,
             subtitle = when (item) {
-                is SongItem -> joinByBullet(item.artists.joinToString { it.name }, makeTimeString(item.duration?.times(1000L)))
+                is SongItem -> joinByBullet(item.artists.joinToString { it.name }, makeSongDurationString(item.duration))
                 is AlbumItem -> joinByBullet(item.artists?.joinToString { it.name }, item.year?.toString())
                 is ArtistItem -> null
                 is PlaylistItem -> joinByBullet(item.author?.name, item.songCountText)
                 is PodcastItem -> joinByBullet(item.author?.name, item.episodeCountText)
-                is EpisodeItem -> joinByBullet(item.author?.name, makeTimeString(item.duration?.times(1000L)))
+                is EpisodeItem -> joinByBullet(item.author?.name, makeSongDurationString(item.duration))
             },
             badges = badges,
             thumbnailContent = {
@@ -1245,12 +1247,12 @@ fun YouTubeGridItem(
     },
     subtitle = {
         val subtitle = when (item) {
-            is SongItem -> joinByBullet(item.artists.joinToString { it.name }, makeTimeString(item.duration?.times(1000L)))
+            is SongItem -> joinByBullet(item.artists.joinToString { it.name }, makeSongDurationString(item.duration))
             is AlbumItem -> joinByBullet(item.artists?.joinToString { it.name }, item.year?.toString())
             is ArtistItem -> null
             is PlaylistItem -> joinByBullet(item.author?.name, item.songCountText)
             is PodcastItem -> joinByBullet(item.author?.name, item.episodeCountText)
-            is EpisodeItem -> joinByBullet(item.author?.name, makeTimeString(item.duration?.times(1000L)))
+            is EpisodeItem -> joinByBullet(item.author?.name, makeSongDurationString(item.duration))
         }
         if (subtitle != null) {
             Text(

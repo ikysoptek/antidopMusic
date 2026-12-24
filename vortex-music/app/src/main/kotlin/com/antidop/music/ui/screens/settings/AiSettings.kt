@@ -122,14 +122,17 @@ fun AiSettings(
             "claude-sonnet-4-5",
             "claude-opus-4-6"
         ),
+        // Urutan pertama = default saat preset Gemini dipilih: flash yang
+        // tersedia di tier gratis Google AI Studio. Sisanya bisa dipilih
+        // manual, termasuk model kustom lewat dialog model.
         "Gemini" to listOf(
-            "gemini-3-pro-preview",
-            "gemini-3-flash-preview",
-            "gemini-2.5-pro",
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest",
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest",
+            "gemini-2.5-pro",
+            "gemini-3-flash-preview",
+            "gemini-3-pro-preview",
         ),
         "Perplexity" to listOf(
             "sonar-pro",
@@ -148,6 +151,7 @@ fun AiSettings(
     )
 
     val commonModels = modelsByProvider[aiProvider] ?: listOf()
+    val uriHandler = LocalUriHandler.current
 
     var showProviderDialog by rememberSaveable { mutableStateOf(false) }
     var showTranslateModeDialog by rememberSaveable { mutableStateOf(false) }
@@ -209,7 +213,16 @@ fun AiSettings(
             title = stringResource(R.string.ai_provider),
             current = aiProvider,
             values = aiProviders.keys.toList(),
-            valueText = { if (it == "Custom") com.antidop.music.utils.AppLocaleManager.localized("Custom", "Kustom") else it }
+            valueText = {
+                when (it) {
+                    "Custom" -> com.antidop.music.utils.AppLocaleManager.localized("Custom", "Kustom")
+                    "Gemini" -> com.antidop.music.utils.AppLocaleManager.localized(
+                        "Gemini (free, Google AI Studio)",
+                        "Gemini (gratis, Google AI Studio)"
+                    )
+                    else -> it
+                }
+            }
         )
     }
 
@@ -364,8 +377,14 @@ fun AiSettings(
                         title = { Text(stringResource(R.string.ai_provider)) },
                         description = {
                             Text(
-                                if (aiProvider == "Custom") com.antidop.music.utils.AppLocaleManager.localized("Custom", "Kustom")
-                                else aiProvider
+                                when (aiProvider) {
+                                    "Custom" -> com.antidop.music.utils.AppLocaleManager.localized("Custom", "Kustom")
+                                    "Gemini" -> com.antidop.music.utils.AppLocaleManager.localized(
+                                        "Gemini (free, Google AI Studio)",
+                                        "Gemini (gratis, Google AI Studio)"
+                                    )
+                                    else -> aiProvider
+                                }
                             )
                         },
                         onClick = { showProviderDialog = true }
@@ -413,6 +432,36 @@ fun AiSettings(
                             )
                         },
                         onClick = { showApiKeyDialog = true }
+                    ),
+                    Material3SettingsItem(
+                        icon = painterResource(R.drawable.explore_outlined),
+                        title = {
+                            Text(
+                                com.antidop.music.utils.AppLocaleManager.localized(
+                                    "Free Gemini API key (for Tanya Antidop)",
+                                    "API key Gemini gratis (untuk Tanya Antidop)"
+                                )
+                            )
+                        },
+                        description = {
+                            Text(
+                                com.antidop.music.utils.AppLocaleManager.localized(
+                                    "Tap to activate the Gemini preset (gemini-2.5-flash) and open Google AI Studio. Create a free API key there, copy it, then paste it into the API key above. Once only; stored on this phone.",
+                                    "Ketuk untuk mengaktifkan preset Gemini (gemini-2.5-flash) dan membuka Google AI Studio. Buat API key gratis di sana, salin, lalu tempel ke API key di atas. Sekali saja; tersimpan di HP ini."
+                                )
+                            )
+                        },
+                        onClick = {
+                            aiProvider = "Gemini"
+                            openRouterBaseUrl =
+                                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                            if (!openRouterModel.startsWith("gemini")) {
+                                openRouterModel = "gemini-2.5-flash"
+                            }
+                            runCatching {
+                                uriHandler.openUri("https://aistudio.google.com/apikey")
+                            }
+                        }
                     ),
                     if (openRouterApiKey.isNotEmpty()) {
                         Material3SettingsItem(
