@@ -1520,7 +1520,10 @@ private fun VideoLyricsOverlay(
 
     LaunchedEffect(mediaMetadata?.id, lyricsOffset) {
         while (isActive) {
-            playerPosition = player.currentPosition - lyricsOffset
+            // Posisi efektif lirik = posisi asli + lyricsOffset, sama seperti
+            // semua permukaan lain (tanda minus dulu membuat geseran per lagu
+            // berlaku terbalik di lirik sampul ini).
+            playerPosition = player.currentPosition + lyricsOffset
             delay(16)
         }
     }

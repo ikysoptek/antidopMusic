@@ -30,10 +30,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -53,9 +56,6 @@ import androidx.navigation.NavController
 import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.R
 import com.antidop.music.ui.theme.LocalAppLogoTheme
-import com.antidop.music.ui.theme.LocalSoftTheme
-import com.antidop.music.ui.theme.SoftDisplayFont
-import com.antidop.music.ui.theme.SoftMonoFont
 import com.antidop.music.ui.theme.SoftSansFont
 import kotlin.math.cos
 import kotlin.math.sin
@@ -161,7 +161,6 @@ internal fun ToolsHubList(
     showHeader: Boolean,
     onResetFilter: () -> Unit,
 ) {
-    val cardBg = toolsCardBg()
     val tileBg = toolsTileBg()
     val hairline = toolsHairline()
     val sections = remember(tools) {
@@ -170,7 +169,13 @@ internal fun ToolsHubList(
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 220.dp)) {
+    // Padding bawah mengikuti chrome yang benar-benar tampil (insets dari
+    // MainActivity: navbar + miniplayer bila ada + napas). Fixed 220dp lama
+    // menyisakan ruang kosong besar, apalagi saat miniplayer absen.
+    val bottomPad = maxOf(
+        LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(), 16.dp
+    )
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
         if (sections.isEmpty()) {
             item(key = "tools_empty") {
                 Column(
@@ -205,9 +210,9 @@ internal fun ToolsHubList(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(cardBg)
-                                .border(1.dp, hairline, RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(toolsCardBrush())
+                                .border(1.dp, hairline, RoundedCornerShape(22.dp))
                         ) {
                             list.forEachIndexed { index, t ->
                                 if (index > 0) {
@@ -243,7 +248,7 @@ private fun ToolsSectionLabel(title: String, count: Int) {
         )
         Text(
             text = count.toString(),
-            color = vxSub().copy(alpha = 0.75f), fontFamily = SoftMonoFont,
+            color = vxSub().copy(alpha = 0.75f), fontFamily = SoftSansFont,
             fontWeight = FontWeight.Bold, fontSize = 11.sp
         )
     }
@@ -256,16 +261,16 @@ private fun ToolListRow(tool: ToolDef, accent: Color, tileBg: Color, onClick: ()
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(tileBg),
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tileBg),
             contentAlignment = Alignment.Center
         ) {
             if (tool.id == "video_koran") {
                 // Ikon koran: halaman + masthead + kolom teks.
-                Canvas(Modifier.size(20.dp)) {
+                Canvas(Modifier.size(21.dp)) {
                     val u = size.minDimension / 24f
                     val w = 1.7f * u
                     fun o(x: Float, y: Float) = Offset(x * u, y * u)
@@ -282,7 +287,7 @@ private fun ToolListRow(tool: ToolDef, accent: Color, tileBg: Color, onClick: ()
                     strokePoly(listOf(o(6.5f, 18f), o(14.5f, 18f)), accent, w)
                 }
             } else {
-                ToolGroupGlyph(tool.group, accent, Modifier.size(20.dp))
+                ToolGroupGlyph(tool.group, accent, Modifier.size(21.dp))
             }
         }
         Spacer(Modifier.width(14.dp))
@@ -314,9 +319,8 @@ private fun ToolListRow(tool: ToolDef, accent: Color, tileBg: Color, onClick: ()
 
 @Composable
 internal fun ToolImagePickZone(picked: PickedFile?, onClick: () -> Unit) {
-    val dark = vxDark()
-    val tileBg = if (dark) Color(0xFF11161F) else Color(0xFFEEF2F7)
-    val hairline = vxFg().copy(alpha = 0.09f)
+    val tileBg = toolsTileBg().copy(alpha = 0.55f)
+    val hairline = toolsHairline()
     val shape = RoundedCornerShape(20.dp)
     val bmp = remember(picked) {
         picked?.let { pf ->
@@ -359,7 +363,7 @@ internal fun ToolImagePickZone(picked: PickedFile?, onClick: () -> Unit) {
             val plusColor = vxFg().copy(alpha = 0.85f)
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
-                    Modifier.size(44.dp).clip(CircleShape).border(0.8.dp, hairline, CircleShape),
+                    Modifier.size(46.dp).clip(CircleShape).background(toolsCardBg()).border(0.8.dp, hairline, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(Modifier.size(18.dp)) {
@@ -379,44 +383,127 @@ internal fun ToolImagePickZone(picked: PickedFile?, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Panel hasil kosong / memuat. Mengisi ruang yang diberikan scaffold
+ * (fillParentMaxHeight dari layar detail) supaya tidak ada kehampaan hitam
+ * di bawah kartu kecil; ikon kategori + teks singkat di tengah panel kaca.
+ */
 @Composable
-internal fun ToolResultPlaceholder(loading: Boolean, processingText: String) {
+internal fun ToolResultPlaceholder(
+    loading: Boolean,
+    processingText: String,
+    group: ToolGroup? = null,
+    modifier: Modifier = Modifier,
+) {
     val dark = vxDark()
-    val accent = LocalAppLogoTheme.current.primaryColor
-    val shape = RoundedCornerShape(20.dp)
+    val accent = group?.let { groupAccent(it) } ?: LocalAppLogoTheme.current.primaryColor
+    val glyphTint = if (dark) accent else lerp(accent, Color.Black, 0.38f)
+    val shape = RoundedCornerShape(24.dp)
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 170.dp)
+            .then(modifier)
+            .heightIn(min = 240.dp)
             .clip(shape)
-            .background((if (dark) Color(0xFF11161F) else Color(0xFFEEF2F7)).copy(alpha = 0.75f))
-            .border(0.8.dp, vxFg().copy(alpha = 0.07f), shape),
+            .background(Brush.verticalGradient(listOf(toolsCardBg(), toolsCardBg().copy(alpha = 0.68f))))
+            .border(1.dp, toolsHairline(), shape)
+            .padding(horizontal = 28.dp, vertical = 32.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (loading) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = accent)
-                Text(text = processingText, color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.sp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(66.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = if (dark) 0.15f else 0.13f))
+                    .border(1.dp, accent.copy(alpha = 0.28f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    loading -> CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp, color = glyphTint
+                    )
+                    group != null -> ToolGroupGlyph(group, glyphTint, Modifier.size(30.dp))
+                    else -> Canvas(Modifier.size(26.dp)) {
+                        val w = 2.dp.toPx()
+                        drawLine(glyphTint, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), w, StrokeCap.Round)
+                        drawLine(glyphTint, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), w, StrokeCap.Round)
+                    }
+                }
             }
-        } else {
-            Text(text = "Hasil akan tampil di sini", color = vxSub().copy(alpha = 0.8f), fontFamily = SoftSansFont, fontSize = 13.sp)
+            Text(
+                text = if (loading) processingText else "Hasil akan tampil di sini",
+                color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp, textAlign = TextAlign.Center
+            )
+            Text(
+                text = if (loading) "Tunggu sebentar." else "Tekan Jalankan untuk mulai.",
+                color = vxSub(), fontFamily = SoftSansFont, fontWeight = FontWeight.Medium,
+                fontSize = 13.sp, textAlign = TextAlign.Center
+            )
         }
     }
 }
 
+/** Panel error setinggi ruang hasil: pesan di tengah, bukan kartu kecil di atas kehampaan. */
+@Composable
+internal fun ToolErrorCard(message: String, modifier: Modifier = Modifier) {
+    val dark = vxDark()
+    val red = if (dark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(modifier)
+            .heightIn(min = 200.dp)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(toolsCardBg(), toolsCardBg().copy(alpha = 0.68f))))
+            .border(1.dp, red.copy(alpha = 0.30f), shape)
+            .padding(horizontal = 28.dp, vertical = 32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(red.copy(alpha = 0.14f))
+                    .border(1.dp, red.copy(alpha = 0.30f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("!", color = red, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
+            }
+            Text(
+                text = message,
+                color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
+ * Tombol aksi utama semua tool: gradasi aksen tema, font Plus Jakarta Sans
+ * ExtraBold (bukan tulisan tangan), ikon play kecil saat siap dijalankan.
+ * Latar transparan agar menyatu dengan gradasi navy scaffold.
+ */
 @Composable
 internal fun ToolActionBar(enabled: Boolean, label: String, hint: String, onClick: () -> Unit) {
-    val dark = vxDark()
-    val soft = LocalSoftTheme.current
     val accent = LocalAppLogoTheme.current.primaryColor
     val onAccent = if (accent.luminance() > 0.5f) Color(0xFF0A0B0E) else Color.White
-    val disabledBg = if (dark) Color(0xFF232B3A) else Color(0xFFE6E8EE)
-    val line = vxFg().copy(alpha = 0.08f)
+    val disabledBg = toolsTileBg()
+    val line = toolsHairline()
+    val shape = RoundedCornerShape(18.dp)
     val bottomPad = maxOf(LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(), 12.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .background(if (soft) Color.Transparent else toolsPageBg())
             .drawBehind { drawLine(line, Offset(0f, 0f), Offset(size.width, 0f), 1f) }
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPad),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -424,22 +511,51 @@ internal fun ToolActionBar(enabled: Boolean, label: String, hint: String, onClic
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (enabled) accent else disabledBg)
+                .height(56.dp)
+                .shadow(
+                    elevation = if (enabled) 10.dp else 0.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = accent.copy(alpha = 0.35f),
+                    spotColor = accent.copy(alpha = 0.35f)
+                )
+                .clip(shape)
+                .background(
+                    if (enabled) Brush.horizontalGradient(listOf(accent, lerp(accent, Color.Black, 0.14f)))
+                    else Brush.horizontalGradient(listOf(disabledBg, disabledBg))
+                )
+                .border(1.dp, if (enabled) accent.copy(alpha = 0.35f) else line, shape)
                 .clickable(enabled = enabled, onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = label,
-                color = if (enabled) onAccent else vxSub(),
-                fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 16.sp
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                if (enabled) {
+                    Canvas(Modifier.size(13.dp)) {
+                        val path = Path().apply {
+                            moveTo(size.width * 0.18f, size.height * 0.08f)
+                            lineTo(size.width * 0.92f, size.height * 0.5f)
+                            lineTo(size.width * 0.18f, size.height * 0.92f)
+                            close()
+                        }
+                        drawPath(path, onAccent)
+                    }
+                }
+                Text(
+                    text = label,
+                    color = if (enabled) onAccent else vxSub(),
+                    fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp, letterSpacing = 0.2.sp, maxLines = 1
+                )
+            }
         }
         if (hint.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
-                text = hint, color = vxSub(), fontFamily = SoftMonoFont, fontSize = 11.sp,
+                text = hint, color = vxSub(), fontFamily = SoftSansFont,
+                fontWeight = FontWeight.Medium, fontSize = 11.5.sp,
                 textAlign = TextAlign.Center, maxLines = 2
             )
         }

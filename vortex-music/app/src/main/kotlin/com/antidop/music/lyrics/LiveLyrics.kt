@@ -256,10 +256,13 @@ private fun similarityRatio(a: String, b: String): Float {
 }
 
 /**
- * Kompensasi latensi tampilan/audio (ms): lirik ditampilkan sedikit lebih awal supaya terasa
- * tepat dengan suara (latensi render + buffer audio/Bluetooth).
+ * TANPA lead/antisipasi: baris dan kata hanya menyala pada timestamp-nya
+ * terhadap posisi asli player (+ lyricsOffset per lagu dari pemanggil).
+ * Posisi dibaca tiap 16 ms/frame di semua permukaan, jadi latensi baca
+ * di bawah satu frame; lead buatan (dulu +120 ms) membuat lirik terasa
+ * mendahului nyanyian. Penyesuaian per lagu lewat lyricsOffset saja.
  */
-const val LYRIC_LEAD_MS = 120L
+const val LYRIC_LEAD_MS = 0L
 
 /** Indeks baris yang sedang dinyanyikan (-1 sebelum baris pertama). */
 fun List<LiveLine>.activeIndexAt(posMs: Long): Int {
@@ -313,17 +316,22 @@ fun LiveLine.karaokeFill(rawPosMs: Long, nextStartMs: Long?): Float {
         return if (total == 0) 0f else (done / total).coerceIn(0f, 1f)
     }
 
-    // Lirik per baris (tanpa waktu per kata): estimasi lama dinyanyikan dari panjang teks,
-    // BUKAN dari jarak ke baris berikutnya. Dengan begitu isian tidak merayap lambat saat jeda
-    // instrumental panjang dan tidak terlalu cepat saat baris berdekatan.
+    // Lirik per baris (tanpa waktu per kata): isian mengikuti jendela baris
+    // yang sebenarnya (sampai sesaat sebelum baris berikutnya), bukan hanya
+    // estimasi panjang teks. Estimasi saja (dulu ~80 ms/huruf) membuat isian
+    // selesai jauh sebelum baris selesai dinyanyikan saat jarak antarbaris
+    // longgar, sehingga lirik terasa kecepatan. Estimasi kini hanya jadi
+    // batas atas longgar (1,5x) agar isian tidak merayap selama jeda
+    // instrumental yang sangat panjang.
     val chars = text.count { !it.isWhitespace() }.coerceAtLeast(1)
-    val estimated = (chars * 80L).coerceIn(1100L, 7000L)
-    val limit = if (nextStartMs != null) (naturalGap - 120L).coerceAtLeast(400L) else estimated
+    val estimated = (chars * 85L).coerceIn(1200L, 7500L)
+    val gapSpan = if (nextStartMs != null) (naturalGap - 150L).coerceAtLeast(400L) else Long.MAX_VALUE / 4L
     val span = if (endMs > startMs) {
-        minOf(endMs - startMs + 250L, limit, 7000L)
+        minOf(endMs - startMs, gapSpan, maxOf(estimated * 3L / 2L, 4000L)).coerceAtLeast(400L)
     } else {
-        minOf(estimated, limit)
-    }.coerceAtLeast(400L)
+        minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 3L / 2L)))
+            .coerceAtLeast(400L)
+    }
 
     return ((posMs - startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
 }

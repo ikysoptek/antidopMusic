@@ -209,8 +209,14 @@ data class KaraokeWord(
     val endMs: Long,
 )
 
-/** Kompensasi latensi render/audio supaya sorotan terasa tepat dengan suara. */
-const val KARAOKE_LEAD_MS = 100L
+/**
+ * TANPA lead/antisipasi (dulu +100 ms): kata/baris hanya menyala pada
+ * timestamp-nya terhadap posisi asli player (+ lyricsOffset per lagu).
+ * Posisi dibaca tiap frame, jadi lead buatan hanya membuat sorotan
+ * mendahului nyanyian. Konstanta dipertahankan agar semua pemanggil
+ * (termasuk indeks baris aktif di pemutar) memakai aturan yang sama.
+ */
+const val KARAOKE_LEAD_MS = 0L
 
 /** Kata-kata karaoke untuk satu baris [LyricsEntry] (rich-sync atau interpolasi). */
 fun karaokeWords(line: LyricsEntry, nextStartMs: Long?): List<KaraokeWord> {
@@ -256,15 +262,25 @@ fun karaokeWords(
     }
     val tokens = text.split(' ').filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return emptyList()
-    // Perkiraan lama baris dinyanyikan: ~82ms per huruf, dibatasi jarak ke
-    // baris berikutnya supaya sorotan tidak merayap saat jeda instrumental
-    // dan tidak melompat saat baris berdekatan.
+    // Timing kata mengikuti jendela baris sebenarnya (sampai sesaat sebelum
+    // baris berikutnya), bukan hanya estimasi panjang teks: estimasi saja
+    // (~82 ms/huruf) membuat kata terakhir menyala selesai jauh sebelum
+    // baris selesai dinyanyikan saat jarak antarbaris longgar, sehingga
+    // karaoke terasa kecepatan. Estimasi kini batas atas longgar (1,5x)
+    // agar sorotan tidak merayap selama jeda instrumental sangat panjang.
+    // Rumus sama dengan LiveLine.karaokeFill agar semua permukaan seragam.
     val chars = text.count { !it.isWhitespace() }.coerceAtLeast(1)
-    val estimated = (chars * 82L).coerceIn(1200L, 6800L)
-    val limit = if (nextStartMs != null) (nextStartMs - startMs - 100L).coerceAtLeast(500L) else estimated
+    val estimated = (chars * 85L).coerceIn(1200L, 7500L)
+    val gapSpan = if (nextStartMs != null) {
+        (nextStartMs - startMs - 150L).coerceAtLeast(500L)
+    } else {
+        Long.MAX_VALUE / 4L
+    }
     val span = when {
-        endMs > startMs -> minOf(endMs - startMs + 200L, limit, 7000L)
-        else -> minOf(estimated, limit)
+        endMs > startMs ->
+            minOf(endMs - startMs, gapSpan, maxOf(estimated * 3L / 2L, 4000L))
+        else ->
+            minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 3L / 2L)))
     }.coerceAtLeast(500L)
     // Bobot kata: panjang huruf (sub-linear, kata panjang tidak mendominasi)
     // ditambah jeda napas sesudah tanda baca.
@@ -334,7 +350,10 @@ fun KaraokeLyricText(
         while (true) {
             withFrameMillis {
                 val p = positionProvider()
-                if (p != posMs) posMs = p
+                // Kuantisasi ~30fps: sapuan kata tetap halus, tapi teks
+                // karaoke tidak recompose + rebuild annotated string di
+                // setiap frame 60/120Hz (hemat CPU di pemutar landscape).
+                if (p - posMs >= 33L || p < posMs) posMs = p
             }
         }
     }
@@ -394,6 +413,11 @@ fun PlayerActiveLyricLine(
 ) {
     val pc = LocalPlayerConnection.current ?: return
     val lyricsEntity by pc.currentLyrics.collectAsState(initial = null)
+    val currentSong by pc.currentSong.collectAsState(initial = null)
+    // Offset per lagu yang sama dengan permukaan lain: posisi efektif =
+    // posisi asli player + lyricsOffset (tanpa ini geseran via Antidop AI
+    // tidak berlaku di baris aktif pemutar).
+    val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
     val lines = remember(lyricsEntity) {
         val raw = lyricsEntity?.lyrics?.trim()
         if (!raw.isNullOrEmpty() && raw.startsWith("[")) {
@@ -404,11 +428,11 @@ fun PlayerActiveLyricLine(
 
     // Indeks baris cukup diperbarui berkala; sorotan kata memakai frame clock
     // di dalam KaraokeLyricText lewat positionProvider.
-    var pos by remember { mutableLongStateOf(positionProvider()) }
-    LaunchedEffect(lines) {
+    var pos by remember { mutableLongStateOf(positionProvider() + lyricsOffsetMs) }
+    LaunchedEffect(lines, lyricsOffsetMs) {
         while (true) {
-            pos = positionProvider()
-            delay(200)
+            pos = positionProvider() + lyricsOffsetMs
+            delay(100)
         }
     }
     val idx = LyricsUtils.findCurrentLineIndex(lines, pos + KARAOKE_LEAD_MS)
@@ -419,7 +443,7 @@ fun PlayerActiveLyricLine(
     }
     KaraokeLyricText(
         words = words,
-        positionProvider = positionProvider,
+        positionProvider = { positionProvider() + lyricsOffsetMs },
         modifier = modifier,
         fontSize = 15.sp,
         lineHeight = 19.sp,

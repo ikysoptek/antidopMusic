@@ -438,8 +438,8 @@ fun AiSettings(
                         title = {
                             Text(
                                 com.antidop.music.utils.AppLocaleManager.localized(
-                                    "Free Gemini API key (for Tanya Antidop)",
-                                    "API key Gemini gratis (untuk Tanya Antidop)"
+                                    "Free Gemini API key (for Antidop AI)",
+                                    "API key Gemini gratis (untuk Antidop AI)"
                                 )
                             )
                         },

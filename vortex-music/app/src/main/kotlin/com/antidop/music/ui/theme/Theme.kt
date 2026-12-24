@@ -624,11 +624,11 @@ fun AntidopTheme(
             resolvedFonts.ui.fontFamily
         } else {
             when (selectedFont) {
-                "DEFAULT" -> FontFamily.Default
+                // Bawaan = font smooth Profil (Outfit) untuk semua layar.
+                // Manrope/Space Grotesk hanya bila pengguna memilihnya sendiri.
                 "MANROPE" -> Manrope
                 "SPACE_GROTESK" -> SpaceGrotesk
-                "POPPINS", "ROBOTO", "INTER", "OUTFIT" -> Outfit
-                else -> Outfit
+                else -> ProfileFont
             }
         }
         val displayFontFamily = if (resolvedFonts.isReady) {
@@ -637,23 +637,13 @@ fun AntidopTheme(
             uiFontFamily
         }
 
-        if (isEditorial && selectedFont == "DEFAULT" && !resolvedFonts.isReady) {
-            AppTypography
-                .withEditorialFonts(displayAndHeadingFont = SpaceGrotesk, bodyFont = Manrope)
-                .scaledBy(fontScale)
-                .boldedBy(fontBoldness)
-        } else if (isEditorial && resolvedFonts.display.selectedId == "DEFAULT" && resolvedFonts.ui.selectedId == "DEFAULT") {
-            // Preserve Editorial dual pairing only when user leaves both display and UI on system default
-            AppTypography
-                .withEditorialFonts(displayAndHeadingFont = SpaceGrotesk, bodyFont = Manrope)
-                .scaledBy(fontScale)
-                .boldedBy(fontBoldness)
-        } else {
-            AppTypography
-                .withRoleFonts(displayAndHeadingFont = displayFontFamily, bodyFont = uiFontFamily)
-                .scaledBy(fontScale)
-                .boldedBy(fontBoldness)
-        }
+        // Satu font untuk semua peran (judul, isi, label): font Profil secara
+        // bawaan, termasuk mode Editorial yang dulu memakai pasangan
+        // Space Grotesk + Manrope.
+        AppTypography
+            .withRoleFonts(displayAndHeadingFont = displayFontFamily, bodyFont = uiFontFamily)
+            .scaledBy(fontScale)
+            .boldedBy(fontBoldness)
     }
 
     CompositionLocalProvider(
@@ -766,27 +756,6 @@ val ColorSaver = object : Saver<Color, Int> {
     override fun restore(value: Int): Color = Color(value)
     override fun SaverScope.save(value: Color): Int = value.toArgb()
 }
-
-private fun androidx.compose.material3.Typography.withEditorialFonts(
-    displayAndHeadingFont: FontFamily,
-    bodyFont: FontFamily
-) = copy(
-    displayLarge = displayLarge.copy(fontFamily = displayAndHeadingFont, letterSpacing = (-0.6).sp),
-    displayMedium = displayMedium.copy(fontFamily = displayAndHeadingFont, letterSpacing = (-0.4).sp),
-    displaySmall = displaySmall.copy(fontFamily = displayAndHeadingFont, letterSpacing = (-0.3).sp),
-    headlineLarge = headlineLarge.copy(fontFamily = displayAndHeadingFont, letterSpacing = (-0.4).sp),
-    headlineMedium = headlineMedium.copy(fontFamily = displayAndHeadingFont, letterSpacing = (-0.3).sp),
-    headlineSmall = headlineSmall.copy(fontFamily = displayAndHeadingFont, letterSpacing = (-0.2).sp),
-    titleLarge = titleLarge.copy(fontFamily = displayAndHeadingFont, letterSpacing = (-0.2).sp),
-    titleMedium = titleMedium.copy(fontFamily = displayAndHeadingFont),
-    titleSmall = titleSmall.copy(fontFamily = displayAndHeadingFont),
-    bodyLarge = bodyLarge.copy(fontFamily = bodyFont),
-    bodyMedium = bodyMedium.copy(fontFamily = bodyFont),
-    bodySmall = bodySmall.copy(fontFamily = bodyFont),
-    labelLarge = labelLarge.copy(fontFamily = displayAndHeadingFont),
-    labelMedium = labelMedium.copy(fontFamily = bodyFont),
-    labelSmall = labelSmall.copy(fontFamily = bodyFont)
-)
 
 private fun androidx.compose.material3.Typography.withRoleFonts(
     displayAndHeadingFont: FontFamily,

@@ -1,7 +1,7 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Layar "Tanya Antidop": chat asisten navy — perintah lokal dijalankan mesin
+ * Layar "Antidop AI": chat asisten navy — perintah lokal dijalankan mesin
  * deterministik (AssistantEngine), pertanyaan umum diteruskan ke AI milik
  * pengguna sendiri (AssistantLlm) bila API key sudah diatur. Riwayat chat
  * tersimpan lokal di HP.
@@ -297,7 +297,7 @@ fun TanyaAntidopScreen(navController: NavController) {
                     .background(Navy.Accent),
             )
             Text(
-                text = "Tanya Antidop",
+                text = "Antidop AI",
                 color = Navy.TextPrimary,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -577,24 +577,48 @@ private fun GreetingBlock(
         in 15..18 -> "Selamat sore"
         else -> "Selamat malam"
     }
+    // Sapaan dua tingkat: salam kecil di atas, nama satu baris dengan
+    // ukuran adaptif + ellipsis — nama panjang (mis. ada "|" dan kanji)
+    // tidak lagi raksasa dan wrap berantakan.
+    val headline = displayName.trim().ifBlank { greeting }
+    val headlineSize = when {
+        headline.length > 26 -> 20.sp
+        headline.length > 20 -> 22.sp
+        headline.length > 15 -> 25.sp
+        else -> 28.sp
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.Center,
     ) {
+        if (displayName.isNotBlank()) {
+            Text(
+                text = greeting,
+                color = Navy.TextSecondary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
         Text(
-            text = if (displayName.isNotBlank()) "$greeting, $displayName" else greeting,
+            text = headline,
             color = Navy.TextPrimary,
-            fontSize = 27.sp,
+            fontSize = headlineSize,
             fontWeight = FontWeight.ExtraBold,
-            lineHeight = 33.sp,
+            lineHeight = headlineSize * 1.18f,
+            letterSpacing = (-0.3).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = "Ada yang bisa aku bantu?",
             color = Navy.TextSecondary,
-            fontSize = 16.sp,
+            fontSize = 15.5.sp,
         )
         Spacer(Modifier.height(22.dp))
         FlowRow(
@@ -852,7 +876,7 @@ private fun AiConfigDialog(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF131B2E),
         title = {
-            Text("AI Tanya Antidop", color = Navy.TextPrimary, fontWeight = FontWeight.Bold)
+            Text("Antidop AI", color = Navy.TextPrimary, fontWeight = FontWeight.Bold)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

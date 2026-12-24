@@ -1,7 +1,7 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Mesin aksi lokal deterministik "Tanya Antidop": parser perintah Bahasa
+ * Mesin aksi lokal deterministik "Antidop AI": parser perintah Bahasa
  * Indonesia santai yang benar-benar menjalankan aksi di aplikasi (geser lirik
  * per lagu, ke reff, timer tidur, kontrol pemutar, volume, statistik asli,
  * navigasi nyata, cara pakai fitur). Tanpa jaringan, tanpa pura-pura AI:
@@ -1294,7 +1294,7 @@ class AssistantEngine(
         val greeting = Regex(
             """^(halo|hai|hei|hey|hello|hi|p|permisi|assalamualaikum|assalamu alaikum|""" +
                 """waalaikumsalam|selamat (pagi|siang|sore|petang|malam)|pagi|siang|sore|malam)""" +
-                """(\s+(antidop|kak|bang|min|bro|sis|ya|dong|semua|guys))*$""",
+                """(\s+(antidop|ai|kak|bang|min|bro|sis|ya|dong|semua|guys))*$""",
         ).find(t)
         if (greeting != null) {
             val head = greeting.groupValues[1]
@@ -1348,7 +1348,7 @@ class AssistantEngine(
             t in setOf("siapa kamu", "kamu siapa", "namamu siapa", "nama kamu siapa") ||
                 t.startsWith("siapa kamu ") || t.startsWith("kamu siapa ") -> AssistantReply(
                 message = msg(
-                    text = "Aku Tanya Antidop, asisten di dalam aplikasi Antidop. Perintah lokal (putar lagu, lirik, pemutar, timer, navigasi, statistik) kujalankan langsung. Pertanyaan umum kujawab lewat AI yang kamu hubungkan sendiri di Pengaturan AI.",
+                    text = "Aku Antidop AI, asisten di dalam aplikasi ini. Perintah lokal (putar lagu, lirik, pemutar, timer, navigasi, statistik) kujalankan langsung. Pertanyaan umum kujawab lewat AI yang kamu hubungkan sendiri di Pengaturan AI.",
                     actions = suggestionChips(),
                 ),
             )

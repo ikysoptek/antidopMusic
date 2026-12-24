@@ -465,7 +465,14 @@ fun EnhancedLyricsView(
                     lastPlayerPos = playerPos
                     lastUpdateTime = now
                 }
-                val elapsed = now - lastUpdateTime
+                // Interpolasi antar-update posisi dibatasi 90 ms: hanya
+                // menjembatani granularitas currentPosition yang kasar, tidak
+                // boleh lari mendahului posisi asli saat posisi stall
+                // (buffering/underrun) — dulu elapsed tanpa batas membuat
+                // lirik melaju sendiri lalu melompat balik. Beku saat
+                // pause/buffering (isPlaying false), reset bersih saat seek
+                // karena playerPos berubah.
+                val elapsed = (now - lastUpdateTime).coerceAtMost(90L)
                 lastPlayerPos + (if (playerConnection.player.isPlaying) elapsed else 0)
             }
 

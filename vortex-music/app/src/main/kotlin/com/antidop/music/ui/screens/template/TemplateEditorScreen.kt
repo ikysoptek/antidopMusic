@@ -26,6 +26,15 @@
  * dicoba sebagai jalan terakhir. Hook JS diagnostik (SLOT_HOOK_JS) memastikan
  * peristiwa change benar-benar sampai ke halaman dan berkasnya bisa didecode
  * di sana; toast sukses hanya muncul sesudah bukti itu, bukan sebelumnya.
+ * Foto slot kini dipasang lewat unggahan publik (SlotPhotoUploader): foto
+ * hasil konversi yang sama diunggah anonim ke Catbox (cadangan tmpfiles /
+ * pixeldrain) sesudah pengguna memilihnya, callback chooser ditutup dengan
+ * null, lalu halaman mengambil URL publiknya sendiri (fetch -> blob ->
+ * File -> DataTransfer) ke input slot yang terakhir diklik. Jalur callback
+ * URI lokal tetap jadi cadangan bila semua unggahan gagal, dan untuk video
+ * (batas Catbox 200 MB). Bila fetch URL di halaman gagal, berkas yang sama
+ * disuntikkan langsung sebagai base64. URL hasil unggahan bersifat publik;
+ * overlay unggahan menyebutkannya satu baris kecil.
  * Hasil Export: DownloadListener untuk http(s) (DownloadManager) dan
  * jembatan JS untuk blob:/data: (klik <a download> dicegat, isi blob
  * di-fetch di halaman lalu dikirim per potongan base64 ke Kotlin dan
@@ -120,6 +129,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.antidop.music.LocalPlayerAwareWindowInsets
+import com.antidop.music.template.SlotPhotoUploader
 import com.antidop.music.template.TemplateViralScraper
 import java.io.File
 import java.io.FileNotFoundException
@@ -135,6 +145,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TEMPLATE_HOST = "templateviral.web.id"
@@ -164,6 +175,23 @@ internal fun templateEditorRoute(pageUrl: String, title: String): String {
 }
 
 private class WebViewHolder { var webView: WebView? = null }
+
+/** Keadaan overlay unggahan foto slot ke Catbox/cadangan. */
+private class UploadUi(
+    val serviceLabel: String,
+    val percent: Int,
+    val index: Int,
+    val total: Int,
+)
+
+/**
+ * Berkas foto yang sedang disuntikkan dari URL publik; disimpan supaya bila
+ * fetch di halaman gagal, berkas yang sama bisa disuntikkan langsung
+ * (base64) sekali saja. Dikosongkan sesudah berhasil atau sesudah dipakai.
+ */
+private class InjectFallbackHolder {
+    var pending: List<PreparedSlotMedia>? = null
+}
 private class FileChooserHolder {
     var callback: ValueCallback<Array<Uri>>? = null
 
@@ -195,6 +223,8 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
     val errorState = remember { mutableStateOf<String?>(null) }
     val savingState = remember { mutableStateOf(false) }
     val preparingState = remember { mutableStateOf(false) }
+    val uploadState = remember { mutableStateOf<UploadUi?>(null) }
+    val injectFallback = remember { InjectFallbackHolder() }
     var webGeneration by remember { mutableIntStateOf(0) }
     val holder = remember { WebViewHolder() }
     val fileChooser = remember { FileChooserHolder() }
@@ -213,6 +243,41 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                     context.applicationContext, msg,
                     if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
                 ).show()
+            },
+            onInjectResult = { ok, msg ->
+                if (ok) {
+                    injectFallback.pending = null
+                } else {
+                    val pending = injectFallback.pending
+                    injectFallback.pending = null
+                    if (pending != null) {
+                        // Fetch URL publik di halaman gagal (CORS/jaringan
+                        // WebView): suntikkan berkas yang sama langsung.
+                        scope.launch {
+                            val script = withContext(Dispatchers.IO) {
+                                buildBase64InjectScript(pending)
+                            }
+                            val wv = holder.webView
+                            if (script != null && wv != null) {
+                                wv.evaluateJavascript(SLOT_HOOK_JS, null)
+                                wv.evaluateJavascript(script, null)
+                            } else {
+                                Toast.makeText(
+                                    context.applicationContext,
+                                    "Foto gagal dipasang ke slot. Ketuk slot lalu pilih lagi.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    } else {
+                        Toast.makeText(
+                            context.applicationContext,
+                            "Foto gagal dipasang ke slot (${msg.take(60)}). " +
+                                "Ketuk slot lalu pilih lagi.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
             },
         )
     }
@@ -259,63 +324,133 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                 cb.onReceiveValue(null)
             } else {
                 // Siapkan di IO (konversi foto / salin video bisa besar;
-                // jangan blokir main thread), baru serahkan URI stabilnya
-                // SEKALI ke WebView. Kegagalan persiapan TIDAK ditelan:
-                // sebabnya di-toast dan URI asli dicoba sebagai jalan
-                // terakhir, supaya jelas tahap mana yang gagal di HP.
+                // jangan blokir main thread). Foto yang berhasil disiapkan
+                // diunggah ke Catbox (SlotPhotoUploader) lalu disuntikkan
+                // ke input slot aktif dari URL publiknya; video dan semua
+                // kegagalan unggahan memakai jalur callback URI lokal lama.
+                // Kegagalan persiapan TIDAK ditelan: sebabnya di-toast dan
+                // URI asli dicoba sebagai jalan terakhir.
                 preparingState.value = true
                 val accepts = fileChooser.acceptTypes
                 scope.launch {
                     val warnings = mutableListOf<String>()
-                    val stable = try {
+                    val prepared: List<PreparedSlotMedia> = try {
                         withContext(Dispatchers.IO) {
                             picked.map { uri ->
                                 try {
-                                    val prepared = preparePickedMedia(
+                                    val media = preparePickedMedia(
                                         context.applicationContext, uri, fileChooser, accepts,
                                     )
-                                    prepared.warning?.let { warnings += it }
-                                    prepared.uri
+                                    media.warning?.let { warnings += it }
+                                    media
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: OutOfMemoryError) {
                                     warnings += "Memori tidak cukup untuk menyiapkan media " +
                                         "pilihan; berkas asli dicoba. Kalau slot tidak berubah, " +
                                         "pakai foto JPG/PNG yang lebih kecil."
-                                    uri
+                                    PreparedSlotMedia(uri, null, null, "", false, false)
                                 } catch (e: Exception) {
                                     warnings += "Gagal menyiapkan media pilihan " +
                                         "(${slotFailureReason(e)}); berkas asli dicoba. " +
                                         "Kalau slot tidak berubah, pilih berkas lain."
-                                    uri
+                                    PreparedSlotMedia(uri, null, null, "", false, false)
                                 }
                             }
                         }
                     } catch (e: CancellationException) {
+                        preparingState.value = false
+                        uploadState.value = null
                         throw e
                     } catch (e: Exception) {
-                        picked
+                        picked.map { PreparedSlotMedia(it, null, null, "", false, false) }
                     }
+
+                    // Jalur unggahan hanya untuk foto yang berkas hasil
+                    // persiapannya ada dan muat batas Catbox. Video selalu
+                    // lokal; yang melebihi batas diberi pesan jelas.
+                    val oversize = prepared.firstOrNull {
+                        (it.file?.length() ?: 0L) > SlotPhotoUploader.MAX_UPLOAD_BYTES
+                    }
+                    val canUpload = prepared.isNotEmpty() && oversize == null &&
+                        prepared.all { it.isImage && it.file != null }
+
+                    var uploaded: List<SlotPhotoUploader.Uploaded>? = null
+                    var uploadFailure: String? = null
+                    if (canUpload) {
+                        val results = mutableListOf<SlotPhotoUploader.Uploaded>()
+                        for ((index, media) in prepared.withIndex()) {
+                            uploadState.value =
+                                UploadUi("Catbox", 0, index + 1, prepared.size)
+                            when (val result = SlotPhotoUploader.upload(
+                                media.file!!, media.mime,
+                            ) { service, percent ->
+                                uploadState.value =
+                                    UploadUi(service, percent, index + 1, prepared.size)
+                            }) {
+                                is SlotPhotoUploader.Result.Success ->
+                                    results += result.uploaded
+                                is SlotPhotoUploader.Result.Failure -> {
+                                    uploadFailure = result.reason
+                                    break
+                                }
+                            }
+                        }
+                        if (uploadFailure == null) uploaded = results
+                    }
+                    uploadState.value = null
                     preparingState.value = false
+
                     // Hanya serahkan bila callback ini masih yang aktif
                     // (belum dibatalkan permintaan baru / layar ditutup).
                     if (fileChooser.callback === cb) {
                         fileChooser.callback = null
                         // Pastikan halaman tidak dalam keadaan ter-pause
-                        // saat menerima hasil chooser.
+                        // saat menerima hasil chooser / suntikan.
                         holder.webView?.onResume()
-                        val sentAt = System.currentTimeMillis()
-                        cb.onReceiveValue(stable.toTypedArray())
-                        // Sukses tidak diklaim di sini: hook JS di halaman
-                        // yang membuktikan change sampai + berkas ter-decode,
-                        // lalu toast lewat jembatan. Di sini hanya peringatan
-                        // kegagalan persiapan yang ditampilkan.
-                        warnings.firstOrNull()?.let { warning ->
-                            Toast.makeText(context, warning, Toast.LENGTH_LONG).show()
+                        val done = uploaded
+                        if (done != null) {
+                            // Tutup chooser dulu (null), baru suntikkan dari
+                            // URL publik sesudah peristiwa cancel-nya lewat,
+                            // supaya berkas suntikan tidak ikut terhapus.
+                            cb.onReceiveValue(null)
+                            injectUploadedPhotos(holder, done, prepared, injectFallback)
+                            warnings.firstOrNull()?.let { warning ->
+                                Toast.makeText(context, warning, Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            val sentAt = System.currentTimeMillis()
+                            cb.onReceiveValue(prepared.map { it.uri }.toTypedArray())
+                            when {
+                                uploadFailure != null -> Toast.makeText(
+                                    context,
+                                    "Upload foto gagal ($uploadFailure); " +
+                                        "foto dipasang lewat jalur lokal.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                oversize != null && oversize.isVideo -> Toast.makeText(
+                                    context,
+                                    "Video ini terlalu besar untuk Catbox " +
+                                        "(maks 200 MB); dipasang lewat jalur lokal.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                oversize != null -> Toast.makeText(
+                                    context,
+                                    "Foto ini terlalu besar untuk Catbox " +
+                                        "(maks 200 MB); dipasang lewat jalur lokal.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                else -> warnings.firstOrNull()?.let { warning ->
+                                    Toast.makeText(context, warning, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            // Sukses tidak diklaim di sini: hook JS di
+                            // halaman yang membuktikan change sampai +
+                            // berkas ter-decode, lalu toast lewat jembatan.
+                            scheduleSlotResponseCheck(
+                                holder, sentAt, context.applicationContext,
+                            )
                         }
-                        scheduleSlotResponseCheck(
-                            holder, sentAt, context.applicationContext,
-                        )
                     }
                 }
             }
@@ -642,29 +777,56 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                 }
             }
 
-            if (preparingState.value) {
+            val upload = uploadState.value
+            if (preparingState.value || upload != null) {
                 // Umpan balik visual + blokir sentuhan selama media pilihan
-                // disalin & dipasang; preview slot diperbarui halaman editor
-                // begitu callback menerima berkasnya.
+                // disiapkan, diunggah, dan dipasang; preview slot diperbarui
+                // halaman editor begitu berkasnya sampai ke input slot.
                 Box(
                     Modifier.fillMaxSize().background(Tpl.Bg.copy(alpha = 0.55f))
                         .clickable { },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
+                    Column(
                         Modifier.clip(RoundedCornerShape(4.dp)).background(Tpl.Panel)
                             .border(1.dp, Tpl.Line, RoundedCornerShape(4.dp))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CircularProgressIndicator(
-                            color = Tpl.Lime, modifier = Modifier.size(16.dp), strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "Menyiapkan foto/video untuk slot…", color = Tpl.Paper,
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                color = Tpl.Lime, modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                if (upload != null) {
+                                    val count = if (upload.total > 1) {
+                                        " (${upload.index}/${upload.total})"
+                                    } else {
+                                        ""
+                                    }
+                                    "Mengunggah foto ke ${upload.serviceLabel}… " +
+                                        "${upload.percent}%$count"
+                                } else {
+                                    "Menyiapkan foto/video untuk slot…"
+                                },
+                                color = Tpl.Paper,
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (upload != null) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { (upload?.percent ?: 0) / 100f },
+                                color = Tpl.Lime, trackColor = Tpl.Bg,
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "URL hasil unggahan bersifat publik.",
+                                color = Tpl.Muted, fontSize = 11.sp,
+                            )
+                        }
                     }
                 }
             }
@@ -726,8 +888,20 @@ private fun buildFileChooserIntent(
     return intent
 }
 
-/** Hasil persiapan media slot: URI siap serah + peringatan jujur bila ada. */
-private class PreparedSlotMedia(val uri: Uri, val warning: String?)
+/**
+ * Hasil persiapan media slot: URI siap serah jalur lokal, berkas cache-nya
+ * (untuk diunggah ke Catbox bila foto; null bila persiapan gagal dan URI
+ * asli yang dicoba), mime berkas itu, jenis media, dan peringatan jujur
+ * bila ada.
+ */
+private class PreparedSlotMedia(
+    val uri: Uri,
+    val warning: String?,
+    val file: File?,
+    val mime: String,
+    val isImage: Boolean,
+    val isVideo: Boolean,
+)
 
 /** Sebab kegagalan persiapan dalam bahasa singkat untuk toast diagnostik. */
 private fun slotFailureReason(e: Throwable): String = when (e) {
@@ -816,7 +990,16 @@ private fun preparePickedMedia(
                     context, uri, dir, holder, forcePng = !jpegAllowed,
                 )
                 return PreparedSlotMedia(
-                    slotProviderUri(context, converted, "image"), null,
+                    uri = slotProviderUri(context, converted, "image"),
+                    warning = null,
+                    file = converted,
+                    mime = if (converted.name.endsWith(".png")) {
+                        "image/png"
+                    } else {
+                        "image/jpeg"
+                    },
+                    isImage = true,
+                    isVideo = false,
                 )
             } catch (e: OutOfMemoryError) {
                 warning = "Foto pilihan terlalu besar untuk dikonversi " +
@@ -862,7 +1045,17 @@ private fun preparePickedMedia(
         mime.startsWith("video/") -> "video"
         else -> null
     }
-    return PreparedSlotMedia(slotProviderUri(context, dest, family), warning)
+    val destMime = mime.ifBlank {
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(copyExt).orEmpty()
+    }.ifBlank { "application/octet-stream" }
+    return PreparedSlotMedia(
+        uri = slotProviderUri(context, dest, family),
+        warning = warning,
+        file = dest,
+        mime = destMime,
+        isImage = isImage,
+        isVideo = mime.startsWith("video/"),
+    )
 }
 
 /** Nama berkas slot sederhana dan unik; tanpa sisa nama tampilan picker. */
@@ -1011,6 +1204,73 @@ private fun convertImageToSlotFile(
     } finally {
         src.recycle()
     }
+}
+
+/**
+ * Suntikkan foto yang sudah terunggah ke input slot aktif halaman editor:
+ * JS mengambil URL publiknya (fetch -> blob -> File -> DataTransfer),
+ * memasangnya ke input yang terakhir diklik pengguna, lalu dispatch
+ * input/change. Berkas aslinya disimpan di [fallback] supaya kegagalan
+ * fetch di halaman bisa disusul suntikan base64 langsung sekali saja.
+ * Dijeda sebentar sesudah callback chooser ditutup null agar peristiwa
+ * cancel dari Chromium tidak menghapus berkas suntikan.
+ */
+private fun injectUploadedPhotos(
+    holder: WebViewHolder,
+    uploaded: List<SlotPhotoUploader.Uploaded>,
+    prepared: List<PreparedSlotMedia>,
+    fallback: InjectFallbackHolder,
+) {
+    val webView = holder.webView ?: return
+    fallback.pending = prepared
+    val list = JSONArray()
+    uploaded.forEachIndexed { index, item ->
+        val media = prepared.getOrNull(index)
+        list.put(
+            JSONObject()
+                .put("url", item.url)
+                .put("name", media?.file?.name ?: "slot.jpg")
+                .put("type", media?.mime ?: "image/jpeg")
+        )
+    }
+    val script = "window.__antidopInjectUrls && window.__antidopInjectUrls($list)"
+    Handler(Looper.getMainLooper()).postDelayed({
+        if (holder.webView !== webView) return@postDelayed
+        runCatching {
+            webView.evaluateJavascript(SLOT_HOOK_JS, null)
+            webView.evaluateJavascript(script, null)
+        }
+    }, 400)
+}
+
+/**
+ * Skrip suntikan base64 langsung (cadangan bila fetch URL publik gagal di
+ * halaman). Null bila berkasnya hilang atau totalnya terlalu besar untuk
+ * satu evaluateJavascript yang aman.
+ */
+private fun buildBase64InjectScript(prepared: List<PreparedSlotMedia>): String? {
+    val maxTotalBytes = 6L * 1024 * 1024
+    var total = 0L
+    val list = JSONArray()
+    for (media in prepared) {
+        val file = media.file ?: return null
+        total += file.length()
+        if (total > maxTotalBytes) return null
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        list.put(
+            JSONObject()
+                .put("name", file.name)
+                .put("type", media.mime.ifBlank { "image/jpeg" })
+                .put(
+                    "data",
+                    android.util.Base64.encodeToString(
+                        bytes, android.util.Base64.NO_WRAP,
+                    ),
+                )
+        )
+    }
+    if (list.length() == 0) return null
+    return "window.__antidopInjectBase64 && window.__antidopInjectBase64($list)"
 }
 
 /**
@@ -1185,6 +1445,7 @@ private class TemplateDownloadBridge(
     private val onBusy: (Boolean) -> Unit,
     private val onMessage: (String) -> Unit,
     private val onSlotMessage: (String, Boolean) -> Unit,
+    private val onInjectResult: (Boolean, String) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
@@ -1266,6 +1527,18 @@ private class TemplateDownloadBridge(
     fun slotStatus(status: String, message: String) {
         val ok = status == "ok"
         mainHandler.post { onSlotMessage(message, ok) }
+    }
+
+    /**
+     * Hasil suntikan foto dari URL publik (atau base64 cadangan) ke input
+     * slot: "ok" berarti berkas terpasang + change terkirim (toast sukses
+     * datang dari hook diagnostik yang sama); "error" memicu cadangan
+     * berikutnya di Kotlin.
+     */
+    @JavascriptInterface
+    fun slotInjectStatus(status: String, message: String) {
+        val ok = status == "ok"
+        mainHandler.post { onInjectResult(ok, message) }
     }
 
     @JavascriptInterface
@@ -1410,9 +1683,13 @@ private val DOWNLOAD_HOOK_JS = """
  * window.__antidopLastSlot untuk pemeriksaan scheduleSlotResponseCheck, dan
  * uji decode berkasnya di konteks halaman (createImageBitmap untuk foto,
  * metadata <video> untuk video). Hasilnya dilaporkan ke Kotlin lewat
- * jembatan yang sama dengan unduhan. Hook ini murni pengamat: tidak
- * preventDefault, tidak mengubah berkas, dan semua jalurnya dibungkus
- * try/catch supaya kegagalan diagnostik tidak pernah mengganggu editor.
+ * jembatan yang sama dengan unduhan. Bagian diagnostiknya murni pengamat:
+ * tidak preventDefault, tidak mengubah berkas. Hook yang sama juga mencatat
+ * input file yang terakhir diklik (slot aktif) dan menyediakan penyuntik
+ * foto hasil unggahan Catbox (__antidopInjectUrls: fetch URL publik ->
+ * blob -> File -> DataTransfer -> dispatch input/change; cadangan
+ * __antidopInjectBase64). Semua jalurnya dibungkus try/catch supaya
+ * kegagalan hook tidak pernah mengganggu editor.
  */
 private val SLOT_HOOK_JS = """
 (function(){
@@ -1506,9 +1783,16 @@ private val SLOT_HOOK_JS = """
   }
   document.addEventListener('change', function(e){
     var t = e.target;
-    if (t && t.tagName === 'INPUT' && t.type === 'file' &&
-        t.files && t.files[0]) {
-      check(t.files[0]);
+    if (t && t.tagName === 'INPUT' && t.type === 'file') {
+      window.__antidopActiveInput = t;
+      if (t.files && t.files[0]) check(t.files[0]);
+    }
+  }, true);
+  document.addEventListener('click', function(e){
+    var t = e.target;
+    if (t && t.tagName === 'INPUT' && t.type === 'file') {
+      window.__antidopActiveInput = t;
+      watch(t);
     }
   }, true);
   try {
@@ -1517,10 +1801,72 @@ private val SLOT_HOOK_JS = """
       var origClick = proto.click;
       proto.__antidopClickHook = true;
       proto.click = function(){
-        try { if (this.type === 'file') watch(this); } catch(e){}
+        try {
+          if (this.type === 'file') {
+            window.__antidopActiveInput = this;
+            watch(this);
+          }
+        } catch(e){}
         return origClick.apply(this, arguments);
       };
     }
   } catch(e){}
+  function reportInject(status, msg){
+    try { $DOWNLOAD_BRIDGE.slotInjectStatus(status, msg); } catch(e){}
+  }
+  function pickInput(){
+    var active = window.__antidopActiveInput;
+    var all = document.querySelectorAll('input[type="file"]');
+    if (active && active.isConnected) return active;
+    if (all.length === 1) return all[0];
+    if (active) return active;
+    return all[0] || null;
+  }
+  function assignFiles(files){
+    var input = pickInput();
+    if (!input || !files.length) return false;
+    watch(input);
+    var dt = new DataTransfer();
+    files.forEach(function(f){ dt.items.add(f); });
+    input.files = dt.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }
+  window.__antidopInjectUrls = function(list){
+    Promise.all(list.map(function(it){
+      return fetch(it.url).then(function(r){
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.blob();
+      }).then(function(b){
+        return new File([b], it.name || 'slot.jpg', {
+          type: it.type || b.type || 'image/jpeg',
+          lastModified: Date.now()
+        });
+      });
+    })).then(function(files){
+      if (assignFiles(files)) reportInject('ok', '');
+      else reportInject('error', 'input slot tidak ditemukan');
+    }).catch(function(e){
+      reportInject('error', String((e && e.message) || e));
+    });
+  };
+  window.__antidopInjectBase64 = function(list){
+    try {
+      var files = list.map(function(it){
+        var bin = atob(it.data);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new File([bytes], it.name || 'slot.jpg', {
+          type: it.type || 'image/jpeg',
+          lastModified: Date.now()
+        });
+      });
+      if (assignFiles(files)) reportInject('ok', '');
+      else reportInject('error', 'input slot tidak ditemukan');
+    } catch(e) {
+      reportInject('error', String((e && e.message) || e));
+    }
+  };
 })();
 """.trimIndent()

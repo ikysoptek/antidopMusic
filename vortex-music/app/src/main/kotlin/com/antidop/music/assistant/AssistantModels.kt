@@ -1,7 +1,7 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Model pesan + penyimpanan riwayat lokal untuk fitur "Tanya Antidop".
+ * Model pesan + penyimpanan riwayat lokal untuk fitur "Antidop AI".
  * Riwayat hanya disimpan di HP (SharedPreferences), tidak dikirim ke mana pun.
  */
 

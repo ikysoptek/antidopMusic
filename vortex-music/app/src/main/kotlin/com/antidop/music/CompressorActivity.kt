@@ -19,17 +19,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,7 +38,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,7 +59,6 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.antidop.music.ui.mode.PersistentModeAccess
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
@@ -125,9 +119,6 @@ class CompressorActivity : ComponentActivity() {
                 var preset by remember { mutableIntStateOf(0) }
                 var capSec by remember { mutableIntStateOf(0) } // 0 = full, 30, 60
                 var tab by remember { mutableIntStateOf(0) }
-                var bottomTab by remember { mutableIntStateOf(0) }
-                val listState = rememberLazyListState()
-                val scope = rememberCoroutineScope()
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                     if (uri != null) {
                         video = uri
@@ -164,9 +155,8 @@ class CompressorActivity : ComponentActivity() {
                     Bubbles(Modifier.fillMaxSize())
                     Column(Modifier.fillMaxSize().systemBarsPadding()) {
                         LazyColumn(
-                            state = listState,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             item {
@@ -398,20 +388,6 @@ class CompressorActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                        }
-                        // Bottom bar kaca: lompat ke bagian layar.
-                        Row(
-                            Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp).fillMaxWidth()
-                                .shadow(14.dp, RoundedCornerShape(28.dp), clip = false)
-                                .clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = 0.94f))
-                                .border(1.dp, Color.White, RoundedCornerShape(28.dp))
-                                .padding(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            BottomItem(Icons.Rounded.Download, "COMPRESS", bottomTab == 0, Modifier.weight(1f)) { bottomTab = 0; scope.launch { listState.animateScrollToItem(3) } }
-                            BottomItem(Icons.Rounded.Tune, "PRESET", bottomTab == 1, Modifier.weight(1f)) { bottomTab = 1; scope.launch { listState.animateScrollToItem(2) } }
-                            BottomItem(Icons.Rounded.AutoStories, "GUIDE", bottomTab == 2, Modifier.weight(1f)) { bottomTab = 2; scope.launch { listState.animateScrollToItem(5) } }
-                            BottomItem(Icons.Rounded.Terminal, "LOG", bottomTab == 3, Modifier.weight(1f)) { bottomTab = 3; scope.launch { listState.animateScrollToItem(4) } }
                         }
                     }
                     Box(Modifier.align(Alignment.CenterStart).width(30.dp).fillMaxHeight()) {
@@ -734,20 +710,5 @@ private fun ProgressTrack(fraction: Float, modifier: Modifier = Modifier) {
                     .clip(CircleShape).background(Blue).border(2.5.dp, Color.White, CircleShape)
             )
         }
-    }
-}
-
-@Composable
-private fun BottomItem(icon: ImageVector, label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.clip(RoundedCornerShape(22.dp))
-            .background(if (active) Color(0xFFD9ECFF) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(icon, contentDescription = label, tint = if (active) BlueDeep else Muted, modifier = Modifier.size(21.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(label, color = if (active) BlueDeep else Muted, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp)
     }
 }

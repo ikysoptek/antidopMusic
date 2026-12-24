@@ -2,7 +2,7 @@
  * Antidop Musik Project (C) 2026
  *
  * UI Tools. Otomatis mengikuti tema aktif: Pastel Notebook (LocalSoftTheme) atau Kaca (Liquid Glass).
- * Font: Gloria Hallelujah (judul), Plus Jakarta Sans (isi), JetBrains Mono (kode/angka) dari res/font.
+ * Font: Plus Jakarta Sans untuk semua teks UI (judul, hasil, tombol); JetBrains Mono hanya blok kode.
  */
 package com.antidop.music.tools
 
@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,8 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -77,6 +80,7 @@ import androidx.compose.ui.text.AnnotatedString
 import com.antidop.music.R
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,7 +90,6 @@ import com.antidop.music.constants.AccountEmailKey
 import com.antidop.music.constants.AntidopAccountIdKey
 import com.antidop.music.constants.SpotifyAccountEmailKey
 import com.antidop.music.ui.theme.LocalSoftTheme
-import com.antidop.music.ui.theme.SoftDisplayFont
 import com.antidop.music.ui.theme.SoftMonoFont
 import com.antidop.music.ui.theme.SoftNotebookBackground
 import com.antidop.music.ui.theme.SoftPalette
@@ -109,12 +112,23 @@ internal fun vxFg(): Color = if (LocalSoftTheme.current) SoftPalette.ink(vxDark(
 @Composable
 internal fun vxSub(): Color = vxFg().copy(alpha = 0.68f)
 
-/** Palet Tools: latar navy, kartu grup membulat — konsisten dengan halaman Pengaturan. */
+/** Palet Tools: gradasi navy dalam (bukan hitam polos), kartu kaca membulat. */
 @Composable
-internal fun toolsPageBg(): Color = if (vxDark()) Color(0xFF0C0F16) else Color(0xFFF4F6F9)
+internal fun toolsPageBrush(): Brush = if (vxDark()) {
+    Brush.verticalGradient(listOf(Color(0xFF121B2E), Color(0xFF0B101D), Color(0xFF090D16)))
+} else {
+    Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFEEF2F7)))
+}
 
 @Composable
 internal fun toolsCardBg(): Color = if (vxDark()) Color(0xFF171C26) else Color.White
+
+@Composable
+internal fun toolsCardBrush(): Brush = if (vxDark()) {
+    Brush.verticalGradient(listOf(Color(0xFF1A2130), Color(0xFF151B28)))
+} else {
+    Brush.verticalGradient(listOf(Color.White, Color(0xFFF9FBFD)))
+}
 
 @Composable
 internal fun toolsTileBg(): Color = if (vxDark()) Color(0xFF232B3A) else Color(0xFFE8EDF4)
@@ -138,13 +152,13 @@ internal fun VxCard(
     accentCyan: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
     val borderColor = if (accentCyan) {
         (if (vxDark()) AntidopObsidianGlass.CyanNeon else AntidopObsidianGlass.CyanNeonDeep).copy(alpha = 0.55f)
     } else toolsHairline()
     val base = modifier
         .clip(shape)
-        .background(toolsCardBg())
+        .background(toolsCardBrush())
         .border(1.dp, borderColor, shape)
     Box(if (onClick != null) base.clickable(onClick = onClick) else base) { content() }
 }
@@ -163,7 +177,7 @@ internal fun VxChip(text: String, selected: Boolean, onClick: () -> Unit) {
             .background(bg)
             .border(1.dp, if (selected) accent else toolsHairline(), CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 15.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -171,7 +185,7 @@ internal fun VxChip(text: String, selected: Boolean, onClick: () -> Unit) {
             color = if (selected) Color.White else vxSub(),
             fontFamily = SoftSansFont,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            fontSize = 12.5.sp,
+            fontSize = 13.sp,
             maxLines = 1
         )
     }
@@ -180,7 +194,7 @@ internal fun VxChip(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun VxScreen(solid: Boolean = false, asTab: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val soft = LocalSoftTheme.current
-    Box(Modifier.fillMaxSize().then(if (!soft) Modifier.background(toolsPageBg()) else Modifier)) {
+    Box(Modifier.fillMaxSize().then(if (!soft) Modifier.background(toolsPageBrush()) else Modifier)) {
         if (soft) SoftNotebookBackground(isDark = vxDark(), modifier = Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize().statusBarsPadding().then(if (asTab) Modifier.padding(top = 64.dp) else Modifier)) { content() }
     }
@@ -191,7 +205,7 @@ internal fun VxHeader(title: String, subtitle: String?, onBack: () -> Unit, trai
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -207,8 +221,17 @@ internal fun VxHeader(title: String, subtitle: String?, onBack: () -> Unit, trai
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, maxLines = 1)
-            if (subtitle != null) Text(subtitle, color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.sp, maxLines = 1)
+            Text(
+                title, color = vxFg(), fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold,
+                fontSize = 20.sp, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle != null) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    subtitle, color = vxSub(), fontFamily = SoftSansFont, fontWeight = FontWeight.Medium,
+                    fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
@@ -268,17 +291,17 @@ fun ToolsHubScreen(navController: NavController, asTab: Boolean = false) {
         label = "toolsSearchBorder"
     )
     VxScreen(asTab = asTab) {
-        if (!asTab) VxHeader(stringResource(R.string.tools_header_title), "${ToolsConfig.BRAND} • scraper & API", onBack = { navController.popBackStack() })
+        if (!asTab) VxHeader(stringResource(R.string.tools_header_title), null, onBack = { navController.popBackStack() })
 
         // Bilah cari: kartu navy rata, konsisten grup kartu Pengaturan
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .height(48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(toolsCardBg())
-                .border(1.dp, searchBorderColor, RoundedCornerShape(16.dp))
+                .height(50.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(toolsCardBrush())
+                .border(1.dp, searchBorderColor, RoundedCornerShape(18.dp))
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -431,20 +454,42 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
     }
     val runHint = if (isDev) "" else stringResource(R.string.tools_cooldown_notice, tool.source.cooldownMs / 1000, tool.source.label.lowercase())
 
+    // Fraksi tinggi panel hasil: tool tanpa isian panelnya memenuhi layar,
+    // tool berisian panel hasil tetap besar di bawah form. Bukan kartu kecil
+    // di atas kehampaan.
+    val resultFraction = if (tool.fields.isEmpty()) 0.96f else 0.60f
     VxScreen {
-        VxHeader(tool.title, tool.desc, onBack = { navController.popBackStack() })
+        VxHeader(tool.title, tool.desc, onBack = { navController.popBackStack() }, trailing = {
+            val accent = groupAccent(tool.group)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = if (vxDark()) 0.15f else 0.13f))
+                    .border(1.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                ToolGroupGlyph(
+                    tool.group,
+                    if (vxDark()) accent else lerp(accent, Color.Black, 0.38f),
+                    Modifier.size(21.dp)
+                )
+            }
+        })
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(tool.fields, key = { it.key }) { f ->
                 VxCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(18.dp)) {
                     Text(
                         f.label + if (!f.required) stringResource(R.string.tools_optional_suffix) else "",
-                        color = vxSub(), fontFamily = SoftSansFont, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp
+                        color = vxFg().copy(alpha = 0.82f), fontFamily = SoftSansFont,
+                        fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = 0.2.sp
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     when (f.type) {
                         FieldType.IMAGE -> {
                             val pMode = values["mode"] ?: "Download"
@@ -475,14 +520,38 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
                 }
             }
             error?.let { e ->
-                item { VxCard(Modifier.fillMaxWidth()) { Text(e, color = vxFg(), fontFamily = SoftSansFont, fontSize = 13.sp, modifier = Modifier.padding(14.dp)) } }
+                item {
+                    ToolErrorCard(
+                        e,
+                        Modifier.fillParentMaxHeight(if (blocks.isEmpty()) resultFraction else 0.32f)
+                    )
+                }
             }
             if (loading || (blocks.isEmpty() && error == null)) {
-                item { ToolResultPlaceholder(loading, stringResource(R.string.processing)) }
+                item {
+                    ToolResultPlaceholder(
+                        loading, stringResource(R.string.processing), tool.group,
+                        Modifier.fillParentMaxHeight(resultFraction)
+                    )
+                }
             }
             val allowSave = tool.group in setOf(ToolGroup.DOWNLOADER, ToolGroup.AI, ToolGroup.MAKER, ToolGroup.MEME)
-            items(blocks.size) { i -> BlockView(blocks[i], allowSave) }
-            item { Spacer(Modifier.height(20.dp)) }
+            if (blocks.size in 1..4) {
+                // Hasil sedikit (kuis, kutipan, 1-4 blok): panel kaca mengisi
+                // ruang layar, isi di atasnya. Hasil banyak tetap daftar biasa.
+                item {
+                    VxCard(Modifier.fillMaxWidth().fillParentMaxHeight(resultFraction)) {
+                        Column(
+                            Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            blocks.forEach { BlockView(it, allowSave) }
+                        }
+                    }
+                }
+            } else if (blocks.isNotEmpty()) {
+                items(blocks.size) { i -> BlockView(blocks[i], allowSave) }
+            }
         }
         ToolActionBar(enabled = canRun, label = runLabel, hint = runHint) { run() }
     }
@@ -503,22 +572,22 @@ private fun VxField(value: String, hint: String, multiline: Boolean, number: Boo
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(toolsTileBg().copy(alpha = 0.55f))
-            .border(1.dp, focusBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(toolsTileBg().copy(alpha = 0.65f))
+            .border(1.dp, focusBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        if (value.isEmpty()) Text(hint, color = fg.copy(alpha = 0.45f), fontFamily = SoftSansFont, fontSize = 14.sp)
+        if (value.isEmpty()) Text(hint, color = fg.copy(alpha = 0.48f), fontFamily = SoftSansFont, fontSize = 14.5.sp, maxLines = if (multiline) 3 else 1, overflow = TextOverflow.Ellipsis)
         BasicTextField(
             value = value, onValueChange = onChange,
-            textStyle = TextStyle(color = fg, fontFamily = SoftSansFont, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            textStyle = TextStyle(color = fg, fontFamily = SoftSansFont, fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
             cursorBrush = SolidColor(if (isSoft) fg else cyanAccent),
             singleLine = !multiline,
             keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text),
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { isFocused = it.isFocused }
-                .then(if (multiline) Modifier.heightIn(min = 72.dp) else Modifier),
+                .then(if (multiline) Modifier.heightIn(min = 88.dp) else Modifier),
         )
     }
 }
@@ -533,13 +602,13 @@ internal fun BlockView(b: Block, allowSave: Boolean = false) {
     val scope = rememberCoroutineScope()
 
     when (b) {
-        is Block.Heading -> Text(b.text, color = fg, fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(top = 6.dp))
-        is Block.Para -> Text(b.text, color = fg, fontFamily = SoftSansFont, fontSize = 13.5.sp, lineHeight = 20.sp)
-        is Block.Mono -> VxCard(Modifier.fillMaxWidth()) { Text(b.text, color = fg, fontFamily = SoftMonoFont, fontSize = 11.5.sp, modifier = Modifier.padding(12.dp)) }
+        is Block.Heading -> Text(b.text, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, lineHeight = 23.sp, letterSpacing = (-0.2).sp, modifier = Modifier.padding(top = 4.dp))
+        is Block.Para -> Text(b.text, color = fg.copy(alpha = 0.94f), fontFamily = SoftSansFont, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 21.sp)
+        is Block.Mono -> VxCard(Modifier.fillMaxWidth()) { Text(b.text, color = fg, fontFamily = SoftMonoFont, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(14.dp)) }
         is Block.Img -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AsyncImage(model = b.url, contentDescription = b.caption, contentScale = ContentScale.FillWidth,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(fg.copy(alpha = 0.06f)))
-            b.caption?.let { Text(it, color = sub, fontFamily = SoftMonoFont, fontSize = 11.sp) }
+            b.caption?.let { Text(it, color = sub, fontFamily = SoftSansFont, fontSize = 11.sp) }
             if (allowSave) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VxChip(stringResource(R.string.tools_save_to_gallery), true) {
@@ -553,7 +622,7 @@ internal fun BlockView(b: Block, allowSave: Boolean = false) {
         } else VxCard(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(b.label, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, modifier = Modifier.weight(1f).clickable { runCatching { uri.openUri(b.url) } })
-                Text(stringResource(R.string.copy), color = sub, fontFamily = SoftMonoFont, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp).clickable {
+                Text(stringResource(R.string.copy), color = sub, fontFamily = SoftSansFont, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp).clickable {
                     clip.setText(AnnotatedString(b.url)); Toast.makeText(ctx, ctx.getString(R.string.link_copied), Toast.LENGTH_SHORT).show()
                 })
             }
@@ -563,8 +632,8 @@ internal fun BlockView(b: Block, allowSave: Boolean = false) {
                 if (b.image != null) AsyncImage(model = b.image, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(78.dp).clip(RoundedCornerShape(14.dp)).background(fg.copy(alpha = 0.06f)))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(b.title, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 3)
-                    b.lines.forEach { Text(it, color = sub, fontFamily = SoftSansFont, fontSize = 11.5.sp, maxLines = 3) }
+                    Text(b.title, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 3)
+                    b.lines.forEach { Text(it, color = sub, fontFamily = SoftSansFont, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 3) }
                     if (allowSave && b.image != null) {
                         Spacer(Modifier.height(4.dp))
                         VxChip(stringResource(R.string.tools_save_to_gallery), false) {
@@ -576,7 +645,7 @@ internal fun BlockView(b: Block, allowSave: Boolean = false) {
         }
         is Block.VideoPlayer -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             InlineVideoPlayer(b.url)
-            if (b.label.isNotBlank()) Text(b.label, color = sub, fontFamily = SoftMonoFont, fontSize = 11.sp)
+            if (b.label.isNotBlank()) Text(b.label, color = sub, fontFamily = SoftSansFont, fontSize = 11.sp)
         }
         is Block.MediaPost -> MediaPostCard(b, fg, sub)
         is Block.QuoteCard -> QuoteCardView(b, fg, sub)
@@ -660,7 +729,7 @@ internal fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
                 ) {
                     when {
                         failed -> Text(stringResource(R.string.tools_video_cannot_play), color = Color.White, fontFamily = SoftSansFont, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
-                        !ready -> Text(stringResource(R.string.tools_loading_video), color = Color.White.copy(alpha = 0.8f), fontFamily = SoftMonoFont, fontSize = 12.sp)
+                        !ready -> Text(stringResource(R.string.tools_loading_video), color = Color.White.copy(alpha = 0.8f), fontFamily = SoftSansFont, fontSize = 12.sp)
                         !playing -> Box(Modifier.size(62.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)), contentAlignment = Alignment.Center) {
                             Text("▶", color = Color.Black, fontSize = 24.sp)
                         }
@@ -670,7 +739,7 @@ internal fun InlineVideoPlayer(url: String, modifier: Modifier = Modifier) {
         }
         if (ready && !failed) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${fmtClock(posMs)} / ${fmtClock(durMs)}", color = fg, fontFamily = SoftMonoFont, fontSize = 11.sp)
+                Text("${fmtClock(posMs)} / ${fmtClock(durMs)}", color = fg, fontFamily = SoftSansFont, fontSize = 11.sp)
                 Slider(
                     value = posMs.toFloat().coerceIn(0f, durMs.coerceAtLeast(1).toFloat()),
                     onValueChange = { seeking = true; posMs = it.toInt() },
@@ -758,7 +827,7 @@ private fun MediaPostCard(b: Block.MediaPost, fg: Color, sub: Color) {
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fg.copy(alpha = 0.06f)),
                 )
             }
-            if (b.title.isNotBlank()) Text(b.title, color = fg, fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 23.sp)
+            if (b.title.isNotBlank()) Text(b.title, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, lineHeight = 22.sp)
             val meta = buildList {
                 b.author?.let { add("@" + it.removePrefix("@")) }
                 b.likes?.let { add("👍 $it") }
@@ -793,13 +862,16 @@ private fun QuoteCardView(b: Block.QuoteCard, fg: Color, sub: Color) {
 
 @Composable
 private fun Family100Card(b: Block.Family100, fg: Color, sub: Color) {
+    val dark = vxDark()
+    val green = if (dark) Color(0xFF4ADE80) else Color(0xFF15803D)
+    val red = if (dark) Color(0xFFF87171) else Color(0xFFB91C1C)
     val correct = b.answers.first()
     val options = remember(b) { b.answers.take(4).shuffled() }
     var picked by remember(b) { mutableStateOf<String?>(null) }
     VxCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Family 100", color = sub, fontFamily = SoftMonoFont, fontSize = 11.5.sp)
-            Text(b.question, color = fg, fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 23.sp)
+            Text("FAMILY 100", color = sub, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.sp)
+            Text(b.question, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, lineHeight = 23.sp)
             Text("Mana jawaban survei dengan suara terbanyak (#1)?", color = sub, fontFamily = SoftSansFont, fontSize = 12.5.sp)
             options.forEachIndexed { i, opt ->
                 val isRight = opt == correct
@@ -811,8 +883,8 @@ private fun Family100Card(b: Block.Family100, fg: Color, sub: Color) {
                     else -> fg.copy(alpha = 0.04f)
                 }
                 val tc = when {
-                    picked != null && isRight -> Color(0xFF15803D)
-                    picked != null && isPicked -> Color(0xFFB91C1C)
+                    picked != null && isRight -> green
+                    picked != null && isPicked -> red
                     else -> fg
                 }
                 val mark = when { picked != null && isRight -> "  ✓"; picked != null && isPicked -> "  ✗"; else -> "" }
@@ -826,9 +898,9 @@ private fun Family100Card(b: Block.Family100, fg: Color, sub: Color) {
             }
             if (picked != null) {
                 Text(if (picked == correct) "Benar! Itu jawaban #1." else "Belum tepat. Jawaban #1 adalah ${correct.replaceFirstChar { it.uppercase() }}.", color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                Text("Semua jawaban survei:", color = sub, fontFamily = SoftMonoFont, fontSize = 11.5.sp)
+                Text("Semua jawaban survei:", color = sub, fontFamily = SoftSansFont, fontSize = 11.5.sp)
                 b.answers.forEachIndexed { idx, a ->
-                    Text("${idx + 1}. ${a.replaceFirstChar { it.uppercase() }}", color = Color(0xFF1B8A4B), fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("${idx + 1}. ${a.replaceFirstChar { it.uppercase() }}", color = green, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
                 Text("Tekan Jalankan untuk soal baru.", color = sub, fontFamily = SoftSansFont, fontSize = 12.sp)
             }
@@ -838,11 +910,12 @@ private fun Family100Card(b: Block.Family100, fg: Color, sub: Color) {
 
 @Composable
 private fun QuizRevealCard(b: Block.QuizReveal, fg: androidx.compose.ui.graphics.Color, sub: androidx.compose.ui.graphics.Color) {
+    val green = if (vxDark()) Color(0xFF4ADE80) else Color(0xFF15803D)
     var revealed by remember(b.question) { mutableStateOf(false) }
     VxCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(b.category, color = sub, fontFamily = SoftMonoFont, fontSize = 11.5.sp)
-            Text(b.question, color = fg, fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp)
+            Text(b.category.uppercase(), color = sub, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.sp)
+            Text(b.question, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, lineHeight = 23.sp)
             if (!revealed) {
                 VxChip(stringResource(R.string.tools_reveal_answer), true) { revealed = true }
             } else {
@@ -850,7 +923,7 @@ private fun QuizRevealCard(b: Block.QuizReveal, fg: androidx.compose.ui.graphics
                     val answerPrefix = stringResource(R.string.tools_answer_prefix)
                     b.answers.forEachIndexed { idx, ans ->
                         val prefix = if (b.answers.size > 1) "${idx + 1}. " else answerPrefix
-                        Text(prefix + ans, color = androidx.compose.ui.graphics.Color(0xFF1B8A4B), fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                        Text(prefix + ans, color = green, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, lineHeight = 20.sp)
                     }
                     b.note?.let { Text(it, color = sub, fontFamily = SoftSansFont, fontSize = 12.5.sp) }
                 }
@@ -861,6 +934,9 @@ private fun QuizRevealCard(b: Block.QuizReveal, fg: androidx.compose.ui.graphics
 
 @Composable
 private fun QuizMcqCard(b: Block.QuizMultipleChoice, fg: androidx.compose.ui.graphics.Color, sub: androidx.compose.ui.graphics.Color) {
+    val dark = vxDark()
+    val green = if (dark) Color(0xFF4ADE80) else Color(0xFF15803D)
+    val red = if (dark) Color(0xFFF87171) else Color(0xFFB91C1C)
     var index by remember(b) { mutableIntStateOf(0) }
     var picked by remember(b, index) { mutableStateOf<String?>(null) }
     var score by remember(b) { mutableIntStateOf(0) }
@@ -869,10 +945,10 @@ private fun QuizMcqCard(b: Block.QuizMultipleChoice, fg: androidx.compose.ui.gra
     VxCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${b.subject} • ${index + 1}/${b.items.size}", color = sub, fontFamily = SoftMonoFont, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
-                Text(stringResource(R.string.tools_score_label, score), color = fg, fontFamily = SoftMonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("${b.subject} • ${index + 1}/${b.items.size}", color = sub, fontFamily = SoftSansFont, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.tools_score_label, score), color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
-            Text(item.question, color = fg, fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, lineHeight = 22.sp)
+            Text(item.question, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, lineHeight = 22.sp)
             item.options.forEach { (key, label) ->
                 val isPicked = picked == key
                 val isRight = key == item.correctKey
@@ -883,8 +959,8 @@ private fun QuizMcqCard(b: Block.QuizMultipleChoice, fg: androidx.compose.ui.gra
                     else -> fg.copy(alpha = 0.04f)
                 }
                 val textColor = when {
-                    picked != null && isRight -> androidx.compose.ui.graphics.Color(0xFF15803D)
-                    picked != null && isPicked -> androidx.compose.ui.graphics.Color(0xFFB91C1C)
+                    picked != null && isRight -> green
+                    picked != null && isPicked -> red
                     else -> fg
                 }
                 val suffix = when {
@@ -909,7 +985,7 @@ private fun QuizMcqCard(b: Block.QuizMultipleChoice, fg: androidx.compose.ui.gra
                 if (index < b.items.lastIndex) {
                     VxChip(stringResource(R.string.tools_next_question), true) { index++ }
                 } else {
-                    Text(stringResource(R.string.tools_quiz_finished, score, b.items.size), color = fg, fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(stringResource(R.string.tools_quiz_finished, score, b.items.size), color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
         }
@@ -946,7 +1022,7 @@ private fun QuranAudioCard(b: Block.QuranAudio, fg: androidx.compose.ui.graphics
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         VxCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${b.latinName} (${b.surahName})", color = fg, fontFamily = SoftDisplayFont, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("${b.latinName} (${b.surahName})", color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                 Text(b.info, color = sub, fontFamily = SoftSansFont, fontSize = 12.5.sp)
                 if (b.fullAudios.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -965,7 +1041,7 @@ private fun QuranAudioCard(b: Block.QuranAudio, fg: androidx.compose.ui.graphics
             VxCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.tools_verse_number, ay.num), color = sub, fontFamily = SoftMonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.tools_verse_number, ay.num), color = sub, fontFamily = SoftSansFont, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
                         if (ay.audioUrl.isNotBlank()) {
                             VxChip(if (playingUrl == ay.audioUrl) stringResource(R.string.tools_stop) else stringResource(R.string.tools_play_short), playingUrl == ay.audioUrl) {
                                 toggleAudio(ay.audioUrl)

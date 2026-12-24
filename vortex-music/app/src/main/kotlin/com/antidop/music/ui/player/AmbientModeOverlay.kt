@@ -140,7 +140,11 @@ fun AmbientModeOverlay(
                 positionMs = pl.currentPosition.coerceAtLeast(0L)
                 durationMs = pl.duration.coerceAtLeast(1L)
             }
-            delay(120L)
+            // 50 ms saat berputar agar pergantian baris tidak telat sampai
+            // 120 ms; sorotan per kata membaca posisi tiap frame sendiri.
+            // Posisi asli player apa adanya (tanpa interpolasi jam dinding):
+            // beku saat pause/buffering, lompat bersih saat seek.
+            delay(if (pl?.isPlaying == true) 50L else 250L)
         }
     }
 
@@ -148,7 +152,13 @@ fun AmbientModeOverlay(
     val dateStr = remember(nowMs / 60_000L) { SimpleDateFormat("EEEE, d MMM", Locale("id", "ID")).format(Date(nowMs)) }
 
     val lines: List<LiveLine> = if (lyricsState.mediaId == songId) lyricsState.lines else emptyList()
-    val activeIndex = lines.indexOfLast { it.startMs <= positionMs + 150L }
+    // Satu sumber posisi + offset yang sama dengan island/lockscreen/pemutar:
+    // posisi efektif = posisi asli player + lyricsOffset per lagu, TANPA
+    // lead antisipasi (dulu +150 ms dan offset tidak diterapkan sama sekali,
+    // jadi Ambient mendahului nyanyian dan mengabaikan geseran Antidop AI).
+    val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
+    val lyricPositionMs = (positionMs + lyricsOffsetMs).coerceAtLeast(0L)
+    val activeIndex = lines.indexOfLast { it.startMs <= lyricPositionMs }
 
     fun toggleRotation() {
         activity?.requestedOrientation =
@@ -235,7 +245,7 @@ fun AmbientModeOverlay(
                             Spacer(Modifier.height(16.dp))
                             AmbientTitleRow(songTitle, artistName, isLiked, onLike = { playerConnection?.toggleLike() }, center = true)
                             Spacer(Modifier.height(8.dp))
-                            AmbientLyricLine(lines, activeIndex, { playerConnection?.player?.currentPosition ?: positionMs }, Modifier.fillMaxWidth().height(58.dp))
+                            AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().height(58.dp))
                             Spacer(Modifier.height(6.dp))
                             seekUi()
                             Spacer(Modifier.height(6.dp))
@@ -300,7 +310,7 @@ fun AmbientModeOverlay(
                             ) {
                                 AmbientTitleRow(songTitle, artistName, isLiked, onLike = {}, center = false, showLike = false)
                                 Spacer(Modifier.height(4.dp))
-                                AmbientLyricLine(lines, activeIndex, { playerConnection?.player?.currentPosition ?: positionMs }, Modifier.fillMaxWidth().height(44.dp), center = false)
+                                AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().height(44.dp), center = false)
                                 Spacer(Modifier.height(2.dp))
                                 seekUi()
                                 AmbientControls(isPlaying, onPrev, onPlayPause, onNext, compact = true)

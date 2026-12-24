@@ -105,6 +105,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -669,7 +671,7 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Tanya Antidop (?) — asisten chat perintah lokal + AI pengguna
+                        // Antidop AI (?) — asisten chat perintah lokal + AI pengguna
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -677,6 +679,7 @@ fun ProfileScreen(
                                 .background(palette.iconCircleBg, CircleShape)
                                 .border(0.75.dp, palette.borderSubtle, CircleShape)
                                 .clickable { navController.navigate("tanya_antidop") }
+                                .semantics { contentDescription = "Antidop AI" }
                                 .testTag("profile_tanya_antidop_button"),
                             contentAlignment = Alignment.Center
                         ) {

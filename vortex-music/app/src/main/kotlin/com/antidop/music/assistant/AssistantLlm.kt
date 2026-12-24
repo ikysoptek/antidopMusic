@@ -1,7 +1,7 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Jalur LLM sah untuk pertanyaan umum "Tanya Antidop": memakai infrastruktur AI
+ * Jalur LLM sah untuk pertanyaan umum "Antidop AI": memakai infrastruktur AI
  * yang SUDAH ada di aplikasi (Pengaturan AI / AiSettings) — API key milik
  * pengguna sendiri, tersimpan lokal saja. Preset gratisnya Gemini (Google AI
  * Studio): pengguna menempel API key gratisnya sendiri sekali, lalu chat
@@ -114,7 +114,7 @@ object AssistantLlm {
         }.getOrDefault("- (daftar tools tidak terbaca)")
 
         return buildString {
-            appendLine("Kamu adalah asisten di dalam aplikasi musik Antidop (antidopMusic). Namamu \"Tanya Antidop\".")
+            appendLine("Kamu adalah asisten di dalam aplikasi musik Antidop (antidopMusic). Namamu \"Antidop AI\".")
             appendLine("Jawab dalam Bahasa Indonesia santai, ringkas, dan jujur. Jangan mengarang fitur yang tidak ada di peta di bawah.")
             appendLine("Kalau pengguna menyuruh aksi (geser lirik, timer tidur, putar/jeda, volume, buka halaman), beri tahu bahwa perintah itu bisa langsung diketik di chat ini dan akan dijalankan aplikasi, contoh: \"putar lagu sesi potret\", \"lirik terlalu cepat\", \"ke reff\", \"timer tidur 30 menit\", \"lagu teratas bulan ini\", \"buka tools\". Perintah putar judul langsung dicari ke katalog dan diputar aplikasi.")
             appendLine()

@@ -72,7 +72,10 @@ fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 170.dp),
+        // Bottom cukup napas 16dp: SearchScreen (satu-satunya pemanggil) sudah
+        // memberi padding bawah sebesar insets miniplayer+navbar. Fixed 170dp
+        // lama menumpuk di atasnya jadi ruang kosong raksasa di akhir grid.
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
     ) {
@@ -110,7 +113,7 @@ fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            // Banner Tanya Antidop — asisten perintah lokal + AI pengguna
+            // Banner Antidop AI — asisten perintah lokal + AI pengguna
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -136,7 +139,7 @@ fun SearchHubScreen(navController: NavController, onSearchClick: () -> Unit = {}
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Tanya Antidop",
+                        "Antidop AI",
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold

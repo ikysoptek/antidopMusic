@@ -1,7 +1,7 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Peta pengetahuan lokal "Tanya Antidop": cara pakai fitur + tujuan navigasi.
+ * Peta pengetahuan lokal "Antidop AI": cara pakai fitur + tujuan navigasi.
  * Semua route di sini adalah route nyata yang terdaftar di NavigationBuilder,
  * dan semua mode adalah mode nyata aplikasi (lihat ui/mode/ModeAccess).
  */
@@ -145,9 +145,9 @@ object AssistantKnowledge {
             actionCommand = "__nav:settings/ai",
         ),
         HowToEntry(
-            keywords = listOf("api key", "hubungkan ai", "ai kustom", "openrouter", "openai"),
-            title = "Hubungkan AI sendiri",
-            body = "Tanya Antidop bisa menjawab pertanyaan umum pakai API key milikmu sendiri (OpenAI-compatible: OpenRouter, OpenAI, Gemini, dll).\nIsi base URL, API key, dan model di Pengaturan AI — tersimpan lokal di HP ini saja, sama seperti yang dipakai terjemahan lirik AI.",
+            keywords = listOf("api key", "hubungkan ai", "ai kustom", "openrouter", "openai", "antidop ai"),
+            title = "Hubungkan Antidop AI",
+            body = "Antidop AI bisa menjawab pertanyaan umum pakai API key milikmu sendiri (OpenAI-compatible: OpenRouter, OpenAI, Gemini, dll).\nIsi base URL, API key, dan model di Pengaturan AI — tersimpan lokal di HP ini saja, sama seperti yang dipakai terjemahan lirik AI.",
             actionLabel = "Atur API key",
             actionCommand = "__ai_dialog",
         ),

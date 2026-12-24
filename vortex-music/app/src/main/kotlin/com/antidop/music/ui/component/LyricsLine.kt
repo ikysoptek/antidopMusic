@@ -359,7 +359,10 @@ private fun WordLevelLyrics(
                         lastPlayerPos = playerPos
                         lastUpdateTime = now
                     }
-                    val elapsed = now - lastUpdateTime
+                    // Interpolasi dibatasi 90 ms agar tidak lari mendahului
+                    // posisi asli saat posisi stall (buffering/underrun);
+                    // beku saat pause/buffering, reset saat seek.
+                    val elapsed = (now - lastUpdateTime).coerceAtMost(90L)
                     smoothPosition = lastPlayerPos + lyricsOffset + (if (playerConnection.player.isPlaying) elapsed else 0)
                 }
             }

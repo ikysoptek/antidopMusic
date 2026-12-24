@@ -460,7 +460,12 @@ fun LockScreenPlayerContent(
                             currentLineIndex = currentLineIndex,
                             positionMs = adjustedPosMs,
                             onSeekToLine = { lineTime ->
-                                playerConnection?.seekTo(lineTime)
+                                // Posisi efektif lirik = posisi player + offset,
+                                // jadi seek ke baris harus mengurangi offset
+                                // (sama seperti permukaan lirik lain).
+                                playerConnection?.seekTo(
+                                    (lineTime - lyricsOffsetMs).coerceAtLeast(0L)
+                                )
                             },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -739,10 +744,20 @@ private fun KaraokeActiveLineText(
                 }
             }
         } else {
+            // Isian mengikuti jendela baris sebenarnya (sampai sesaat sebelum
+            // baris berikutnya), estimasi panjang teks hanya batas atas
+            // longgar 1,5x — rumus sama dengan island/Ambient/pemutar agar
+            // sapuan tidak selesai sebelum baris selesai dinyanyikan.
             val lineStart = entry.time
-            val rawSpan = (nextLineTimeMs - lineStart).coerceIn(900L, 6500L)
-            val lineEnd = if (entry.endTime > lineStart) entry.endTime else lineStart + (rawSpan * 0.88f).toLong()
-            val progress = ((positionMs - lineStart).toFloat() / (lineEnd - lineStart).coerceAtLeast(300L).toFloat())
+            val chars = entry.text.count { !it.isWhitespace() }.coerceAtLeast(1)
+            val estimated = (chars * 85L).coerceIn(1200L, 7500L)
+            val gapSpan = (nextLineTimeMs - lineStart - 150L).coerceAtLeast(400L)
+            val span = if (entry.endTime > lineStart) {
+                minOf(entry.endTime - lineStart, gapSpan, maxOf(estimated * 3L / 2L, 4000L))
+            } else {
+                minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 3L / 2L)))
+            }.coerceAtLeast(400L)
+            val progress = ((positionMs - lineStart).toFloat() / span.toFloat())
                 .coerceIn(0f, 1f)
             val text = entry.text
             buildAnnotatedString {
