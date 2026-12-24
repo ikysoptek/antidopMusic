@@ -36,18 +36,20 @@ include(":rush")
 include(":paxsenix")
 include(":musixmatch")
 
-// Diagnostik CI sementara: annotation penyebab kegagalan build.
-gradle.buildFinished {
-    var cause: Throwable? = failure
-    var depth = 0
-    while (cause != null && depth < 14) {
-        val msg = (cause.message ?: cause.javaClass.name).replace("\n", " | ")
-        println("::error::DIAG [" + cause.javaClass.simpleName + "] " + msg.take(900))
-        cause.suppressed.forEach { sup ->
-            val sm = (sup.message ?: sup.javaClass.name).replace("\n", " | ")
-            println("::error::DIAG-SUP [" + sup.javaClass.simpleName + "] " + sm.take(900))
+// Diagnostik CI sementara: tangkap pesan error compiler Kotlin sebagai annotation.
+try {
+    val logging = gradle.services.get(org.gradle.internal.logging.LoggingOutputInternal::class.java)
+    val captured = java.util.Collections.synchronizedList(mutableListOf<String>())
+    logging.addOutputEventListener { event ->
+        val msg = (event as? org.gradle.internal.logging.events.LogEvent)?.message
+        if (msg != null && (msg.startsWith("e:") || msg.contains(": error:"))) {
+            synchronized(captured) { if (captured.size < 40) captured.add(msg) }
         }
-        cause = cause.cause
-        depth++
     }
+    gradle.buildFinished {
+        captured.forEach { println("::error::KOTLIN " + it.replace("\n", " | ").take(950)) }
+        if (captured.isEmpty()) println("::error::KOTLIN (tidak ada pesan e: tertangkap)")
+    }
+} catch (e: Exception) {
+    println("::error::DIAG-LOG-FAIL " + e.javaClass.simpleName + " " + (e.message ?: ""))
 }
