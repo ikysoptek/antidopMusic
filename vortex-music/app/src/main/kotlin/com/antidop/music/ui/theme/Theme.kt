@@ -157,7 +157,7 @@ fun AntidopTheme(
     iconStyleDrawableRes: Int? = null,
     styledThemeId: String = com.antidop.music.ui.theme.styled.ThemeCatalog.DEFAULT_THEME_ID,
     styledThemeEffectEnabled: Boolean = false,
-    selectedFont: String = "OUTFIT",
+    selectedFont: String = "DEFAULT",
     fontScale: Float = 1f,
     fontBoldness: Float = 0f,
     visualStyle: String = "LIQUID_GLASS",
@@ -627,8 +627,8 @@ fun AntidopTheme(
                 "DEFAULT" -> FontFamily.Default
                 "MANROPE" -> Manrope
                 "SPACE_GROTESK" -> SpaceGrotesk
-                "POPPINS", "ROBOTO", "INTER", "OUTFIT" -> Outfit
-                else -> Outfit
+                "OUTFIT" -> Outfit
+                else -> FontFamily.Default
             }
         }
         val displayFontFamily = if (resolvedFonts.isReady) {
@@ -687,7 +687,7 @@ fun AuraMusicTheme(
     iconStyleDrawableRes: Int? = null,
     styledThemeId: String = com.antidop.music.ui.theme.styled.ThemeCatalog.DEFAULT_THEME_ID,
     styledThemeEffectEnabled: Boolean = false,
-    selectedFont: String = "OUTFIT",
+    selectedFont: String = "DEFAULT",
     fontScale: Float = 1f,
     fontBoldness: Float = 0f,
     visualStyle: String = "LIQUID_GLASS",

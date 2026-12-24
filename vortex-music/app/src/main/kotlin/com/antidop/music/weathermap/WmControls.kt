@@ -284,7 +284,7 @@ internal fun TimelineScrubber(
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         modifier = Modifier
-                            .offset(x = maxWidth * fraction - 26.dp)
+                            .offset(x = (maxWidth * fraction - 26.dp).coerceIn(0.dp, (maxWidth - 52.dp).coerceAtLeast(0.dp)))
                             .width(52.dp),
                     )
                 }

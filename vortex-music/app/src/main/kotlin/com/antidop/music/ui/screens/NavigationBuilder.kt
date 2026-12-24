@@ -65,7 +65,6 @@ import com.antidop.music.ui.screens.story.StoryLibraryScreen
 import com.antidop.music.ui.screens.story.StorySearchScreen
 import com.antidop.music.ui.screens.story.StoryViewerScreen
 import com.antidop.music.ui.screens.wrapped.WrappedScreen
-import com.antidop.music.ui.theme.OutfitFontScope
 import com.antidop.music.poster.PosterScreen
 import com.antidop.music.utils.rememberEnumPreference
 import com.antidop.music.utils.rememberPreference
@@ -106,8 +105,7 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(Screens.Profile.route) {
-        // Outfit hanya Pengaturan + Profil; layar lain font asli.
-        OutfitFontScope { ProfileScreen(navController) }
+        ProfileScreen(navController)
     }
 
     composable("listen_together") {
@@ -185,12 +183,12 @@ fun NavGraphBuilder.navigationBuilder(
         com.antidop.music.tools.MotionPosterScreen(navController, cinemaOnly = true)
     }
 
-    composable("settings/logo_theme") { OutfitFontScope { com.antidop.music.ui.screens.settings.LogoThemeScreen(navController) } }
-    composable("settings/display") { OutfitFontScope { com.antidop.music.ui.screens.settings.vx.DisplayScreen(navController) } }
-    composable("settings/performance") { OutfitFontScope { com.antidop.music.ui.screens.settings.vx.PerformanceScreen(navController) } }
-    composable("settings/data") { OutfitFontScope { com.antidop.music.ui.screens.settings.vx.DataHubScreen(navController) } }
-    composable("settings/lyrics_style") { OutfitFontScope { com.antidop.music.ui.screens.settings.vx.LyricsStyleScreen(navController) } }
-    composable("settings/island") { OutfitFontScope { com.antidop.music.ui.screens.settings.vx.IslandSettingsScreen(navController) } }
+    composable("settings/logo_theme") { com.antidop.music.ui.screens.settings.LogoThemeScreen(navController) }
+    composable("settings/display") { com.antidop.music.ui.screens.settings.vx.DisplayScreen(navController) }
+    composable("settings/performance") { com.antidop.music.ui.screens.settings.vx.PerformanceScreen(navController) }
+    composable("settings/data") { com.antidop.music.ui.screens.settings.vx.DataHubScreen(navController) }
+    composable("settings/lyrics_style") { com.antidop.music.ui.screens.settings.vx.LyricsStyleScreen(navController) }
+    composable("settings/island") { com.antidop.music.ui.screens.settings.vx.IslandSettingsScreen(navController) }
 
     composable("explore") {
         ExploreScreen(navController)
@@ -388,84 +386,84 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable("settings") {
-        OutfitFontScope { SettingsScreen(navController, scrollBehavior, latestVersionName) }
+        SettingsScreen(navController, scrollBehavior, latestVersionName)
     }
 
     composable("settings/appearance") {
-        OutfitFontScope { AppearanceSettings(navController, scrollBehavior, activity, snackbarHostState) }
+        AppearanceSettings(navController, scrollBehavior, activity, snackbarHostState)
     }
 
     composable("settings/appearance/theme") {
-        OutfitFontScope { ThemeScreen(navController) }
+        ThemeScreen(navController)
     }
 
     composable("settings/appearance/fonts/store") {
-        OutfitFontScope { com.antidop.music.ui.screens.settings.fonts.FontStoreScreen(navController) }
+        com.antidop.music.ui.screens.settings.fonts.FontStoreScreen(navController)
     }
 
     composable("settings/appearance/fonts/downloaded") {
-        OutfitFontScope { com.antidop.music.ui.screens.settings.fonts.DownloadedFontsScreen(navController) }
+        com.antidop.music.ui.screens.settings.fonts.DownloadedFontsScreen(navController)
     }
 
     composable("settings/appearance/fonts/licenses") {
-        OutfitFontScope { com.antidop.music.ui.screens.settings.fonts.FontLicensesScreen(navController) }
+        com.antidop.music.ui.screens.settings.fonts.FontLicensesScreen(navController)
     }
 
     composable("settings/content") {
-        OutfitFontScope { ContentSettings(navController, scrollBehavior) }
+        ContentSettings(navController, scrollBehavior)
     }
 
     composable("settings/content/romanization") {
-        OutfitFontScope { RomanizationSettings(navController, scrollBehavior) }
+        RomanizationSettings(navController, scrollBehavior)
     }
 
     composable("settings/ai") {
-        OutfitFontScope { AiSettings(navController, scrollBehavior) }
+        AiSettings(navController, scrollBehavior)
     }
     
     composable("settings/player") {
-        OutfitFontScope { PlayerSettings(navController, scrollBehavior) }
+        PlayerSettings(navController, scrollBehavior)
     }
 
     composable("settings/alarm") {
-        OutfitFontScope { AlarmSettingsScreen(navController, scrollBehavior) }
+        AlarmSettingsScreen(navController, scrollBehavior)
     }
 
     composable("settings/storage") {
-        OutfitFontScope { StorageSettings(navController, scrollBehavior) }
+        StorageSettings(navController, scrollBehavior)
     }
 
     composable("settings/privacy") {
-        OutfitFontScope { PrivacySettings(navController, scrollBehavior) }
+        PrivacySettings(navController, scrollBehavior)
     }
 
     composable("settings/backup_restore") {
-        OutfitFontScope { BackupAndRestore(navController, scrollBehavior) }
+        BackupAndRestore(navController, scrollBehavior)
     }
 
     composable("settings/integrations") {
-        OutfitFontScope { IntegrationScreen(navController, scrollBehavior) }
+        IntegrationScreen(navController, scrollBehavior)
     }
 
     composable("settings/integrations/discord") {
-        OutfitFontScope { DiscordSettings(navController, scrollBehavior) }
+        DiscordSettings(navController, scrollBehavior)
     }
 
     composable("settings/integrations/lastfm") {
-        OutfitFontScope { LastFMSettings(navController, scrollBehavior) }
+        LastFMSettings(navController, scrollBehavior)
     }
 
     composable(route = "settings/integrations/listen_together") {
-        OutfitFontScope { ListenTogetherSettings(navController, scrollBehavior) }
+        ListenTogetherSettings(navController, scrollBehavior)
     }
 
 
     composable("settings/updater") {
-        OutfitFontScope { UpdaterScreen(navController, scrollBehavior) }
+        UpdaterScreen(navController, scrollBehavior)
     }
 
     composable("settings/about") {
-        OutfitFontScope { AboutScreen(navController, scrollBehavior) }
+        AboutScreen(navController, scrollBehavior)
     }
 
     composable("login") {

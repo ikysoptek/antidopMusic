@@ -86,11 +86,12 @@ fun NavigationTitle(
                 text = title,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.SemiBold
                 ),
                 color = titleColor,
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
+                modifier = Modifier.padding(start = 2.dp),
             )
         }
 

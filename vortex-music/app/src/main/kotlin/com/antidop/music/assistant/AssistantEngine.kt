@@ -13,6 +13,8 @@ package com.antidop.music.assistant
 
 import android.content.Context
 import com.antidop.innertube.YouTube
+import com.antidop.innertube.models.Album
+import com.antidop.innertube.models.Artist
 import com.antidop.innertube.models.SongItem
 import com.antidop.innertube.models.WatchEndpoint
 import com.antidop.music.db.MusicDatabase
@@ -34,8 +36,10 @@ import com.antidop.music.ui.component.ProfileBorders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.Normalizer
 import java.net.URLEncoder
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -167,6 +171,8 @@ class AssistantEngine(
                 val delta = command.removePrefix("__seek:").toLongOrNull() ?: 30_000L
                 seekBy(delta)
             }
+            command.startsWith("__play_choice:") ->
+                playChosenSong(command.removePrefix("__play_choice:"))
             command.startsWith("__play:") -> playByTitle(command.removePrefix("__play:"))
             command.startsWith("__search:") -> {
                 val q = command.removePrefix("__search:")
@@ -999,67 +1005,89 @@ class AssistantEngine(
 
     /**
      * Cari judul di katalog aplikasi (YouTube Music search yang sama dengan
-     * halaman Pencarian: YouTube.search + FILTER_SONG), lalu langsung putar
-     * hasil teratas yang cocok lewat mekanisme yang sama dengan UI pencarian
-     * (PlayerConnection.playQueue + YouTubeQueue). Tidak membuka halaman
-     * pencarian; itu hanya ditawarkan sebagai tombol bila tidak ketemu.
+     * halaman Pencarian: YouTube.search + FILTER_SONG), lalu putar HANYA bila
+     * judulnya persis sama (setelah normalisasi) dan artisnya tidak ambigu:
+     * satu judul persis, atau beberapa judul persis tapi artis yang disebut
+     * pengguna cocok dengan satu artis saja. Selain itu tampilkan pilihan
+     * yang bisa diketuk (judul + artis + durasi) — jangan menebak lagu lain.
+     * Pemutaran memakai mekanisme yang sama dengan UI pencarian
+     * (PlayerConnection.playQueue + YouTubeQueue).
      */
     private suspend fun playByTitle(rawQuery: String): AssistantReply {
+        val parsed = parsePlayQuery(rawQuery)
+        val searchQuery = listOfNotNull(parsed.title, parsed.artist)
+            .joinToString(" ").trim().ifBlank { parsed.full }
         val pc = playerConnection
-        // "X dari Y" / "X oleh Y": pisah di kemunculan terakhir supaya judul
-        // yang mengandung kata "dari" tidak terpotong di tengah.
-        var titlePart = rawQuery.trim()
-        var artistPart: String? = null
-        for (sep in listOf(" dari ", " oleh ")) {
-            val idx = titlePart.lastIndexOf(sep)
-            if (idx > 0) {
-                val tail = titlePart.substring(idx + sep.length).trim()
-                if (tail.isNotBlank() && tail.split(" ").size <= 5) {
-                    artistPart = tail
-                    titlePart = titlePart.substring(0, idx).trim()
-                }
-                break
-            }
-        }
-        val query = listOfNotNull(titlePart, artistPart).joinToString(" ").trim()
-
         if (pc == null) {
             return AssistantReply(
                 message = msg(
                     title = "Pemutar belum siap",
-                    text = "Aku belum bisa memutar \"$query\" sekarang. Coba cari manual dulu ya.",
+                    text = "Aku belum bisa memutar \"$searchQuery\" sekarang. Coba cari manual dulu ya.",
                     actions = listOf(
-                        AssistantAction("Cari manual", "__search:$query", primary = true),
+                        AssistantAction("Cari manual", "__search:$searchQuery", primary = true),
                         AssistantAction("Bantuan", "bantuan"),
                     ),
                 ),
             )
         }
 
-        val attempts = listOf(query, titlePart).distinct().filter { it.isNotBlank() }
-        var items: List<SongItem> = emptyList()
         var searchFailed = false
-        for (attempt in attempts) {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    YouTube.search(attempt, YouTube.SearchFilter.FILTER_SONG)
-                }.getOrNull()
+        val first = searchCatalog(searchQuery)
+        searchFailed = first.second
+        var items = first.first
+        var decision = decideCatalog(items, parsed)
+
+        // Pencarian kedua hanya bila belum boleh langsung putar: judul saja
+        // (artis disebut eksplisit, hasil pertama bisa bias ke artis lain)
+        // atau judul turunan dari hasil yang judulnya awalan/akhiran query
+        // ("putar lagu <judul> <artis>" yang artisnya belum ketemu).
+        if (decision !is CatalogDecision.Play) {
+            val secondQuery = when {
+                parsed.artist != null -> parsed.title
+                else -> derivedTitleQuery(items, parsed)
+            }?.trim()?.takeIf {
+                it.isNotBlank() && normalizeSongTitle(it) != normalizeSongTitle(searchQuery)
             }
-            if (result == null || result.isFailure) {
-                searchFailed = true
-                continue
+            if (secondQuery != null) {
+                val second = searchCatalog(secondQuery)
+                if (second.second) searchFailed = true
+                if (second.first.isNotEmpty()) {
+                    items = (items + second.first).distinctBy { it.id }
+                    decision = decideCatalog(items, parsed)
+                }
             }
-            items = result.getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
-            if (items.isNotEmpty()) break
         }
 
-        val best = items
-            .mapIndexed { index, item -> item to scoreSongMatch(item, titlePart, artistPart, index) }
-            .maxByOrNull { it.second }
-            ?.takeIf { it.second > 0 }
-
-        if (best == null) {
-            return AssistantReply(
+        return when (decision) {
+            is CatalogDecision.Play -> playCatalogItem(
+                item = decision.candidate.item,
+                fallbackQuery = searchQuery,
+                retryRaw = rawQuery,
+            )
+            is CatalogDecision.Choices -> {
+                val rows = decision.candidates.take(5).map { candidate ->
+                    val item = candidate.item
+                    AssistantSongRow(
+                        id = item.id,
+                        title = item.title,
+                        artist = candidate.artistsLabel.ifBlank { "Artis tidak diketahui" },
+                        durationSec = item.duration?.takeIf { it > 0 },
+                        command = "__play_choice:" + encodeChoice(item),
+                    )
+                }
+                val (heading, body) = choiceWording(decision.kind, parsed, decision.candidates)
+                AssistantReply(
+                    message = msg(
+                        title = heading,
+                        text = body,
+                        actions = listOf(
+                            AssistantAction("Cari manual", "__search:$searchQuery"),
+                        ),
+                        songs = rows,
+                    ),
+                )
+            }
+            CatalogDecision.NotFound -> AssistantReply(
                 message = msg(
                     title = if (searchFailed && items.isEmpty()) {
                         "Pencarian katalog gagal"
@@ -1067,21 +1095,100 @@ class AssistantEngine(
                         "Tidak ketemu"
                     },
                     text = if (searchFailed && items.isEmpty()) {
-                        "Katalog lagu tidak bisa dihubungi sekarang (jaringan?), jadi \"$query\" belum bisa kuputar. Coba lagi sebentar, atau cari manual."
+                        "Katalog lagu tidak bisa dihubungi sekarang (jaringan?), jadi \"$searchQuery\" belum bisa kuputar. Coba lagi sebentar, atau cari manual."
                     } else {
-                        "Aku tidak menemukan lagu yang cocok dengan \"$query\" di katalog. Coba sebut judul + artisnya, atau cari manual."
+                        "Aku tidak menemukan lagu yang cocok dengan \"$searchQuery\" di katalog. Coba sebut judul + artisnya, atau cari manual."
                     },
                     actions = listOf(
                         AssistantAction("Coba lagi", "__play:$rawQuery", primary = true),
-                        AssistantAction("Cari manual", "__search:$query"),
+                        AssistantAction("Cari manual", "__search:$searchQuery"),
                         AssistantAction("Bantuan", "bantuan"),
                     ),
                 ),
             )
         }
+    }
 
-        val item = best.first
-        val artists = item.artists.joinToString(", ") { it.name }.ifBlank { "Artis tidak diketahui" }
+    /** Satu pencarian katalog; boolean kedua = pencarian gagal (jaringan dsb). */
+    private suspend fun searchCatalog(query: String): Pair<List<SongItem>, Boolean> {
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                YouTube.search(query, YouTube.SearchFilter.FILTER_SONG)
+            }.getOrNull()
+        }
+        if (result == null || result.isFailure) return emptyList<SongItem>() to true
+        val items = result.getOrNull()?.items
+            ?.filterIsInstance<SongItem>()
+            ?.filter { !it.isEpisode }
+            .orEmpty()
+            .distinctBy { it.id }
+        return items to false
+    }
+
+    /**
+     * Judul turunan untuk pencarian kedua pola "<judul> <artis>"/"<artis>
+     * <judul>" tanpa pemisah: judul hasil katalog yang menjadi awalan/akhiran
+     * persis dari query. Null bila tidak ada (query memang judul saja).
+     */
+    private fun derivedTitleQuery(items: List<SongItem>, parsed: PlayQuery): String? {
+        val fullNorm = normalizeSongTitle(parsed.full)
+        return items.firstOrNull { item ->
+            val titleNorm = normalizeSongTitle(item.title)
+            titleNorm.isNotBlank() && titleNorm != fullNorm &&
+                (fullNorm.startsWith("$titleNorm ") || fullNorm.endsWith(" $titleNorm"))
+        }?.title
+    }
+
+    private fun choiceWording(
+        kind: ChoiceKind,
+        parsed: PlayQuery,
+        candidates: List<CatalogCandidate>,
+    ): Pair<String, String> {
+        val titleDisplay = candidates.firstOrNull()?.item?.title ?: parsed.title
+        return when (kind) {
+            ChoiceKind.AMBIGUOUS -> "Pilih lagunya" to
+                "Ada lebih dari satu lagu yang sama-sama cocok persis dengan " +
+                    "\"${parsed.full}\", jadi tidak kutebak. Ketuk yang kamu maksud, langsung kuputar."
+            ChoiceKind.EXACT_MULTIPLE -> if (parsed.artist == null) {
+                "Judul sama, artis berbeda" to
+                    "Ada beberapa lagu berjudul \"$titleDisplay\" dari artis berbeda, " +
+                    "jadi tidak kutebak. Ketuk yang kamu maksud, langsung kuputar."
+            } else {
+                "Pilih lagunya" to
+                    "Ada beberapa lagu berjudul \"$titleDisplay\" yang artisnya mirip " +
+                    "\"${parsed.artist}\". Ketuk yang kamu maksud, langsung kuputar."
+            }
+            ChoiceKind.ARTIST_NOT_FOUND_EXACT -> "Artisnya tidak ketemu" to
+                "Judul persis \"$titleDisplay\" ketemu, tapi tidak ada yang dari " +
+                "\"${parsed.artist}\" di hasil katalog. Ini pilihannya — ketuk kalau " +
+                "salah satunya yang kamu maksud, atau sebut lagi judul + artisnya."
+            ChoiceKind.NEAREST -> "Tidak ada judul persis" to
+                "Aku tidak menemukan judul persis \"${parsed.title}\"" +
+                    (parsed.artist?.let { " dari $it" } ?: "") +
+                    ", jadi tidak kuputar asal. Ini kandidat terdekatnya — ketuk yang kamu maksud."
+            ChoiceKind.NEAREST_ARTIST_NOT_FOUND -> "Tidak ada judul persis" to
+                "Aku tidak menemukan \"${parsed.title}\" dari \"${parsed.artist}\" di katalog, " +
+                    "jadi tidak kuputar asal. Ini kandidat terdekatnya — ketuk kalau ada yang kamu maksud."
+        }
+    }
+
+    /** Putar satu item katalog persis itu (auto-putar maupun hasil ketuk pilihan). */
+    private fun playCatalogItem(
+        item: SongItem,
+        fallbackQuery: String,
+        retryRaw: String?,
+    ): AssistantReply {
+        val pc = playerConnection ?: return AssistantReply(
+            message = msg(
+                title = "Pemutar belum siap",
+                text = "Aku belum bisa memutar \"${item.title}\" sekarang. Coba cari manual dulu ya.",
+                actions = listOf(
+                    AssistantAction("Cari manual", "__search:$fallbackQuery", primary = true),
+                ),
+            ),
+        )
+        val artists = item.artists.joinToString(", ") { it.name }
+            .ifBlank { "Artis tidak diketahui" }
         val alreadyCurrent = currentMetadata()?.id == item.id
         val played = runCatching {
             if (alreadyCurrent) {
@@ -1101,10 +1208,10 @@ class AssistantEngine(
                 message = msg(
                     title = "Gagal memutar",
                     text = "Ketemu \"${item.title}\" — $artists, tapi pemutar menolak memutarnya sekarang. Coba cari manual ya.",
-                    actions = listOf(
-                        AssistantAction("Cari manual", "__search:$query", primary = true),
-                        AssistantAction("Coba lagi", "__play:$rawQuery"),
-                    ),
+                    actions = buildList {
+                        add(AssistantAction("Cari manual", "__search:$fallbackQuery", primary = true))
+                        if (retryRaw != null) add(AssistantAction("Coba lagi", "__play:$retryRaw"))
+                    },
                 ),
             )
         }
@@ -1126,58 +1233,509 @@ class AssistantEngine(
     }
 
     /**
-     * Skor kecocokan hasil katalog. <= 0 berarti tidak ada tumpang tindih
-     * judul/artis yang masuk akal (dianggap tidak ketemu, jangan asal putar).
-     * Versi karaoke/cover/live/remix dsb. diturunkan kecuali memang diminta.
+     * Payload pilihan yang mandiri (id + judul + artis + durasi + thumbnail)
+     * supaya baris pilihan tetap memutar lagu persis itu walau diketuk setelah
+     * chat dimuat ulang dari riwayat — tanpa pencarian ulang yang bisa nyasar.
      */
-    private fun scoreSongMatch(
-        item: SongItem,
-        titlePart: String,
-        artistPart: String?,
-        index: Int,
-    ): Int {
-        val stop = setOf("di", "ke", "dan", "yang", "the", "a", "an", "feat", "ft")
-        fun tokens(s: String) = normalize(s).split(" ")
-            .filter { it.length >= 2 && it !in stop }
-            .toSet()
-        val qTitle = normalize(titlePart)
-        val qTitleTokens = tokens(titlePart)
-        val candTitle = normalize(item.title)
-        val candTitleTokens = tokens(item.title)
-        val candArtists = item.artists.joinToString(" ") { it.name }
-        val candArtistTokens = tokens(candArtists)
-
-        val titleOverlap = qTitleTokens.intersect(candTitleTokens).size
-        val artistOverlap = artistPart?.let { tokens(it).intersect(candArtistTokens).size } ?: 0
-        val phraseInTitle = qTitle.isNotBlank() && qTitle in candTitle
-        if (!phraseInTitle && titleOverlap == 0 && artistOverlap == 0) return 0
-        // Judul satu kata yang hanya cocok di artis (bukan judul) terlalu lemah.
-        if (!phraseInTitle && titleOverlap == 0 && qTitleTokens.size <= 1) return 0
-
-        var score = (10 - index).coerceAtLeast(0)
-        if (phraseInTitle) score += 60
-        if (candTitle.isNotBlank() && candTitle in qTitle) score += 30
-        if (qTitleTokens.isNotEmpty()) {
-            score += (titleOverlap * 40) / qTitleTokens.size
+    private fun encodeChoice(item: SongItem): String = JSONObject().apply {
+        put("id", item.id)
+        put("title", item.title)
+        put("thumbnail", item.thumbnail)
+        put("explicit", item.explicit)
+        item.duration?.takeIf { it > 0 }?.let { put("duration", it) }
+        item.musicVideoType?.let { put("musicVideoType", it) }
+        item.album?.let {
+            put("albumId", it.id)
+            put("albumName", it.name)
         }
-        if (artistPart != null) {
-            val qArtist = normalize(artistPart)
-            if (qArtist.isNotBlank() && qArtist in normalize(candArtists)) score += 35
-            val qArtistTokens = tokens(artistPart)
-            if (qArtistTokens.isNotEmpty()) {
-                score += (artistOverlap * 20) / qArtistTokens.size
+        put(
+            "artists",
+            JSONArray().apply {
+                item.artists.forEach { artist ->
+                    put(
+                        JSONObject().apply {
+                            put("name", artist.name)
+                            artist.id?.let { put("id", it) }
+                        },
+                    )
+                }
+            },
+        )
+    }.toString()
+
+    /** Ketuk baris pilihan: putar item persis dari payload, lalu konfirmasi. */
+    private fun playChosenSong(payload: String): AssistantReply {
+        val item = runCatching {
+            val o = JSONObject(payload)
+            val artistsJson = o.optJSONArray("artists")
+            val artists = if (artistsJson == null) {
+                emptyList()
+            } else {
+                (0 until artistsJson.length()).mapNotNull { i ->
+                    val ao = artistsJson.optJSONObject(i) ?: return@mapNotNull null
+                    val name = ao.optString("name").takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    Artist(name = name, id = ao.optString("id").ifBlank { null })
+                }
+            }
+            SongItem(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                artists = artists,
+                album = o.optString("albumId").takeIf { it.isNotBlank() }?.let { albumId ->
+                    Album(name = o.optString("albumName"), id = albumId)
+                },
+                duration = if (o.has("duration")) o.optInt("duration").takeIf { it > 0 } else null,
+                musicVideoType = o.optString("musicVideoType").ifBlank { null },
+                thumbnail = o.optString("thumbnail"),
+                explicit = o.optBoolean("explicit"),
+            )
+        }.getOrNull()
+        if (item == null || item.id.isBlank() || item.title.isBlank()) {
+            return AssistantReply(
+                message = msg(
+                    title = "Pilihan tidak valid",
+                    text = "Pilihan lagu itu sudah tidak bisa dibaca. Sebut lagi judulnya ya, contoh: \"putar lagu sesi potret\".",
+                    actions = listOf(AssistantAction("Bantuan", "bantuan", primary = true)),
+                ),
+            )
+        }
+        return playCatalogItem(item = item, fallbackQuery = item.title, retryRaw = null)
+    }
+
+    // ----------------------------------------------------------------------------------
+    // Pemilihan hasil katalog: judul persis dulu, artis wajib cocok bila disebut,
+    // ambigu/tidak persis = pilihan ketuk, tidak pernah menebak lagu lain.
+    // ----------------------------------------------------------------------------------
+
+    private data class PlayQuery(
+        /** Judul menurut pemisahan eksplisit, atau seluruh query bila tanpa pemisah. */
+        val title: String,
+        /** Artis yang disebut eksplisit (dari/oleh/by/feat/dash), null bila tidak ada. */
+        val artist: String?,
+        /** Query utuh setelah kata perintah putar dibuang. */
+        val full: String,
+    )
+
+    private data class CatalogCandidate(
+        val item: SongItem,
+        /** Urutan hasil katalog (0 = teratas/terpopuler menurut katalog). */
+        val index: Int,
+        val titleNorm: String,
+        val artistNorms: List<String>,
+        val primaryArtistNorm: String,
+        val artistsLabel: String,
+    )
+
+    private enum class ChoiceKind {
+        AMBIGUOUS,
+        EXACT_MULTIPLE,
+        ARTIST_NOT_FOUND_EXACT,
+        NEAREST,
+        NEAREST_ARTIST_NOT_FOUND,
+    }
+
+    private sealed interface CatalogDecision {
+        data class Play(val candidate: CatalogCandidate) : CatalogDecision
+        data class Choices(
+            val candidates: List<CatalogCandidate>,
+            val kind: ChoiceKind,
+        ) : CatalogDecision
+
+        object NotFound : CatalogDecision
+    }
+
+    /**
+     * Pisah judul/artis eksplisit: "X dari Y", "X oleh Y", "X by Y",
+     * "X feat/ft/featuring Y", "X - Y". Diambil pemisah paling kanan supaya
+     * judul yang mengandung kata pemisah di tengah tidak terpotong duluan;
+     * bila ternyata seluruh query adalah judul persis (mis. "jauh dari
+     * rumah"), [decideCatalog] kembali ke tafsir judul utuh. Tanpa pemisah
+     * ("putar lagu <judul> <artis>") artis dikenali dari hasil katalog di
+     * [decideCatalog], bukan ditebak dari posisi kata.
+     */
+    private fun parsePlayQuery(rawQuery: String): PlayQuery {
+        val full = rawQuery.trim()
+        val separators = listOf(
+            " dari ", " oleh ", " by ", " feat ", " ft ", " featuring ",
+            " - ", " – ", " — ",
+        )
+        var bestIdx = -1
+        var bestSep: String? = null
+        for (sep in separators) {
+            val idx = full.lastIndexOf(sep)
+            if (idx > bestIdx) {
+                bestIdx = idx
+                bestSep = sep
             }
         }
+        if (bestSep != null && bestIdx > 0) {
+            val title = full.substring(0, bestIdx).trim()
+            val artist = full.substring(bestIdx + bestSep.length).trim()
+            if (title.isNotBlank() && artist.isNotBlank() &&
+                artist.split(Regex("\\s+")).size <= 6
+            ) {
+                return PlayQuery(title = title, artist = artist, full = full)
+            }
+        }
+        return PlayQuery(title = full, artist = null, full = full)
+    }
+
+    private fun decideCatalog(items: List<SongItem>, parsed: PlayQuery): CatalogDecision {
+        if (items.isEmpty()) return CatalogDecision.NotFound
+        val candidates = items.mapIndexed { index, item ->
+            val artistNorms = item.artists.flatMap { artist ->
+                val whole = normalizeArtistName(artist.name)
+                val parts = whole.split(Regex("\\s+(?:feat|ft|featuring)\\s+"))
+                    .map { it.trim() }.filter { it.isNotBlank() }
+                (listOf(whole) + parts).distinct()
+            }.filter { it.isNotBlank() }
+            CatalogCandidate(
+                item = item,
+                index = index,
+                titleNorm = normalizeSongTitle(item.title),
+                artistNorms = artistNorms,
+                // Artis utama saja: "X feat. Y" satu grup dengan "X".
+                primaryArtistNorm = item.artists.firstOrNull()
+                    ?.let {
+                        normalizeArtistName(it.name)
+                            .split(Regex("\\s+(?:feat|ft|featuring)\\s+"))
+                            .firstOrNull().orEmpty()
+                    }.orEmpty(),
+                artistsLabel = item.artists.joinToString(", ") { it.name },
+            )
+        }
+
+        val artistQuery = parsed.artist?.let { normalizeArtistName(it) }
+        if (artistQuery != null) {
+            val titleNorm = normalizeSongTitle(parsed.title)
+            val exact = candidates.filter { it.titleNorm == titleNorm && titleNorm.isNotBlank() }
+            val exactArtistAll = exact.mapNotNull { candidate ->
+                val strength = artistMatchStrength(artistQuery, candidate)
+                if (strength > 0) candidate to strength else null
+            }
+            // Seluruh query juga judul persis lagu lain (pemisah bisa bagian
+            // judul, mis. "jauh dari rumah" vs judul "Jauh" dari "Rumah"):
+            // dua tafsir sama-sama persis, jangan ditebak — tanyakan.
+            val fullTitleNorm = normalizeSongTitle(parsed.full)
+            val exactFull = candidates.filter {
+                it.titleNorm == fullTitleNorm && fullTitleNorm.isNotBlank()
+            }
+            if (exactArtistAll.isNotEmpty() && exactFull.isNotEmpty() &&
+                fullTitleNorm != titleNorm &&
+                exactFull.any { full ->
+                    exactArtistAll.none { it.first.item.id == full.item.id }
+                }
+            ) {
+                val ambiguous = (exactArtistAll.map { it.first } + exactFull)
+                    .distinctBy { it.item.id }
+                    .sortedBy { it.index }
+                return CatalogDecision.Choices(ambiguous, ChoiceKind.AMBIGUOUS)
+            }
+            if (exactArtistAll.isNotEmpty()) {
+                // Judul persis + artis cocok: nama artis utuh mengalahkan
+                // cocok sebagian, lalu teratas katalog di antara yang cocok
+                // terkuat — kecuali artisnya masih ambigu (beberapa artis
+                // berbeda sama-sama cocok), itu ditanyakan.
+                val bestStrength = exactArtistAll.maxOf { it.second }
+                val exactArtist = exactArtistAll
+                    .filter { it.second == bestStrength }.map { it.first }
+                val distinct = distinctByPrimaryArtist(exactArtist)
+                return if (distinct.size == 1) {
+                    CatalogDecision.Play(exactArtist.first())
+                } else {
+                    CatalogDecision.Choices(distinct, ChoiceKind.EXACT_MULTIPLE)
+                }
+            }
+            // Artis eksplisit tidak cocok, tapi seluruh query ternyata judul
+            // persis (pemisah adalah bagian judul, mis. "jauh dari rumah"):
+            // pakai tafsir tanpa artis.
+            if (exactFull.isEmpty()) {
+                if (exact.isNotEmpty()) {
+                    // Judul persis ada tapi artis yang disebut tidak ada:
+                    // jangan putar artis lain diam-diam, tawarkan pilihannya.
+                    return CatalogDecision.Choices(
+                        distinctByPrimaryArtist(exact),
+                        ChoiceKind.ARTIST_NOT_FOUND_EXACT,
+                    )
+                }
+                val nearestArtist = nearestCandidates(candidates, titleNorm, artistQuery)
+                    .filter { artistMatches(artistQuery, it) }
+                if (nearestArtist.isNotEmpty()) {
+                    return CatalogDecision.Choices(nearestArtist, ChoiceKind.NEAREST)
+                }
+                val nearest = nearestCandidates(candidates, titleNorm, artistQuery)
+                return if (nearest.isNotEmpty()) {
+                    CatalogDecision.Choices(nearest, ChoiceKind.NEAREST_ARTIST_NOT_FOUND)
+                } else {
+                    CatalogDecision.NotFound
+                }
+            }
+            return exactWithoutArtist(exactFull)
+        }
+
+        // Tanpa artis eksplisit, judul persis seluruh query menang dulu.
+        // Baru bila tidak ada, kenali pola "<judul> <artis>"/"<artis> <judul>"
+        // dari hasil katalog: sisa kata setelah judul persis harus cocok
+        // dengan artis kandidat itu; kecocokan nama utuh mengalahkan sebagian.
+        val fullNorm = normalizeSongTitle(parsed.full)
+        val exact = candidates.filter { it.titleNorm == fullNorm && fullNorm.isNotBlank() }
+        if (exact.isNotEmpty()) return exactWithoutArtist(exact)
+
+        val implicit = candidates.mapNotNull { candidate ->
+            val strength = implicitArtistStrength(candidate, fullNorm)
+            if (strength > 0) candidate to strength else null
+        }
+        if (implicit.isNotEmpty()) {
+            val bestStrength = implicit.maxOf { it.second }
+            val best = implicit.filter { it.second == bestStrength }.map { it.first }
+            val distinct = distinctByPrimaryArtist(best)
+            return if (distinct.size == 1) {
+                CatalogDecision.Play(best.first())
+            } else {
+                CatalogDecision.Choices(distinct, ChoiceKind.EXACT_MULTIPLE)
+            }
+        }
+
+        val nearest = nearestCandidates(candidates, fullNorm, artistQuery = null)
+        return if (nearest.isNotEmpty()) {
+            CatalogDecision.Choices(nearest, ChoiceKind.NEAREST)
+        } else {
+            CatalogDecision.NotFound
+        }
+    }
+
+    /**
+     * Judul persis tanpa artis disebut: satu artis (duplikat judul+artis yang
+     * sama cukup ambil teratas katalog) langsung putar; beberapa artis
+     * berbeda wajib ditanyakan, tidak ditebak dari urutan katalog.
+     */
+    private fun exactWithoutArtist(exact: List<CatalogCandidate>): CatalogDecision {
+        val distinct = distinctByPrimaryArtist(exact)
+        return if (distinct.size == 1) {
+            CatalogDecision.Play(exact.first())
+        } else {
+            CatalogDecision.Choices(distinct, ChoiceKind.EXACT_MULTIPLE)
+        }
+    }
+
+    /** Satu wakil teratas katalog per artis utama, urutan katalog dipertahankan. */
+    private fun distinctByPrimaryArtist(
+        candidates: List<CatalogCandidate>,
+    ): List<CatalogCandidate> =
+        candidates.distinctBy { candidate ->
+            candidate.primaryArtistNorm.ifBlank {
+                normalizeArtistName(candidate.artistsLabel).ifBlank { candidate.item.id }
+            }
+        }
+
+    /**
+     * Kekuatan pola judul+artis tanpa pemisah: 2 = sisa kata sama persis
+     * dengan nama artis kandidat, 1 = sisa kata cocok sebagian (subset kata),
+     * 0 = bukan pola itu. Judul kandidat harus awalan/akhiran persis query.
+     */
+    private fun implicitArtistStrength(candidate: CatalogCandidate, fullNorm: String): Int {
+        val titleNorm = candidate.titleNorm
+        if (titleNorm.isBlank() || fullNorm.isBlank() || titleNorm == fullNorm) return 0
+        val remainder = when {
+            fullNorm.startsWith("$titleNorm ") -> fullNorm.removePrefix("$titleNorm ").trim()
+            fullNorm.endsWith(" $titleNorm") -> fullNorm.removeSuffix(" $titleNorm").trim()
+            else -> return 0
+        }
+        if (remainder.isBlank()) return 0
+        val joined = candidate.artistNorms.joinToString(" ")
+        if (remainder in candidate.artistNorms || remainder == joined) return 2
+        return if (artistMatches(remainder, candidate)) 1 else 0
+    }
+
+    /**
+     * Artis yang disebut wajib cocok: sama persis dengan salah satu artis
+     * kandidat (atau gabungannya), atau kata-katanya subset dari nama artis
+     * itu / sebaliknya ("daniel" untuk "Daniel Caesar"). Kata penghubung
+     * dan/and diabaikan; nama satu huruf hanya cocok bila sama persis.
+     */
+    private fun artistMatches(artistQueryNorm: String, candidate: CatalogCandidate): Boolean =
+        artistMatchStrength(artistQueryNorm, candidate) > 0
+
+    /** 2 = nama artis sama persis, 1 = cocok sebagian (subset kata), 0 = tidak cocok. */
+    private fun artistMatchStrength(
+        artistQueryNorm: String,
+        candidate: CatalogCandidate,
+    ): Int {
+        if (artistQueryNorm.isBlank() || candidate.artistNorms.isEmpty()) return 0
+        val names = candidate.artistNorms + candidate.artistNorms.joinToString(" ")
+        if (artistQueryNorm in names) return 2
+        val queryTokens = artistTokens(artistQueryNorm)
+        if (queryTokens.isEmpty()) return 0
+        val subset = names.any { name ->
+            val nameTokens = artistTokens(name)
+            nameTokens.isNotEmpty() &&
+                (queryTokens.all { it.length >= 2 } || nameTokens.all { it.length >= 2 }) &&
+                (nameTokens.containsAll(queryTokens) || queryTokens.containsAll(nameTokens))
+        }
+        return if (subset) 1 else 0
+    }
+
+    private fun artistTokens(norm: String): Set<String> =
+        norm.split(" ").filter { it.isNotBlank() && it != "dan" && it != "and" }.toSet()
+
+    /**
+     * Kandidat terdekat untuk ditawarkan sebagai pilihan (bukan diputar):
+     * frasa judul persis di dalam judul kandidat diutamakan, lalu tumpang
+     * tindih kata judul (termasuk typo 1-2 huruf), bonus artis cocok, dan
+     * versi karaoke/cover/live/remix dsb. diturunkan kecuali diminta.
+     * Tanpa tumpang tindih judul yang masuk akal = tidak relevan.
+     */
+    private fun nearestCandidates(
+        candidates: List<CatalogCandidate>,
+        titleNorm: String,
+        artistQuery: String?,
+    ): List<CatalogCandidate> {
+        if (titleNorm.isBlank()) return emptyList()
+        val stop = setOf("di", "ke", "dan", "yang", "the", "a", "an", "feat", "ft")
+        val queryTokens = titleNorm.split(" ")
+            .filter { it.length >= 2 && it !in stop }.toSet()
+        if (queryTokens.isEmpty()) return emptyList()
         val unwanted = listOf(
             "karaoke", "cover", "live", "remix", "instrumental", "nightcore",
-            "sped up", "speed up", "slowed", "8d audio", "tribute", "lirik",
+            "sped up", "slowed", "8d", "tribute", "acoustic", "unplugged",
         )
-        val queryAll = normalize("$titlePart ${artistPart.orEmpty()}")
-        unwanted.forEach { word ->
-            if (word in candTitle && word !in queryAll) score -= 25
+        val scored = candidates.mapNotNull { candidate ->
+            val candTokens = candidate.titleNorm.split(" ")
+                .filter { it.length >= 2 && it !in stop }.toSet()
+            val overlap = queryTokens.intersect(candTokens).size
+            val fuzzy = if (overlap == 0) {
+                queryTokens.count { q ->
+                    candTokens.any { c -> isNearToken(q, c) }
+                }
+            } else {
+                0
+            }
+            val phraseInTitle = " ${candidate.titleNorm} ".contains(" $titleNorm ")
+            val titleInQuery = candidate.titleNorm.isNotBlank() &&
+                " $titleNorm ".contains(" ${candidate.titleNorm} ")
+            if (!phraseInTitle && !titleInQuery && overlap == 0 && fuzzy == 0) {
+                return@mapNotNull null
+            }
+            var score = 0
+            if (phraseInTitle) score += 100
+            if (titleInQuery) score += 70
+            if (candTokens.isNotEmpty()) {
+                score += (2 * overlap * 60) / (queryTokens.size + candTokens.size)
+            }
+            score += fuzzy * 15
+            if (artistQuery != null && artistMatches(artistQuery, candidate)) score += 40
+            unwanted.forEach { word ->
+                val inCandidate = " ${candidate.titleNorm} ".contains(" $word ") ||
+                    candidate.titleNorm.startsWith("$word ") ||
+                    candidate.titleNorm.endsWith(" $word")
+                if (inCandidate && word !in titleNorm) score -= 35
+            }
+            candidate to score
         }
-        return score
+        return scored
+            .sortedWith(
+                compareByDescending<Pair<CatalogCandidate, Int>> { it.second }
+                    .thenBy { it.first.index },
+            )
+            .map { it.first }
+            .distinctBy { "${it.titleNorm}|${it.primaryArtistNorm}" }
+            .take(5)
     }
+
+    /** Typo ringan antar kata judul: jarak edit 1 (2 untuk kata panjang). */
+    private fun isNearToken(a: String, b: String): Boolean {
+        if (a == b) return true
+        if (minOf(a.length, b.length) < 4) return false
+        val limit = if (maxOf(a.length, b.length) >= 8) 2 else 1
+        if (abs(a.length - b.length) > limit) return false
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            var rowMin = cur[0]
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                rowMin = minOf(rowMin, cur[j])
+            }
+            if (rowMin > limit) return false
+            prev = cur
+        }
+        return prev[b.length] <= limit
+    }
+
+    /**
+     * Normalisasi judul untuk perbandingan persis: huruf kecil, aksen
+     * dibuang, tanda baca jadi spasi, segmen kurung dibuang kecuali berisi
+     * penanda versi berbeda (karaoke/cover/live/remix/dsb. dipertahankan
+     * supaya tidak dianggap judul persis), ekor feat./ft./featuring dibuang,
+     * dan label generik di ujung (official audio/video, lyric video,
+     * remastered) dibuang.
+     */
+    private fun normalizeSongTitle(s: String): String {
+        var x = stripDiacritics(s.lowercase(Locale.ROOT)).replace("&", " and ")
+        val distinguishing = setOf(
+            "karaoke", "cover", "live", "remix", "instrumental", "nightcore",
+            "sped", "slowed", "acoustic", "unplugged", "demo", "reverb",
+            "8d", "tribute", "parody", "mashup", "medley",
+        )
+        x = Regex("""[\(\[\{]([^\)\]\}]*)[\)\]\}]""").replace(x) { match ->
+            val inside = match.groupValues[1]
+            val insideWords = inside.split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.isNotBlank() }.toSet()
+            if (insideWords.any { it in distinguishing }) " $inside " else " "
+        }
+        x = Regex("""\b(?:feat|ft|featuring)\b.*$""").replace(x, " ")
+        x = x.replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val genericSuffixes = listOf(
+            "official music video", "official lyric video", "official audio",
+            "official video", "official visualizer", "music video", "lyric video",
+        )
+        var stripped = true
+        while (stripped) {
+            stripped = false
+            for (suffix in genericSuffixes) {
+                if (x.length > suffix.length && x.endsWith(" $suffix")) {
+                    x = x.removeSuffix(" $suffix").trim()
+                    stripped = true
+                }
+            }
+            val remaster = Regex("""\s+remaster(?:ed)?(?:\s+\d{4})?$""")
+            if (remaster.containsMatchIn(x)) {
+                val cleaned = remaster.replace(x, "").trim()
+                if (cleaned.isNotBlank()) {
+                    x = cleaned
+                    stripped = true
+                }
+            }
+        }
+        return x
+    }
+
+    /**
+     * Normalisasi nama artis: huruf kecil, aksen dibuang, tanda baca/kurung
+     * dibuang, dan ekor generik kanal (topic/official/vevo) dibuang.
+     */
+    private fun normalizeArtistName(s: String): String {
+        var x = stripDiacritics(s.lowercase(Locale.ROOT)).replace("&", " and ")
+        x = Regex("""[\(\[\{][^\)\]\}]*[\)\]\}]""").replace(x, " ")
+        x = x.replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val words = x.split(" ").filter { it.isNotBlank() }.toMutableList()
+        while (words.size > 1 && words.last() in setOf("topic", "official", "vevo")) {
+            words.removeAt(words.lastIndex)
+        }
+        if (words.size == 1 && words[0].length > 4 && words[0].endsWith("vevo")) {
+            words[0] = words[0].removeSuffix("vevo")
+        }
+        return words.joinToString(" ")
+    }
+
+    private fun stripDiacritics(s: String): String =
+        Normalizer.normalize(s, Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
 
     private fun playbackUndoJson(wasPlaying: Boolean) = JSONObject()
         .put("type", "playback")

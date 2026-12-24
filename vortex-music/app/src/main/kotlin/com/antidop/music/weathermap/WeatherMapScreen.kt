@@ -224,27 +224,46 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         val forLayer = layer
         gridLoading = true
         try {
-            // Cuaca: sel kecil rapat 16x12 gaya referensi.
-            // Angin: 12x9 cukup untuk medan halus + partikel.
-            grid = if (layer == WmLayer.CUACA) {
-                WmClient.loadGrid(
-                    latTop, latBottom, lonLeft, lonRight,
-                    cols = 16, rows = 12,
-                    hourlyVars = "temperature_2m,precipitation_probability," +
-                        "precipitation,weather_code",
-                )
+            // Cuaca hanya weather_code yang dirender; variabel lain
+            // murni beban respons (akar timeout di jaringan HP).
+            val vars = if (forLayer == WmLayer.CUACA) {
+                "weather_code"
             } else {
-                WmClient.loadGrid(
-                    latTop, latBottom, lonLeft, lonRight,
-                    cols = 12, rows = 9,
-                    hourlyVars = "wind_speed_10m,wind_direction_10m",
-                )
+                "wind_speed_10m,wind_direction_10m"
             }
-            gridLayer = forLayer
-            gridError = null
+            // Grid lebih kecil (12x9 / 10x8): respons Open-Meteo jauh
+            // lebih ringan di jaringan HP; sel cuaca digambar rapat
+            // lewat sub-sel, jadi visual tetap seperti referensi.
+            // Gagal sekali -> coba lagi grid mungil 8x6 sebelum menyerah.
+            val fetched = try {
+                if (forLayer == WmLayer.CUACA) {
+                    WmClient.loadGrid(latTop, latBottom, lonLeft, lonRight,
+                        cols = 12, rows = 9, hourlyVars = vars)
+                } else {
+                    WmClient.loadGrid(latTop, latBottom, lonLeft, lonRight,
+                        cols = 10, rows = 8, hourlyVars = vars)
+                }
+            } catch (first: Exception) {
+                if (first is kotlinx.coroutines.CancellationException) throw first
+                WmClient.loadGrid(latTop, latBottom, lonLeft, lonRight,
+                    cols = 8, rows = 6, hourlyVars = vars)
+            }
+            // Fetch basi (layer sudah pindah) tidak boleh menimpa
+            // grid/error layer aktif — akar banner sisa di foto.
+            if (layer == forLayer) {
+                grid = fetched
+                gridLayer = forLayer
+                gridError = null
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            gridError = "Gagal memuat data grid ${layer.title.lowercase()}. Periksa koneksi internetmu."
+            // Data terakhir tetap ditampilkan; banner error hanya bila
+            // benar-benar belum ada data untuk layer ini.
+            gridError = if (layer == forLayer && (grid == null || gridLayer != forLayer)) {
+                "Gagal memuat data grid ${forLayer.title.lowercase()}. Periksa koneksi internetmu."
+            } else {
+                null
+            }
         } finally {
             gridLoading = false
         }
@@ -254,8 +273,10 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         if (loadingMap[target] == true) return
         when (target) {
             WmLayer.CUACA, WmLayer.ANGIN -> {
-                gridJob?.cancel()
-                gridJob = scope.launch { fetchGrid() }
+                // Satu sumber fetch: LaunchedEffect(layer, cameraBucket).
+                // Dulu loadLayer + efek itu fetch ganda konkuren dan yang
+                // gagal belakangan memasang banner di atas grid tampil.
+                // Retry manual tetap memanggil fetchGrid langsung.
                 return
             }
             WmLayer.GEMPA -> if (!force && quakes.isNotEmpty()) return
@@ -675,9 +696,9 @@ fun WeatherMapScreen(onBack: () -> Unit) {
                     image = bmp,
                     dstOffset = IntOffset(floor(tile.leftPx).toInt(), floor(tile.topPx).toInt()),
                     dstSize = IntSize(ceil(tile.sizePx).toInt() + 1, ceil(tile.sizePx).toInt() + 1),
-                    // Angin: basemap sangat redup di bawah medan warna
-                    // pekat, tinggal garis pantai tipis samar.
-                    alpha = if (layer == WmLayer.ANGIN) 0.45f else 1f,
+                    // Angin: basemap nyaris penuh di bawah medan warna
+                    // transparan — garis pantai + label tetap terbaca.
+                    alpha = if (layer == WmLayer.ANGIN) 0.92f else 1f,
                     colorFilter = Basemap.tintFilter,
                     filterQuality = FilterQuality.Medium,
                 )
@@ -738,8 +759,9 @@ fun WeatherMapScreen(onBack: () -> Unit) {
                             drawGridField(
                                 field = field,
                                 grid = grid!!,
-                                // Medan angin pekat full-screen menutupi basemap.
-                                opacity = max(overlayOpacity, 0.96f),
+                                // Medan angin transparan: basemap, garis
+                                // pantai, dan label tetap terbaca di bawahnya.
+                                opacity = overlayOpacity.coerceIn(0.35f, 0.72f),
                                 centerLat = centerLat,
                                 centerLon = centerLon,
                                 zoom = zoom,
@@ -799,8 +821,9 @@ fun WeatherMapScreen(onBack: () -> Unit) {
                 }
             }
             // Label kota putih-abu + batas wilayah di atas overlay,
-            // seperti referensi. Angin dikecualikan: tanpa label basemap.
-            if (layer != WmLayer.ANGIN) for (tile in baseTiles) {
+            // seperti referensi — termasuk Angin (dulu dimatikan,
+            // membuat medan hijau terlihat polos tanpa label).
+            for (tile in baseTiles) {
                 val bmp = tileStore.peek(Basemap.tileUrl(tile.z, tile.urlX, tile.y)) ?: continue
                 drawImage(
                     image = bmp,
@@ -963,7 +986,8 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         }
 
         if (sheet == WmSheet.NONE && !showWarningInfo) {
-            val controlsBottom = if (hasTimeline) 228.dp else 150.dp
+            val controlsBottom = (if (hasTimeline) 228.dp else 150.dp) +
+                if (activeError != null) 58.dp else 0.dp
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -1075,6 +1099,9 @@ fun WeatherMapScreen(onBack: () -> Unit) {
                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     WmErrorRow(
                         message = activeError,
+                        onDismiss = {
+                            if (isGridLayer) gridError = null else errorMap.remove(layer)
+                        },
                         onRetry = {
                             if (isGridLayer) {
                                 gridJob?.cancel()
@@ -1316,7 +1343,7 @@ fun WeatherMapScreen(onBack: () -> Unit) {
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 62.dp, bottom = 234.dp)
+                    .padding(start = 62.dp, bottom = if (activeError != null) 292.dp else 234.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.Black.copy(alpha = 0.72f))
                     .clickable { playing = !playing }
@@ -1502,12 +1529,11 @@ private fun buildGridFieldBitmap(grid: GridData, hourIdx: Int): ImageBitmap {
             }
             pixels[py * w + px] = if (weightSum > 0f) {
                 val color = windSpeedColor(speedSum / weightSum)
-                packArgb(0.97f, color.red, color.green, color.blue)
+                packArgb(0.78f, color.red, color.green, color.blue)
             } else {
-                // Tanpa data angin: hijau kecepatan rendah netral agar
-                // tidak ada lubang kotak tembus ke basemap.
-                val color = windSpeedColor(12f)
-                packArgb(0.97f, color.red, color.green, color.blue)
+                // Tanpa data angin: transparan, basemap terlihat —
+                // bukan hijau karangan yang menutup peta.
+                packArgb(0f, 0f, 0f, 0f)
             }
         }
     }
@@ -1582,10 +1608,11 @@ private fun DrawScope.drawGridField(
 }
 
 /**
- * Sel grid Cuaca kecil rapat (16x12) gaya referensi: tiap sel persegi
- * warna kategori cuaca dengan batas sangat tipis. Tepi sel dihitung
- * dari proyeksi lat/lon sebenarnya, jadi menempel tepat di peta saat
- * digeser/di-zoom. Label basemap digambar di atasnya oleh pemanggil.
+ * Sel grid Cuaca rapat gaya referensi: tiap sel data dibagi sub-sel
+ * 3x3 berbatas tipis, warna kategori cuaca semi-transparan sehingga
+ * peta + label basemap di bawahnya tetap terbaca (bukan blok opak).
+ * Tepi sel dihitung dari proyeksi lat/lon sebenarnya, jadi menempel
+ * tepat di peta saat digeser/di-zoom.
  */
 private fun DrawScope.drawCuacaCells(
     grid: GridData,
@@ -1622,16 +1649,25 @@ private fun DrawScope.drawCuacaCells(
             )
             drawRect(
                 color = cuacaCellColor(point.weatherCode.getOrElse(hourIdx) { -1 })
-                    .copy(alpha = 0.88f * opacity),
+                    .copy(alpha = 0.46f * opacity),
                 topLeft = topLeft,
                 size = rectSize,
             )
-            drawRect(
-                color = border,
-                topLeft = topLeft,
-                size = rectSize,
-                style = Stroke(width = 1f),
-            )
+            // Sub-sel rapat 3x3 di dalam tiap sel data: tampilan grid
+            // kecil seperti referensi tanpa menambah titik fetch, dan
+            // alfa rendah membuat peta+label tetap terbaca.
+            val subW = rectSize.width / 3f
+            val subH = rectSize.height / 3f
+            for (sy in 0 until 3) {
+                for (sx in 0 until 3) {
+                    drawRect(
+                        color = border,
+                        topLeft = Offset(topLeft.x + sx * subW, topLeft.y + sy * subH),
+                        size = androidx.compose.ui.geometry.Size(subW, subH),
+                        style = Stroke(width = 0.7f),
+                    )
+                }
+            }
         }
     }
 }
@@ -1873,8 +1909,17 @@ private fun DrawScope.drawParticles(particles: List<WindParticle>) {
     for (p in particles) {
         val fade = sin((PI * (p.age / p.life).coerceIn(0f, 1f)).toFloat())
         if (fade <= 0.02f) continue
+        // Garis bawah gelap + streak putih: partikel tetap jelas di
+        // atas basemap terang maupun medan angin transparan.
         drawLine(
-            color = Color.White.copy(alpha = 0.78f * fade),
+            color = Color.Black.copy(alpha = 0.38f * fade),
+            start = Offset(p.x - p.vx * 0.09f, p.y - p.vy * 0.09f),
+            end = Offset(p.x, p.y),
+            strokeWidth = 3.8f,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = Color.White.copy(alpha = 0.85f * fade),
             start = Offset(p.x - p.vx * 0.09f, p.y - p.vy * 0.09f),
             end = Offset(p.x, p.y),
             strokeWidth = 2.4f,

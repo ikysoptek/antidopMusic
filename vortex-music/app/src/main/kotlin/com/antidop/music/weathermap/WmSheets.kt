@@ -975,7 +975,11 @@ private fun SettingSwitchRow(
 }
 
 @Composable
-internal fun WmErrorRow(message: String, onRetry: () -> Unit) {
+internal fun WmErrorRow(
+    message: String,
+    onRetry: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -991,6 +995,18 @@ internal fun WmErrorRow(message: String, onRetry: () -> Unit) {
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(10.dp))
+        if (onDismiss != null) {
+            Text(
+                text = "✕",
+                color = Color(0xFFFFCDD2),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            )
+        }
         Text(
             text = "Coba lagi",
             color = Color(0xFFFF8A65),

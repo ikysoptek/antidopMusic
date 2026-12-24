@@ -69,6 +69,7 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -356,16 +357,69 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
         }
     }
 
-    val fileLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
+    // Penangan hasil pilihan berkas, dipakai semua launcher di bawah.
+    // SELALU catat hasil picker apa pun keadaannya. Bukti video
+    // pengguna: "chooser dibuka" berulang, slot tetap 0/3, dan TIDAK
+    // ada log sesudah picker. Dua jalur senyap lama: callback null
+    // (komposisi/activity dibuat ulang saat picker terbuka) membuang
+    // hasil diam-diam, dan parseResult kosong (intent */* +
+    // EXTRA_MIME_TYPES membuka DocumentsUI/galeri OEM yang hasilnya
+    // cancel/EXTRA_STREAM, tidak terbaca parseResult). Sekarang:
+    // accept media memakai kontrak Photo Picker sistem (Uri langsung,
+    // tanpa parseResult), ekstraksi manual menutup varian OEM, dan
+    // hasil yatim tanpa callback tetap dipasang via injeksi lokal.
+    fun handlePicked(pickedUris: List<Uri>, sourceLabel: String) {
         val cb = fileChooser.callback
-        if (cb != null) {
-            // parseResult menangani data Uri tunggal maupun clipData multi.
-            val picked = WebChromeClient.FileChooserParams
-                .parseResult(result.resultCode, result.data)
-                ?.toList().orEmpty()
+        val orphanPicked = pickedUris
+        addDiag(
+            "hasil picker: $sourceLabel " +
+                "berkas=${orphanPicked.size} " +
+                "callback=${if (cb != null) "ada" else "NULL"}",
+        )
+        if (cb == null) {
+            if (orphanPicked.isNotEmpty()) {
+                addDiag("callback hilang; foto tetap dipasang via injeksi lokal")
+                preparingState.value = true
+                val accepts = fileChooser.acceptTypes
+                scope.launch {
+                    val prepared = withContext(Dispatchers.IO) {
+                        orphanPicked.mapNotNull { uri ->
+                            runCatching {
+                                preparePickedMedia(
+                                    context.applicationContext, uri,
+                                    fileChooser, accepts,
+                                )
+                            }.getOrNull()
+                        }
+                    }
+                    preparingState.value = false
+                    prepared.forEach { media ->
+                        addDiag(
+                            "siap (yatim): ${media.file?.name ?: media.uri.lastPathSegment} " +
+                                "${media.file?.length() ?: -1} B ${media.mime} " +
+                                "image=${media.isImage} video=${media.isVideo}",
+                        )
+                    }
+                    val photos = prepared.filter { it.isImage && it.file != null }
+                    if (photos.isNotEmpty()) {
+                        holder.webView?.onResume()
+                        injectFallback.pending = photos
+                        injectFallback.stage = 0
+                        sendBase64Install(holder, photos, addDiag)
+                    } else {
+                        addDiag("hasil yatim bukan foto; tidak bisa dipasang tanpa callback")
+                        Toast.makeText(
+                            context,
+                            "Berkas pilihan tidak bisa dipasang, ketuk slot dan pilih lagi",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        } else {
+            val picked = pickedUris
             if (picked.isEmpty()) {
+                addDiag("picker batal/tanpa berkas ($sourceLabel)")
                 // Batal / tidak ada pilihan: selesaikan callback dengan null
                 // agar input file halaman tidak menggantung.
                 fileChooser.callback = null
@@ -469,6 +523,42 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
         }
     }
 
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        // Ekstraksi manual: parseResult + data.data + clipData +
+        // EXTRA_STREAM (varian return galeri/file-manager OEM).
+        val uris = linkedSetOf<Uri>()
+        WebChromeClient.FileChooserParams
+            .parseResult(result.resultCode, result.data)
+            ?.forEach { uris += it }
+        result.data?.data?.let { uris += it }
+        result.data?.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris += it }
+            }
+        }
+        @Suppress("DEPRECATION")
+        when (val stream = result.data?.extras?.get(Intent.EXTRA_STREAM)) {
+            is Uri -> uris += stream
+            is ArrayList<*> -> stream.forEach { if (it is Uri) uris += it }
+            else -> Unit
+        }
+        handlePicked(uris.toList(), "code=${result.resultCode}")
+    }
+    // Photo Picker sistem untuk accept media: Uri hasil langsung,
+    // tidak ada resultCode/parseResult/EXTRA_STREAM yang bisa salah.
+    val pickSingleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        handlePicked(listOfNotNull(uri), "photoPicker")
+    }
+    val pickMultipleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris ->
+        handlePicked(uris, "photoPickerMulti")
+    }
+
     BackHandler {
         val wv = holder.webView
         if (wv != null && wv.canGoBack()) wv.goBack() else navController.popBackStack()
@@ -483,7 +573,12 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                 // pilihan tidak disampaikan ke halaman yang tertidur.
                 Lifecycle.Event.ON_PAUSE ->
                     if (fileChooser.callback == null) holder.webView?.onPause()
-                Lifecycle.Event.ON_RESUME -> holder.webView?.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    holder.webView?.onResume()
+                    if (fileChooser.callback != null) {
+                        addDiag("resume: callback chooser masih menunggu hasil picker")
+                    }
+                }
                 else -> Unit
             }
         }
@@ -570,7 +665,7 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (diagExpanded.value) {
-                    diagLines.dropLast(1).takeLast(5).forEach { line ->
+                    diagLines.dropLast(1).takeLast(9).forEach { line ->
                         Text(
                             line, color = Tpl.Muted, fontSize = 10.sp,
                             lineHeight = 13.sp, maxLines = 2,
@@ -723,10 +818,56 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                                     fileChooser.callback?.onReceiveValue(null)
                                     fileChooser.callback = callback
                                     fileChooser.acceptTypes = normalizeAcceptTypes(params)
+                                    addDiag(
+                                        "chooser native dibuka: accept=" +
+                                            fileChooser.acceptTypes.joinToString(",")
+                                                .ifBlank { "(kosong)" } +
+                                            " mode=" + (params?.mode ?: -1),
+                                    )
                                     return try {
-                                        fileLauncher.launch(buildFileChooserIntent(params))
+                                        val accepts = fileChooser.acceptTypes
+                                        val mediaOnly = accepts.isNotEmpty() &&
+                                            accepts.all {
+                                                it == "*/*" || it.startsWith("image/") ||
+                                                    it.startsWith("video/")
+                                            }
+                                        if (mediaOnly) {
+                                            val hasImage = accepts.any {
+                                                it == "*/*" || it.startsWith("image/")
+                                            }
+                                            val hasVideo = accepts.any {
+                                                it == "*/*" || it.startsWith("video/")
+                                            }
+                                            val request = PickVisualMediaRequest(
+                                                when {
+                                                    hasImage && hasVideo ->
+                                                        ActivityResultContracts
+                                                            .PickVisualMedia.ImageAndVideo
+                                                    hasVideo ->
+                                                        ActivityResultContracts
+                                                            .PickVisualMedia.VideoOnly
+                                                    else ->
+                                                        ActivityResultContracts
+                                                            .PickVisualMedia.ImageOnly
+                                                }
+                                            )
+                                            if (params?.mode ==
+                                                WebChromeClient.FileChooserParams
+                                                    .MODE_OPEN_MULTIPLE
+                                            ) {
+                                                pickMultipleLauncher.launch(request)
+                                            } else {
+                                                pickSingleLauncher.launch(request)
+                                            }
+                                            addDiag("photo picker sistem dibuka")
+                                        } else {
+                                            fileLauncher.launch(
+                                                buildFileChooserIntent(params)
+                                            )
+                                        }
                                         true
                                     } catch (e: Exception) {
+                                        addDiag("chooser gagal dibuka: ${e.message}")
                                         if (fileChooser.callback === callback) {
                                             fileChooser.callback = null
                                         }
@@ -1292,7 +1433,10 @@ private fun sendBase64Install(
             }
         }
         Handler(Looper.getMainLooper()).postDelayed({
-            if (holder.webView !== webView) return@postDelayed
+            if (holder.webView !== webView) {
+                addDiag("kirim base64 batal: WebView sudah berganti")
+                return@postDelayed
+            }
             addDiag(
                 "kirim base64 lokal: ${prepared.size} foto, $totalBytes B, " +
                     "${scripts.size} chunk",
@@ -1311,8 +1455,9 @@ private fun sendBase64Install(
                         JSONObject.quote(id) + "," + meta + ") : " +
                         "window.$DOWNLOAD_BRIDGE.slotInjectStatus(" +
                         "'error','hook slot tidak terpasang di halaman')",
-                    null,
-                )
+                ) { value ->
+                    addDiag("install base64 dipanggil, hasil JS: $value")
+                }
             }.onFailure { addDiag("kirim base64 gagal: ${it.message}") }
         }, 350)
     }.start()

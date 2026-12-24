@@ -22,6 +22,7 @@ import com.antidop.music.constants.LyricsFontKey
 import com.antidop.music.constants.SelectedFontKey
 import com.antidop.music.constants.UiFontIdKey
 import com.antidop.music.constants.UiFontOutfitMigrationDoneKey
+import com.antidop.music.constants.UiFontOutfitMigrationV2DoneKey
 import com.antidop.music.ui.theme.Manrope
 import com.antidop.music.ui.theme.Outfit
 import com.antidop.music.ui.theme.SpaceGrotesk
@@ -148,23 +149,33 @@ object CustomFontManager {
                 val rawUiId = prefs[UiFontIdKey]?.takeIf { it.isNotBlank() }
                     ?: prefs[SelectedFontKey]?.takeIf { it.isNotBlank() }
                     ?: BuiltInFontOption.DEFAULT.prefValue
-                // Sebelum migrasi tercatat selesai, "OUTFIT" warisan era
-                // build #61 tidak dipakai sebagai font UI global (Outfit
-                // hanya scope Pengaturan/Profil/AI). Sesudah flag migrasi
-                // true, pilihan Outfit manual pengguna dihormati apa adanya.
+                // Sebelum migrasi v2 tercatat selesai, "OUTFIT"/alias
+                // warisan era perubahan font tidak dipakai di role mana
+                // pun (UI/display/lirik/exporter) — semua font kembali
+                // seperti semula. Sesudah flag v2 true, pilihan font
+                // manual pengguna dihormati apa adanya.
+                val outfitLegacy = setOf("OUTFIT", "POPPINS", "ROBOTO", "INTER")
                 val uiId = if (
-                    prefs[UiFontOutfitMigrationDoneKey] != true &&
-                    rawUiId.equals(BuiltInFontOption.OUTFIT.prefValue, ignoreCase = true)
+                    prefs[UiFontOutfitMigrationV2DoneKey] != true &&
+                    rawUiId.uppercase() in outfitLegacy
                 ) {
                     BuiltInFontOption.DEFAULT.prefValue
                 } else {
                     rawUiId
                 }
 
-                val displayId = prefs[DisplayFontIdKey]?.takeIf { it.isNotBlank() }
+                val rawDisplayId = prefs[DisplayFontIdKey]?.takeIf { it.isNotBlank() }
                     ?: uiId
+                val displayId = if (
+                    prefs[UiFontOutfitMigrationV2DoneKey] != true &&
+                    rawDisplayId.uppercase() in outfitLegacy
+                ) {
+                    BuiltInFontOption.DEFAULT.prefValue
+                } else {
+                    rawDisplayId
+                }
 
-                val lyricsId = prefs[LyricsFontIdKey]?.takeIf { it.isNotBlank() }
+                val rawLyricsId = prefs[LyricsFontIdKey]?.takeIf { it.isNotBlank() }
                     ?: when (prefs[LyricsFontKey]) {
                         LyricsFont.OUTFIT.name -> BuiltInFontOption.OUTFIT.prefValue
                         LyricsFont.MANROPE.name -> BuiltInFontOption.MANROPE.prefValue
@@ -172,8 +183,25 @@ object CustomFontManager {
                         else -> BuiltInFontOption.DEFAULT.prefValue
                     }
 
-                val exporterId = prefs[ExporterFontIdKey]?.takeIf { it.isNotBlank() }
+                val lyricsId = if (
+                    prefs[UiFontOutfitMigrationV2DoneKey] != true &&
+                    rawLyricsId.uppercase() in outfitLegacy
+                ) {
+                    BuiltInFontOption.DEFAULT.prefValue
+                } else {
+                    rawLyricsId
+                }
+
+                val rawExporterId = prefs[ExporterFontIdKey]?.takeIf { it.isNotBlank() }
                     ?: BuiltInFontOption.DEFAULT.prefValue
+                val exporterId = if (
+                    prefs[UiFontOutfitMigrationV2DoneKey] != true &&
+                    rawExporterId.uppercase() in outfitLegacy
+                ) {
+                    BuiltInFontOption.DEFAULT.prefValue
+                } else {
+                    rawExporterId
+                }
 
                 RoleIdsSnapshot(uiId, displayId, lyricsId, exporterId, installed)
             }.collect { snap ->
@@ -210,22 +238,29 @@ object CustomFontManager {
      * Role lain (display/lirik/exporter) tidak disentuh.
      */
     private suspend fun migrateLegacyOutfitUiFont(context: Context) {
+        // Migrasi v2 sekali jalan: SEMUA role font yang tersimpan
+        // OUTFIT/alias warisan era perubahan font direset ke bawaan
+        // sistem, persis seperti sebelum font diubah. Sesudah flag v2
+        // true, pilihan font manual pengguna dihormati apa adanya.
         runCatching {
             context.dataStore.edit { prefs ->
-                if (prefs[UiFontOutfitMigrationDoneKey] != true) {
-                    if (prefs[UiFontIdKey].equals(
-                            BuiltInFontOption.OUTFIT.prefValue, ignoreCase = true,
-                        )
-                    ) {
-                        prefs[UiFontIdKey] = BuiltInFontOption.DEFAULT.prefValue
+                if (prefs[UiFontOutfitMigrationV2DoneKey] != true) {
+                    val legacy = setOf("OUTFIT", "POPPINS", "ROBOTO", "INTER")
+                    fun reset(key: androidx.datastore.preferences.core.Preferences.Key<String>) {
+                        if (prefs[key]?.uppercase() in legacy) {
+                            prefs[key] = BuiltInFontOption.DEFAULT.prefValue
+                        }
                     }
-                    if (prefs[SelectedFontKey].equals(
-                            BuiltInFontOption.OUTFIT.prefValue, ignoreCase = true,
-                        )
-                    ) {
-                        prefs[SelectedFontKey] = BuiltInFontOption.DEFAULT.prefValue
+                    reset(UiFontIdKey)
+                    reset(SelectedFontKey)
+                    reset(DisplayFontIdKey)
+                    reset(LyricsFontIdKey)
+                    reset(ExporterFontIdKey)
+                    if (prefs[LyricsFontKey] == LyricsFont.OUTFIT.name) {
+                        prefs[LyricsFontKey] = LyricsFont.SYSTEM_DEFAULT.name
                     }
                     prefs[UiFontOutfitMigrationDoneKey] = true
+                    prefs[UiFontOutfitMigrationV2DoneKey] = true
                 }
             }
         }

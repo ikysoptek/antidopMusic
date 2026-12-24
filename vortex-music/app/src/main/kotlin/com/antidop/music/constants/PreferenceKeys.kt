@@ -29,6 +29,9 @@ val UiFontIdKey = stringPreferencesKey("uiFontId")
 // Flag migrasi sekali: font UI "OUTFIT" warisan era build #61 direset
 // ke DEFAULT; sesudah flag ini true, pilihan Outfit manual dihormati.
 val UiFontOutfitMigrationDoneKey = booleanPreferencesKey("uiFontOutfitMigrationDone")
+// Migrasi v2: reset SEMUA role font (UI/display/lirik/exporter) yang
+// tersimpan OUTFIT/alias warisan era perubahan font ke bawaan sistem.
+val UiFontOutfitMigrationV2DoneKey = booleanPreferencesKey("uiFontOutfitMigrationV2Done")
 val DisplayFontIdKey = stringPreferencesKey("displayFontId")
 val LyricsFontIdKey = stringPreferencesKey("lyricsFontId")
 val ExporterFontIdKey = stringPreferencesKey("exporterFontId")

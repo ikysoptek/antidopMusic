@@ -905,8 +905,8 @@ fun HomeScreen(
                                     text = "Beranda",
                                     style = MaterialTheme.typography.headlineMedium.copy(
                                         fontSize = 36.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = (-1).sp
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = (-0.5).sp
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
@@ -916,7 +916,7 @@ fun HomeScreen(
                                     text = "Rekomendasi YouTube",
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontSize = 23.sp,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontWeight = FontWeight.Bold
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -1168,7 +1168,7 @@ fun HomeScreen(
                                                 text = item.title,
                                                 color = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0A0C10),
                                                 fontSize = 20.sp,
-                                                fontWeight = FontWeight.ExtraBold,
+                                                fontWeight = FontWeight.Bold,
                                                 letterSpacing = (-0.4).sp,
                                                 textAlign = TextAlign.Center,
                                                 maxLines = 1,
@@ -1461,7 +1461,7 @@ fun HomeScreen(
                                     text = stringResource(R.string.wrapped_and_mix),
                                     color = bentoFg,
                                     fontSize = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.3).sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1691,10 +1691,11 @@ fun HomeScreen(
                                     Text(
                                         text = item.title,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
                                     )
                                 }
                             }

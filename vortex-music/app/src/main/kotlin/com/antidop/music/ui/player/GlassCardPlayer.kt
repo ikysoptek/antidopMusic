@@ -35,9 +35,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
@@ -98,14 +96,13 @@ private fun fmtClock(ms: Long): String {
 
 /**
  * Pemutar landscape dua gaya, persis frame video referensi terakhir:
- *  - Kartu Kaca: KIRI kartu kaca vertikal mengambang berisi cover di atas,
- *    pill Audio/Video menimpa tepi bawah cover di dalam kartu (fungsional:
- *    Video menyalakan video mode service, Audio mematikannya; tanpa video
- *    service mengembalikan ke Audio + pesan), judul+artis+hati,
- *    progress+durasi, prev / pause oranye / next, volume+persen. TENGAH
- *    subjek cutout foto custom hasil pemisahan orang (efek kedalaman)
- *    sebagai layer terdepan, atau cover besar bila latar sampul / subjek
- *    tidak ada; video mode tampil di kotak tengah menggantikan keduanya.
+ *  - Kartu Kaca: SATU kartu kaca vertikal mengambang berisi cover di
+ *    atas, judul+artis+hati, progress+durasi, prev / pause oranye /
+ *    next, volume+persen — tanpa pill Audio/Video, tanpa cover
+ *    duplikat. Default tanpa custom bg kartu di TENGAH; custom bg
+ *    aktif kartu geser ke KIRI dan TENGAH subjek cutout foto custom
+ *    hasil pemisahan orang (efek kedalaman) sebagai layer terdepan;
+ *    video mode tampil di kotak tengah.
  *    KANAN lirik 3D bertumpuk perspektif / antrean, pill Lirik|Berikutnya
  *    kanan atas, ikon lingkaran kecil kanan bawah.
  *  - Klasik: kartu poster solid gelap di kiri berisi cover + judul +
@@ -550,18 +547,16 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             val fontScale = LocalDensity.current.fontScale
             val titleHeight = maxOf(40.dp, 38.dp * fontScale)
             val timeHeight = 14.dp * fontScale
-            // Kartu kaca kiri berisi cover: lebar ~24% layar, dibatasi
-            // supaya volume+persen tidak kepotong. Cover di dalam kartu
-            // dianggarkan dari tinggi layar (sisa untuk pill yang menimpa
-            // tepi bawahnya, judul, progress, kontrol, volume) supaya
-            // tidak ada baris yang tertekan di landscape pendek.
+            // Satu kartu/pill pemutar kaca berisi cover: lebar ~24%
+            // layar, dibatasi supaya volume+persen tidak kepotong.
+            // Cover dianggarkan dari tinggi layar (sisa untuk judul,
+            // progress, kontrol, volume) supaya tidak ada baris yang
+            // tertekan di landscape pendek. Tanpa custom bg kartu ini
+            // di TENGAH; dengan custom bg ia geser ke KIRI dan subjek
+            // foto tampil di tengah (transisi bobot spacer halus).
             val glassPanel = (maxWidth * 0.24f).coerceIn(196.dp, 244.dp)
-            val coverInCard = minOf(glassPanel - 28.dp, maxHeight - 248.dp)
+            val coverInCard = minOf(glassPanel - 28.dp, maxHeight - 234.dp)
                 .coerceAtLeast(92.dp)
-            // Cover tengah besar (bila tanpa subjek cutout): ~26% lebar,
-            // dibatasi 66% tinggi supaya seimbang dengan kartu dan lirik.
-            val glassCover = minOf(maxWidth * 0.26f, maxHeight * 0.66f)
-                .coerceAtLeast(118.dp)
             // Klasik: cover dianggarkan dari sisa tinggi setelah baris lain
             // (padding Row 28 + non-cover) supaya kontrol/volume tidak
             // pernah tertekan Column. Immersive = tidak ada inset system
@@ -575,6 +570,15 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             )
             val classicCover = minOf(classicPanel - 32.dp, classicCoverBudget)
 
+            // Bobot spacer kiri: default (tanpa custom bg) kartu pemutar
+            // tunggal duduk di tengah area kiri-tengah; custom bg aktif
+            // -> spacer menyusut, kartu geser halus ke kiri, subjek foto
+            // di tengah, lirik kanan.
+            val glassLeadWeight by animateFloatAsState(
+                targetValue = if (glassy && !usePhoto) 0.55f else 0.01f,
+                animationSpec = tween(480, easing = FastOutSlowInEasing),
+                label = "glassLeadWeight",
+            )
             Row(
                 Modifier.fillMaxSize()
                     .windowInsetsPadding(WindowInsets.displayCutout)
@@ -582,13 +586,14 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (glassy) {
-                    // ── KIRI: kartu kaca vertikal mengambang ────────────
-                    // Persis referensi: cover di atas, pill Audio/Video
-                    // menimpa tepi bawah cover di dalam kartu, lalu
-                    // judul+artis+hati, progress+durasi, prev / pause
-                    // oranye / next, volume+persen. Tilt 3D tipis +
-                    // parallax; transform saja di graphicsLayer, isi
-                    // kartu tidak recompose karena sensor.
+                    Spacer(Modifier.weight(glassLeadWeight))
+                    // ── SATU kartu kaca vertikal mengambang ─────────────
+                    // Cover di atas, lalu judul+artis+hati,
+                    // progress+durasi, prev / pause oranye / next,
+                    // volume+persen — semua dalam satu kartu, tanpa
+                    // pill Audio/Video dan tanpa cover duplikat. Tilt
+                    // 3D tipis + parallax; transform saja di
+                    // graphicsLayer, isi kartu tidak recompose sensor.
                     val shape = RoundedCornerShape(24.dp)
                     Column(
                         Modifier.width(glassPanel)
@@ -627,44 +632,14 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(contentAlignment = Alignment.BottomCenter) {
-                            CoverImage(
-                                meta?.thumbnailUrl,
-                                Modifier.size(coverInCard),
-                                radius = 16.dp,
-                                bordered = true,
-                                shadowed = false,
-                            )
-                            // Pill Audio/Video di dalam kartu, menimpa tepi
-                            // bawah cover. Video = video mode service;
-                            // lagu tanpa video dikembalikan service ke
-                            // Audio beserta pesannya (toast pemutar).
-                            Row(
-                                Modifier.offset(y = 15.dp)
-                                    .shadow(10.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.40f), spotColor = Color.Black.copy(alpha = 0.40f))
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
-                                    .padding(3.dp),
-                            ) {
-                                val videoSelected = videoModeEnabled || isVideoSwitching
-                                AudioVideoSegment(
-                                    label = "Audio",
-                                    icon = Icons.Rounded.GraphicEq,
-                                    selected = !videoSelected,
-                                ) {
-                                    if (videoSelected) connection.enableVideoMode(false)
-                                }
-                                AudioVideoSegment(
-                                    label = "Video",
-                                    icon = Icons.Rounded.OndemandVideo,
-                                    selected = videoSelected,
-                                ) {
-                                    if (!videoSelected) connection.enableVideoMode(true)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(23.dp))
+                        CoverImage(
+                            meta?.thumbnailUrl,
+                            Modifier.size(coverInCard),
+                            radius = 16.dp,
+                            bordered = true,
+                            shadowed = false,
+                        )
+                        Spacer(Modifier.height(14.dp))
                         titleBlock(true, glassInk)
                         Spacer(Modifier.height(4.dp))
                         seekBlock(glassInk)
@@ -675,15 +650,17 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     }
                     Spacer(Modifier.width(18.dp))
 
-                    // ── TENGAH: subjek cutout / cover besar / video ─────
-                    // Subjek hasil pemisahan orang adalah layer TERDEPAN:
-                    // parallax paling besar searah tilt, berlawanan gerak
-                    // latar, tanpa bingkai — orangnya berdiri di atas
-                    // fotonya sendiri yang tajam di belakang. Tanpa subjek
-                    // (latar sampul / pemisahan gagal / dilewati) cover
-                    // besar mengambang seperti semula. Video mode tampil
-                    // di kotak tengah 16:9 menggantikan keduanya.
-                    Box(
+                    // ── TENGAH: hanya subjek cutout custom bg / video ──
+                    // Default tanpa custom bg TIDAK ada kotak tengah
+                    // (dulu cover besar duplikat di sini — dihapus):
+                    // cukup satu kartu pemutar di tengah + lirik kanan.
+                    // Custom bg: subjek hasil pemisahan orang adalah
+                    // layer TERDEPAN di tengah; bila cutout belum ada /
+                    // gagal, tengah kosong di atas foto custom (bukan
+                    // cover duplikat). Video mode tampil 16:9 di tengah.
+                    if (!usePhoto && !videoModeEnabled && !isVideoSwitching) {
+                        Spacer(Modifier.weight(0.35f))
+                    } else Box(
                         Modifier.weight(1.05f).fillMaxHeight(),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -741,32 +718,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                         },
                                 )
                             }
-                            else -> {
-                                val coverShape = RoundedCornerShape(16.dp)
-                                Box(
-                                    Modifier.size(glassCover)
-                                        .graphicsLayer {
-                                            tiltTick.longValue
-                                            cameraDistance = 14f * density
-                                            translationX = tilt.curX * 22.dp.toPx() * depthFactor
-                                            translationY = tilt.curY * 13.dp.toPx() * depthFactor
-                                            rotationY = tilt.curX * 5.5f * depthFactor
-                                            rotationX = -tilt.curY * 3.5f * depthFactor
-                                        }
-                                        .shadow(22.dp, coverShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
-                                        .clip(coverShape)
-                                        .background(Color.Black)
-                                        .border(1.dp, Color.White.copy(alpha = 0.28f), coverShape),
-                                ) {
-                                    CoverImage(
-                                        meta?.thumbnailUrl,
-                                        Modifier.fillMaxSize(),
-                                        radius = 16.dp,
-                                        bordered = false,
-                                        shadowed = false,
-                                    )
-                                }
-                            }
+                            else -> Unit
                         }
                         if (isVideoSwitching) {
                             Box(
@@ -831,21 +783,47 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 var listHeightPx by remember { mutableIntStateOf(0) }
                 var lyricScrollPrimed by remember { mutableStateOf(false) }
                 // Carousel vertikal: baris aktif selalu digulir halus ke
-                // ~tengah tumpukan (44% tinggi area lirik), baris sebelum/
+                // tepat tengah tumpukan, baris sebelum/
                 // sesudahnya mengecil+meredup menjauh seperti perspektif.
                 // Pertama kali langsung melompat (tanpa animasi panjang
                 // dari baris pertama saat lagu sudah di tengah).
                 LaunchedEffect(active, tab, lines.size, listHeightPx) {
                     if (tab != 0) lyricScrollPrimed = false
-                    if (tab == 0 && lines.isNotEmpty() && listHeightPx > 0 &&
-                        !listState.isScrollInProgress
-                    ) {
-                        val offset = -(listHeightPx * 0.44f).roundToInt()
+                    if (tab == 0 && lines.isNotEmpty() && listHeightPx > 0) {
+                        // Tanpa guard isScrollInProgress: guard lama
+                        // membuang giliran scroll saat baris aktif
+                        // berubah di tengah animasi, baris tertinggal
+                        // di bawah tengah. Pembatalan LaunchedEffect
+                        // sendiri yang me-retarget animasi.
+                        // Baris aktif tepat di TENGAH vertikal area lirik:
+                        // offset = setengah area dikurangi setengah tinggi
+                        // baris aktif (diukur dari layout bila terlihat,
+                        // perkiraan 72dp bila belum). Sesudah animasi,
+                        // koreksi diri dari layoutInfo nyata supaya tidak
+                        // meleset karena contentPadding/semantik offset —
+                        // dulu kombinasi padding asimetris + offset -44%
+                        // membuat baris aktif nyasar ke bawah tengah.
+                        val activeSize = listState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.index == active }?.size
+                            ?: (72.dp.value * 2.6f).roundToInt()
+                        val offset = -(listHeightPx / 2 - activeSize / 2)
                         if (!lyricScrollPrimed) {
                             lyricScrollPrimed = true
                             listState.scrollToItem(active, offset)
                         } else {
                             listState.animateScrollToItem(active, offset)
+                        }
+                        val info = listState.layoutInfo
+                        val item = info.visibleItemsInfo
+                            .firstOrNull { it.index == active }
+                        if (item != null) {
+                            val viewportCenter =
+                                (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                            val itemCenter = item.offset + item.size / 2f
+                            val delta = itemCenter - viewportCenter
+                            if (kotlin.math.abs(delta) > 4f) {
+                                listState.animateScrollBy(delta)
+                            }
                         }
                     }
                 }
@@ -853,6 +831,25 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     state = listState,
                     modifier = Modifier.weight(1.25f)
                         .fillMaxHeight()
+                        // Scrim gelap halus khusus Kaca supaya lirik tetap
+                        // terbaca di atas background foto terang/ramai;
+                        // Klasik latarnya sudah gelap, tanpa scrim.
+                        .then(
+                            if (glassy) {
+                                Modifier.background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.34f),
+                                            Color.Black.copy(alpha = 0.26f),
+                                        )
+                                    ),
+                                    RoundedCornerShape(24.dp),
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         // Lirik layer tengah: parallax translasi sedang
                         // searah tilt, di antara latar (besar berlawanan)
                         // dan pill/cover (tilt). Tanpa rotasi: memutar layer
@@ -875,12 +872,15 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                         // Strip cadangan: pill (atas) dan chip (bawah) berada
                         // di luar area lirik, jadi teks tidak pernah tertutup
                         // chrome, baik saat chrome tampil maupun auto-hide.
-                        .padding(top = 46.dp, bottom = if (showVolume && !glassy) 104.dp else 62.dp, end = 2.dp)
+                        .padding(top = 46.dp, bottom = 62.dp, end = 2.dp)
                         .onSizeChanged { listHeightPx = it.height },
                     // Padding atas/bawah besar hanya untuk lirik: baris
                     // pertama/terakhir pun bisa digulir ke tengah tumpukan.
                     contentPadding = if (tab == 0) {
-                        PaddingValues(top = areaHeight * 0.36f, bottom = areaHeight * 0.42f)
+                        // Simetris setengah area: baris pertama/terakhir
+                        // pun bisa tepat di tengah, tumpukan 3D seimbang
+                        // di atas dan bawah baris aktif.
+                        PaddingValues(vertical = areaHeight * 0.28f)
                     } else {
                         PaddingValues(top = 8.dp, bottom = 20.dp)
                     },
@@ -1126,11 +1126,11 @@ private fun LyricLineRow(
     }) * scale
     val targetAlpha = when {
         isActive -> 1f
-        distance == -1 -> 0.55f
-        distance == 1 -> 0.62f
-        away == 2 -> 0.42f
-        away == 3 -> 0.30f
-        else -> 0.22f
+        distance == -1 -> 0.74f
+        distance == 1 -> 0.74f
+        away == 2 -> 0.56f
+        away == 3 -> 0.44f
+        else -> 0.34f
     }
     val targetScale = 1f - away * 0.035f
     val targetRotX = (-distance * 6f).coerceIn(-22f, 22f) * depthFactor
@@ -1168,7 +1168,7 @@ private fun LyricLineRow(
                 positionProvider = positionProvider,
                 fontSize = size.sp,
                 lineHeight = (size * 1.18f).sp,
-                dimAlpha = 0.34f,
+                dimAlpha = 0.48f,
             )
         } else {
             Text(
@@ -1179,7 +1179,7 @@ private fun LyricLineRow(
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.4).sp,
                     color = Color.White.copy(alpha = alpha),
-                    shadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 2f), 10f),
+                    shadow = Shadow(Color.Black.copy(alpha = 0.60f), Offset(0f, 2f), 12f),
                 ),
             )
         }
@@ -1495,36 +1495,6 @@ private fun boxBlurPass(src: IntArray, w: Int, h: Int, radius: Int, horizontal: 
         }
     }
     return out
-}
-
-/** Satu segmen pill Audio/Video di dalam kartu kaca. */
-@Composable
-private fun AudioVideoSegment(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier.clip(RoundedCornerShape(50))
-            .background(if (selected) Color.White else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(
-            icon, contentDescription = null,
-            tint = if (selected) Color(0xFF14161A) else Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.size(13.dp),
-        )
-        Text(
-            label,
-            color = if (selected) Color(0xFF14161A) else Color.White.copy(alpha = 0.85f),
-            fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.2).sp, maxLines = 1,
-        )
-    }
 }
 
 @Composable
@@ -2448,7 +2418,7 @@ private fun LayoutPreview(kind: Int, coverUrl: String?) {
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 8.dp),
             ) {
-                // Kartu kaca: cover + pill Audio/Video + judul + pause.
+                // Kartu kaca tunggal: cover + judul + pause.
                 Column(
                     Modifier.clip(RoundedCornerShape(9.dp))
                         .background(Color.White.copy(alpha = 0.16f))
@@ -2458,19 +2428,14 @@ private fun LayoutPreview(kind: Int, coverUrl: String?) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     coverThumb(27.dp, 6.dp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        block(13.dp, 5.dp, 0.95f, 50.dp)
-                        block(13.dp, 5.dp, 0.35f, 50.dp)
-                    }
                     block(24.dp, 3.dp, 0.85f, 50.dp)
                     Box(
                         Modifier.size(10.dp).clip(RoundedCornerShape(50))
                             .background(Color(0xFFF57C00))
                     )
                 }
-                // Subjek/cover tengah + lirik kanan.
-                coverThumb(34.dp, 7.dp)
-                lyricLines(34.dp)
+                // Lirik kanan (tanpa cover duplikat di tengah).
+                lyricLines(40.dp)
             }
         }
     }

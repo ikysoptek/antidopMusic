@@ -6,7 +6,6 @@
  * pengguna sendiri (AssistantLlm, default preset Cuki Gemini) bila apikey
  * sudah diatur, dan foto terlampir diedit lewat backend yang sama dengan
  * Tools AI Edit Foto (EditImageScraper). Riwayat chat tersimpan lokal di HP.
- * Font halaman ini Outfit (pengecualian disengaja, lihat OutfitFontScope).
  */
 
 package com.antidop.music.ui.screens.assistant
@@ -112,6 +111,7 @@ import com.antidop.music.assistant.AssistantEngine
 import com.antidop.music.assistant.AssistantLlm
 import com.antidop.music.assistant.AssistantMessage
 import com.antidop.music.assistant.AssistantReply
+import com.antidop.music.assistant.AssistantSongRow
 import coil3.compose.AsyncImage
 import com.antidop.music.constants.AccountNameKey
 import com.antidop.music.constants.CukiApiKey
@@ -131,8 +131,6 @@ import com.antidop.music.tools.saveImageToGallery
 import com.antidop.music.tools.shareImageLink
 import com.antidop.music.ui.component.AntidopLogoMark
 import com.antidop.music.ui.mode.EXTRA_TARGET_MODE
-import com.antidop.music.ui.theme.Outfit
-import com.antidop.music.ui.theme.OutfitFontScope
 import com.antidop.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -156,10 +154,7 @@ private object Navy {
 
 @Composable
 fun TanyaAntidopScreen(navController: NavController) {
-    // Halaman AI memakai Outfit (pengecualian disengaja dari font global).
-    OutfitFontScope {
-        TanyaAntidopContent(navController)
-    }
+    TanyaAntidopContent(navController)
 }
 
 @Composable
@@ -706,7 +701,6 @@ private fun TanyaAntidopContent(navController: NavController) {
                     textStyle = TextStyle(
                         color = Navy.TextPrimary,
                         fontSize = 15.sp,
-                        fontFamily = Outfit,
                         fontWeight = FontWeight.Medium,
                     ),
                     cursorBrush = SolidColor(Navy.Accent),
@@ -1151,38 +1145,52 @@ private fun AssistantCard(
                 }
             }
             if (message.songs.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (message.text.isNotBlank()) Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     message.songs.forEachIndexed { index, song ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${index + 1}. ${song.title}",
-                                    color = Navy.TextPrimary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (song.artist.isNotBlank()) {
+                        val command = song.command
+                        if (command != null) {
+                            // Pilihan hasil katalog: ketuk baris = putar lagu
+                            // persis itu lewat perintah internalnya.
+                            SongChoiceRow(
+                                index = index,
+                                song = song,
+                                onClick = {
+                                    onAction(AssistantAction(song.title, command))
+                                },
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = song.artist,
-                                        color = Navy.TextSecondary,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
+                                        text = "${index + 1}. ${song.title}",
+                                        color = Navy.TextPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (song.artist.isNotBlank()) {
+                                        Text(
+                                            text = song.artist,
+                                            color = Navy.TextSecondary,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "${song.count} kali",
+                                    color = Navy.TextSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "${song.count} kali",
-                                color = Navy.TextSecondary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
                         }
                     }
                 }
@@ -1201,6 +1209,66 @@ private fun AssistantCard(
         }
     }
 }
+
+/**
+ * Baris pilihan lagu hasil katalog: judul + artis + durasi (m:ss, disembunyikan
+ * bila tidak diketahui). Seluruh baris bisa diketuk untuk langsung memutarnya.
+ */
+@Composable
+private fun SongChoiceRow(index: Int, song: AssistantSongRow, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Navy.Chip.copy(alpha = 0.55f))
+            .border(1.dp, Navy.CardBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${index + 1}. ${song.title}",
+                color = Navy.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = listOfNotNull(
+                song.artist.takeIf { it.isNotBlank() },
+                song.durationSec?.takeIf { it > 0 }?.let { formatSongDuration(it) },
+            ).joinToString(" • ")
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = Navy.TextSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color.White)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = "Putar",
+                color = Color(0xFF0B1120),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+/** Durasi detik ke m:ss. Pemanggil menyembunyikan durasi <= 0 / tidak diketahui. */
+private fun formatSongDuration(durationSec: Int): String =
+    String.format(java.util.Locale.ROOT, "%d:%02d", durationSec / 60, durationSec % 60)
 
 @Composable
 private fun ActionChip(action: AssistantAction, onClick: () -> Unit) {

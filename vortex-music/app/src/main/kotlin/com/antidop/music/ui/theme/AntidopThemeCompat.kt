@@ -30,7 +30,7 @@ fun AntidopMusicTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     pureBlack: Boolean = false,
     themeColor: Color = DefaultThemeColor,
-    selectedFont: String = "OUTFIT",
+    selectedFont: String = "DEFAULT",
     fontScale: Float = 1f,
     fontBoldness: Float = 0f,
     visualStyle: String = "LIQUID_GLASS",

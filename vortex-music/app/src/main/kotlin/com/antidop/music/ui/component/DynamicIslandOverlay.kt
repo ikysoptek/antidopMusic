@@ -980,8 +980,8 @@ internal fun DynamicIslandBallContent(
 ) {
     val islandSoft = com.antidop.music.ui.theme.LocalIslandSoft.current
     val islandFg = if (islandSoft) com.antidop.music.ui.theme.SoftPalette.Ink else Color.White
-    val islandSans = com.antidop.music.ui.theme.SoftSansFont
-    val islandLyricFont = com.antidop.music.ui.theme.SoftLyricFont
+    val islandSans = if (islandSoft) com.antidop.music.ui.theme.SoftSansFont else androidx.compose.ui.text.font.FontFamily.SansSerif
+    val islandLyricFont = if (islandSoft) com.antidop.music.ui.theme.SoftLyricFont else androidx.compose.ui.text.font.FontFamily.SansSerif
     val safeDuration = duration.coerceAtLeast(1L)
     val rawProgress = if (duration > 0L) {
         (position.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -1111,8 +1111,8 @@ internal fun DynamicIslandSmallContent(
 ) {
     val islandSoft = com.antidop.music.ui.theme.LocalIslandSoft.current
     val islandFg = if (islandSoft) com.antidop.music.ui.theme.SoftPalette.Ink else Color.White
-    val islandSans = com.antidop.music.ui.theme.SoftSansFont
-    val islandLyricFont = com.antidop.music.ui.theme.SoftLyricFont
+    val islandSans = if (islandSoft) com.antidop.music.ui.theme.SoftSansFont else androidx.compose.ui.text.font.FontFamily.SansSerif
+    val islandLyricFont = if (islandSoft) com.antidop.music.ui.theme.SoftLyricFont else androidx.compose.ui.text.font.FontFamily.SansSerif
     val configuration = LocalConfiguration.current
     val pillWidth = (configuration.screenWidthDp.dp * 0.96f).coerceIn(336.dp, 430.dp)
 
@@ -1416,8 +1416,8 @@ internal fun DynamicIslandMediumContent(
 ) {
     val islandSoft = com.antidop.music.ui.theme.LocalIslandSoft.current
     val islandFg = if (islandSoft) com.antidop.music.ui.theme.SoftPalette.Ink else Color.White
-    val islandSans = com.antidop.music.ui.theme.SoftSansFont
-    val islandLyricFont = com.antidop.music.ui.theme.SoftLyricFont
+    val islandSans = if (islandSoft) com.antidop.music.ui.theme.SoftSansFont else androidx.compose.ui.text.font.FontFamily.SansSerif
+    val islandLyricFont = if (islandSoft) com.antidop.music.ui.theme.SoftLyricFont else androidx.compose.ui.text.font.FontFamily.SansSerif
     val configuration = LocalConfiguration.current
     val cardWidth = (configuration.screenWidthDp.dp * 0.97f).coerceIn(360.dp, 460.dp)
 
@@ -1500,7 +1500,7 @@ internal fun DynamicIslandMediumContent(
                                 fontFamily = islandSans,
                                 fontSize = 15.5.sp,
                                 lineHeight = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Bold,
                                 color = islandFg,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                             ),
@@ -1695,7 +1695,7 @@ internal fun DynamicIslandMediumContent(
                                         fontFamily = islandLyricFont,
                                         fontSize = 16.5.sp,
                                         lineHeight = 20.sp,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        fontWeight = FontWeight.Bold,
                                         shadow = if (!islandSoft) {
                                             Shadow(
                                                 color = visibleAccent.copy(alpha = 0.58f),
@@ -2428,7 +2428,7 @@ fun DynamicIslandSettingsDialog(
                         Text(
                             text = "Pengaturan Dynamic Island",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             color = dlgFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2727,7 +2727,7 @@ fun DynamicIslandSettingsDialog(
                                             style = TextStyle(
                                                 fontSize = 13.5.sp,
                                                 lineHeight = 16.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
+                                                fontWeight = FontWeight.Bold,
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                                             ),
                                             dimAlpha = 0.50f,
@@ -3342,8 +3342,8 @@ private fun IslandLyricsBlock(
 ) {
     val islandSoft = com.antidop.music.ui.theme.LocalIslandSoft.current
     val islandFg = if (islandSoft) com.antidop.music.ui.theme.SoftPalette.Ink else Color.White
-    val islandSans = com.antidop.music.ui.theme.SoftSansFont
-    val islandLyricFont = com.antidop.music.ui.theme.SoftLyricFont
+    val islandSans = if (islandSoft) com.antidop.music.ui.theme.SoftSansFont else androidx.compose.ui.text.font.FontFamily.SansSerif
+    val islandLyricFont = if (islandSoft) com.antidop.music.ui.theme.SoftLyricFont else androidx.compose.ui.text.font.FontFamily.SansSerif
     val activeIdx = lines.activeIndexAt(posMs)
     if (activeIdx < 0) return
 
@@ -3365,7 +3365,7 @@ private fun IslandLyricsBlock(
                 fontFamily = islandLyricFont,
                 fontSize = if (islandSoft) 15.5.sp else 13.5.sp,
                 lineHeight = if (islandSoft) 18.sp else 16.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
             dimAlpha = 0.45f,

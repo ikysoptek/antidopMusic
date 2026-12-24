@@ -13,6 +13,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -269,9 +270,10 @@ fun WeatherCard(modifier: Modifier = Modifier) {
                 ),
                 size = size
             )
-            // Adegan (awan/matahari/bulan) hanya di lahan kosong sebelah KANAN;
-            // teks lokasi/suhu/kondisi di kiri tidak pernah tertutup awan.
-            val focalX = size.width - minOf(74.dp.toPx(), size.width * 0.22f)
+            // Adegan utama (awan/matahari/bulan) di sebelah KIRI seperti
+            // awal; teks lokasi/suhu/kondisi di TENGAH; awan drift
+            // tambahan di KANAN (digambar drawWeatherScene) biar tidak sepi.
+            val focalX = minOf(66.dp.toPx(), size.width * 0.19f)
             val prev = prevKind
             val f = fade.value
             if (prev != null && f < 1f) {
@@ -284,11 +286,12 @@ fun WeatherCard(modifier: Modifier = Modifier) {
             } else {
                 drawWeatherScene(shownKind, t, assets, focalX, w.windKmh, drizzle, hour, w.isDay)
             }
-            // Peredup halus di sisi teks + vignette + kilau atas + garis tepi dalam.
+            // Peredup halus di belakang teks tengah + vignette + kilau.
             drawRect(
-                Brush.horizontalGradient(
-                    listOf(Color.Black.copy(alpha = 0.20f), Color.Transparent),
-                    startX = 0f, endX = size.width * 0.58f
+                Brush.radialGradient(
+                    listOf(Color.Black.copy(alpha = 0.22f), Color.Transparent),
+                    center = Offset(size.width * 0.52f, size.height * 0.5f),
+                    radius = size.width * 0.34f
                 ),
                 size = size
             )
@@ -317,17 +320,22 @@ fun WeatherCard(modifier: Modifier = Modifier) {
         }
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            // Teks di kiri (maks ~54% lebar kartu); kanan lahan adegan cuaca.
-            Column(Modifier.fillMaxWidth(0.54f)) {
+            // Teks di TENGAH kartu, di antara adegan kiri dan awan drift
+            // kanan; rata tengah, tidak tertutup awan utama.
+            Column(
+                Modifier.fillMaxWidth(0.42f),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     w.city, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 Row(verticalAlignment = Alignment.Top) {
-                    Text("${w.tempC.toInt()}", color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("${w.tempC.toInt()}", color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.Bold)
                     Text("°", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                 }
                 Text(
@@ -1395,4 +1403,18 @@ private fun DrawScope.drawWeatherScene(
             )
         }
     }
+    // Awan bergerak tambahan di sebelah KANAN untuk semua kondisi,
+    // biar sisi kanan tidak sepi; lebih kecil + transparan dari awan
+    // utama kiri dan tidak menutupi teks tengah.
+    val rightX = w - minOf(56.dp.toPx(), w * 0.16f)
+    drawCloud(
+        rightX + sin(t * 0.21f + 0.7f) * 7.dp.toPx(),
+        h * 0.34f + sin(t * 0.33f) * 2.dp.toPx(),
+        30.dp.toPx(), 20.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.55f
+    )
+    drawCloud(
+        rightX - 18.dp.toPx() - sin(t * 0.16f + 2.1f) * 6.dp.toPx(),
+        h * 0.72f + sin(t * 0.27f + 1.3f) * 2.dp.toPx(),
+        36.dp.toPx(), 14.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.38f
+    )
 }

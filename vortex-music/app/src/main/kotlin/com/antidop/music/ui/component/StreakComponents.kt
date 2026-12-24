@@ -695,6 +695,7 @@ fun HomeStreakCard(
 @Composable
 fun StreakDetailModalDialog(
     state: StreakState,
+    avatarUri: String? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1075,7 +1076,33 @@ fun StreakDetailModalDialog(
                     }
                 }
 
+                // Hadiah border per milestone streak (katalog yang sama
+                // dengan picker border): 3/7/14/30/100 hari.
                 Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = com.antidop.music.utils.AppLocaleManager.localized(
+                        "Border rewards by streak", "Hadiah border dari streak"
+                    ),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                listOf(3, 7, 14, 30, 100).forEach { days ->
+                    val defs = ProfileBorders.all.filter { it.minStreak == days }
+                    if (defs.isNotEmpty()) {
+                        BorderRewardRow(
+                            defs = defs,
+                            avatarUri = avatarUri,
+                            unlocked = state.currentStreak >= days,
+                            label = "Streak $days hari — Hadiah: Border " +
+                                defs.joinToString(" + ") { it.name },
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -18,12 +18,19 @@ data class AssistantAction(
     val primary: Boolean = false,
 )
 
-/** Satu baris lagu di kartu daftar (mis. lagu teratas). */
+/**
+ * Satu baris lagu di kartu daftar (mis. lagu teratas / pilihan hasil katalog).
+ * Bila [command] terisi, barisnya bisa diketuk dan perintah internal itu
+ * dijalankan mesin lokal (mis. memutar lagu pilihan persis itu); [durationSec]
+ * ditampilkan sebagai m:ss dan disembunyikan bila null/<=0 (tidak diketahui).
+ */
 data class AssistantSongRow(
     val id: String,
     val title: String,
     val artist: String,
-    val count: Int,
+    val count: Int = 0,
+    val durationSec: Int? = null,
+    val command: String? = null,
 )
 
 data class AssistantMessage(
@@ -93,6 +100,12 @@ object AssistantChatStore {
                                 title = so.optString("title"),
                                 artist = so.optString("artist"),
                                 count = so.optInt("count"),
+                                durationSec = if (so.has("durationSec")) {
+                                    so.optInt("durationSec").takeIf { it > 0 }
+                                } else {
+                                    null
+                                },
+                                command = so.optString("command").ifBlank { null },
                             )
                         }
                     } ?: emptyList(),
@@ -145,6 +158,8 @@ object AssistantChatStore {
                                         put("title", s.title)
                                         put("artist", s.artist)
                                         put("count", s.count)
+                                        s.durationSec?.takeIf { it > 0 }?.let { put("durationSec", it) }
+                                        s.command?.let { put("command", it) }
                                     },
                                 )
                             }

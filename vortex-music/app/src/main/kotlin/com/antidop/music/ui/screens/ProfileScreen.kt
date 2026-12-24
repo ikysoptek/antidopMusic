@@ -557,6 +557,8 @@ fun ProfileScreen(
         level = journeyState.levelSpec.level,
         streakDays = effectiveStreakDays,
         isDeveloper = isDeveloperAccount,
+        songsPlayed = journeyState.totalSongsPlayed,
+        listenHours = journeyState.totalHours,
     )
     val levelSpec = journeyState.levelSpec
     val (periodSeconds, periodSongs) = remember(journeyState, selectedPeriod) {
@@ -2002,6 +2004,7 @@ fun ProfileScreen(
     if (showStreakModal) {
         StreakDetailModalDialog(
             state = streakState,
+            avatarUri = displayAvatarUri,
             onDismiss = { showStreakModal = false }
         )
     }
@@ -2020,6 +2023,8 @@ fun ProfileScreen(
             borderSelectedId = effectiveBorder.id,
             borderLevel = journeyState.levelSpec.level,
             borderStreakDays = effectiveStreakDays,
+            borderSongsPlayed = journeyState.totalSongsPlayed,
+            borderListenHours = journeyState.totalHours,
             isDeveloperAccount = isDeveloperAccount,
             onBorderSelect = { borderId ->
                 selectedBorderId = borderId
@@ -2061,6 +2066,8 @@ fun ProfileScreen(
 
     if (showLevelModal) {
         ListenerLevelsModalDialog(
+            avatarUri = displayAvatarUri,
+            isDeveloperAccount = isDeveloperAccount,
             journeyState = journeyState,
             missionState = missionState,
             effectiveStreakDays = effectiveStreakDays,
@@ -2987,6 +2994,8 @@ private fun EditLocalProfileDialog(
     borderSelectedId: String,
     borderLevel: Int,
     borderStreakDays: Int,
+    borderSongsPlayed: Int = 0,
+    borderListenHours: Int = 0,
     isDeveloperAccount: Boolean,
     onBorderSelect: (String) -> Unit,
     onSave: (String, String, String, String, String, Boolean) -> Unit,
@@ -3491,6 +3500,8 @@ private fun EditLocalProfileDialog(
                 level = borderLevel,
                 streakDays = borderStreakDays,
                 isDeveloper = isDeveloperAccount,
+                songsPlayed = borderSongsPlayed,
+                listenHours = borderListenHours,
                 avatarUri = effectivePreviewAvatar,
                 onSelect = onBorderSelect,
                 onBack = { showBorderPage = false }
@@ -3773,6 +3784,8 @@ private fun missionMetricIconRes(metric: DailyMissionMetric): Int = when (metric
 
 @Composable
 private fun ListenerLevelsModalDialog(
+    avatarUri: String?,
+    isDeveloperAccount: Boolean = false,
     journeyState: MusicJourneyState,
     missionState: DailyMissionUiState,
     effectiveStreakDays: Int,
@@ -4155,6 +4168,19 @@ private fun ListenerLevelsModalDialog(
                             )
                         }
 
+                        // Hadiah border level ini (dari katalog yang sama
+                        // dengan picker); level tanpa border tidak tampil.
+                        val levelBorderRewards = com.antidop.music.ui.component.ProfileBorders.all
+                            .filter { it.minLevel == spec.level && it.minStreak == 0 && !it.developerOnly && it.mission == null && it.id != com.antidop.music.ui.component.ProfileBorders.NONE_ID }
+                        if (levelBorderRewards.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            com.antidop.music.ui.component.BorderRewardRow(
+                                defs = levelBorderRewards,
+                                avatarUri = avatarUri,
+                                unlocked = isUnlocked,
+                            )
+                        }
+
                         AnimatedVisibility(visible = isExpanded) {
                             Column(
                                 modifier = Modifier
@@ -4219,6 +4245,39 @@ private fun ListenerLevelsModalDialog(
                         }
                     }
                 }
+
+                // Misi khusus border: progres dari statistik nyata
+                // (total lagu diputar / total jam dengar tercatat).
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = com.antidop.music.utils.AppLocaleManager.localized(
+                        "Border Missions", "Misi Border"
+                    ),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                com.antidop.music.ui.component.ProfileBorders.all
+                    .filter { it.mission != null }
+                    .forEach { def ->
+                        val progress = def.missionProgressLabel(
+                            journeyState.totalSongsPlayed, journeyState.totalHours,
+                        ).orEmpty()
+                        com.antidop.music.ui.component.BorderRewardRow(
+                            defs = listOf(def),
+                            avatarUri = avatarUri,
+                            unlocked = def.isUnlocked(
+                                journeyState.levelSpec.level,
+                                effectiveStreakDays,
+                                isDeveloper = isDeveloperAccount,
+                                songsPlayed = journeyState.totalSongsPlayed,
+                                listenHours = journeyState.totalHours,
+                            ),
+                            label = "Hadiah: Border ${def.name} — $progress",
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
