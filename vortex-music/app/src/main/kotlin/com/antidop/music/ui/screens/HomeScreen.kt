@@ -879,7 +879,10 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp, bottom = 10.dp)
+                                // Label "Rekomendasi YouTube" dihapus (konten
+                                // tetap); tanggal + Beranda turun mengisi
+                                // ruang bekasnya agar tidak menggantung.
+                                .padding(top = 20.dp, bottom = 12.dp)
                                 .animateItem(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -910,17 +913,6 @@ fun HomeScreen(
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Rekomendasi YouTube",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = 23.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
