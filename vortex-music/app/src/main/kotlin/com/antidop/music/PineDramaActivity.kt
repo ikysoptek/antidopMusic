@@ -112,14 +112,6 @@ private data class Episode(
     val locked: Boolean get() = paid && !purchased && !limitedFree && !intro
     val playable: Boolean
         get() = !locked && videoId.isNotEmpty() && videoId.all { it.isDigit() }
-    val badge: String
-        get() = when {
-            locked -> "Terkunci"
-            limitedFree -> "Limited"
-            intro -> "Intro"
-            purchased -> "Terbuka"
-            else -> "Gratis"
-        }
 }
 
 private data class VideoInfo(
@@ -135,6 +127,24 @@ private data class VideoInfo(
     val shares: Long,
     val plays: Long,
 )
+
+/**
+ * Cache info video episode (cover + durasi) per koleksi+videoId, hidup
+ * selama proses aplikasi. Cover episode di-fetch malas per baris grid
+ * yang tampil; kunjungan ulang ke detail yang sama tidak fetch lagi.
+ * Hanya episode tidak terkunci yang pernah masuk sini.
+ */
+private object EpisodeInfoCache {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, VideoInfo>()
+    fun get(collectionId: String, videoId: String): VideoInfo? =
+        map["$collectionId:$videoId"]
+    fun put(collectionId: String, info: VideoInfo) {
+        if (info.id.isNotEmpty()) map["$collectionId:${info.id}"] = info
+    }
+    fun snapshot(collectionId: String): Map<String, VideoInfo> =
+        map.entries.filter { it.key.startsWith("$collectionId:") }
+            .associate { it.key.substringAfter(':') to it.value }
+}
 
 private data class FilterOption(val label: String, val id: String)
 private data class FilterGroup(val title: String, val options: List<FilterOption>)
@@ -1011,7 +1021,7 @@ private fun DramaBadges(drama: Drama, modifier: Modifier = Modifier) {
     ) {
         if (drama.hot) Badge("🔥 HOT", background = HotRed, foreground = Color.White)
         if (drama.isNew) Badge("NEW", background = NewTeal, foreground = Ink)
-        if (drama.limitedFree) Badge("LIMITED FREE")
+        // LIMITED FREE hanya di hero/cover awal, bukan di kartu katalog.
     }
 }
 
@@ -1588,8 +1598,7 @@ private fun HomeScreen(
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
-                "Episode berbayar ditandai 🔒 dan tetap terkunci di sini. " +
-                    "Episode Gratis, Limited, dan Intro bisa langsung diputar.",
+                "Episode berbayar ditandai 🔒 dan tetap terkunci di sini.",
                 Modifier.padding(horizontal = 14.dp),
                 color = Muted,
                 fontSize = 11.sp,
@@ -1770,8 +1779,38 @@ private fun DetailScreen(
     var episodesError by remember(drama.id) { mutableStateOf("") }
     var episodesKey by remember(drama.id) { mutableIntStateOf(0) }
     var related by remember(drama.id) { mutableStateOf<List<Drama>>(emptyList()) }
-    var infos by remember(drama.id) { mutableStateOf<Map<String, VideoInfo>>(emptyMap()) }
+    var infos by remember(drama.id) {
+        mutableStateOf(EpisodeInfoCache.snapshot(drama.id))
+    }
     var notice by remember(drama.id) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    // ID yang sudah diminta covernya (berhasil/gagal) agar tidak fetch berulang.
+    val coverRequested = remember(drama.id) { mutableSetOf<String>() }
+
+    /**
+     * Ambil cover+durasi untuk episode yang barisnya sedang tampil saja
+     * (maks satu chunk 5 ID per baris). Episode terkunci TIDAK pernah
+     * dikirim ke video_by_ids. Gagal = diam, kartu pakai cover koleksi.
+     */
+    fun ensureEpisodeCovers(row: List<Episode>) {
+        val ids = row.filter { it.playable }
+            .map { it.videoId }
+            .filter { it !in infos && coverRequested.add(it) }
+        if (ids.isEmpty()) return
+        scope.launch {
+            val fetched = attempt { fetchVideoInfos(ids) }.orEmpty()
+            if (fetched.isEmpty()) return@launch
+            val byId = fetched.filter { it.id.isNotEmpty() }.associateBy { it.id }
+            val merged = if (ids.any { it in byId }) {
+                byId
+            } else {
+                // Respons tanpa ID yang cocok: pasangkan berurutan.
+                ids.zip(fetched).toMap()
+            }
+            merged.values.forEach { EpisodeInfoCache.put(drama.id, it) }
+            infos = infos + merged
+        }
+    }
 
     LaunchedEffect(drama.id, episodesKey) {
         episodesLoading = true
@@ -1790,25 +1829,15 @@ private fun DetailScreen(
     LaunchedEffect(drama.id) {
         related = attempt { fetchRelated(drama.id) }.orEmpty()
     }
-    // Sampul, durasi, dan info kreator hanya dari episode TIDAK terkunci.
-    // ID episode berbayar tidak pernah dikirim ke video_by_ids.
+    // Chunk pertama saja di awal (info kreator + cover baris pertama);
+    // baris berikutnya di-fetch malas saat tampil di layar. ID episode
+    // berbayar tidak pernah dikirim ke video_by_ids.
     LaunchedEffect(episodes) {
-        val playableIds = episodes.filter { it.playable }.map { it.videoId }.take(20)
-        if (playableIds.isEmpty()) return@LaunchedEffect
-        val fetched = attempt { fetchVideoInfos(playableIds) }.orEmpty()
-        if (fetched.isNotEmpty()) {
-            val byId = fetched.filter { it.id.isNotEmpty() }.associateBy { it.id }
-            infos = if (playableIds.any { it in byId }) {
-                byId
-            } else {
-                playableIds.zip(fetched).toMap()
-            }
-        }
+        ensureEpisodeCovers(episodes.filter { it.playable }.take(5))
     }
 
     val playableCount = episodes.count { it.playable }
     val lockedCount = episodes.count { it.locked }
-    val limitedCount = episodes.count { !it.locked && it.limitedFree }
     val firstPlayable = episodes.firstOrNull { it.playable }
     val creator = firstPlayable?.let { infos[it.videoId] } ?: infos.values.firstOrNull()
     val description = drama.description.ifEmpty { creator?.description.orEmpty() }
@@ -1949,18 +1978,10 @@ private fun DetailScreen(
                     ) { episodesKey++ }
                     else -> {
                         Text(
-                            "${episodes.size} episode · $playableCount bisa diputar" +
-                                (if (limitedCount > 0) " · $limitedCount limited" else "") +
+                            "${episodes.size} episode" +
                                 (if (lockedCount > 0) " · $lockedCount terkunci 🔒" else ""),
                             color = Muted,
                             fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Badge Gratis / Limited / Intro = bisa diputar. " +
-                                "🔒 Terkunci = episode berbayar.",
-                            color = Muted,
-                            fontSize = 11.sp,
                         )
                     }
                 }
@@ -1971,7 +1992,7 @@ private fun DetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            "▶  PUTAR EPISODE ${firstPlayable.number} (${firstPlayable.badge.uppercase()})",
+                            "▶  PUTAR EPISODE ${firstPlayable.number}",
                             color = Ink,
                             fontWeight = FontWeight.Bold,
                         )
@@ -1994,6 +2015,10 @@ private fun DetailScreen(
 
         if (episodes.isNotEmpty()) {
             items(episodes.chunked(5), key = { row -> row.first().number }) { row ->
+                // Baris ini tampil: ambil cover asli episodenya (chunk 5).
+                LaunchedEffect(row.first().number, episodes.size) {
+                    ensureEpisodeCovers(row)
+                }
                 Row(
                     Modifier.padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2002,6 +2027,7 @@ private fun DetailScreen(
                         EpisodeCell(
                             episode = episode,
                             info = infos[episode.videoId],
+                            fallbackCover = drama.cover,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 when {
@@ -2030,75 +2056,113 @@ private fun DetailScreen(
 private fun EpisodeCell(
     episode: Episode,
     info: VideoInfo?,
+    fallbackCover: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val cover = episode.cover.ifEmpty { info?.cover.orEmpty() }
+    // Cover asli episode dari video_by_ids; selama belum datang atau
+    // gagal dimuat, cover koleksi jadi latar (crop digeser per nomor
+    // agar tiap kartu tidak identik) — tidak pernah kartu hitam kosong.
+    val episodeCover = info?.cover.orEmpty().ifEmpty { episode.cover }
+    val shape = RoundedCornerShape(10.dp)
     Box(
-        modifier.aspectRatio(0.78f).clip(RoundedCornerShape(8.dp))
-            .background(Panel)
-            .border(
-                1.dp,
-                if (episode.locked) PanelLine else Gold.copy(alpha = 0.75f),
-                RoundedCornerShape(8.dp),
+        modifier.aspectRatio(0.72f).clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF232733), Color(0xFF12141B)),
+                ),
             )
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
             .clickable { onClick() },
     ) {
-        if (cover.isNotEmpty() && !episode.locked) {
+        // Angka besar samar sebagai latar terakhir bila tidak ada cover sama sekali.
+        Text(
+            "${episode.number}",
+            Modifier.align(Alignment.Center),
+            color = Gold.copy(alpha = 0.35f),
+            fontSize = 34.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Bold,
+        )
+        if (fallbackCover.isNotEmpty()) {
             AsyncImage(
-                model = cover,
+                model = fallbackCover,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = BiasAlignment(
+                    horizontalBias = ((episode.number % 5) - 2) * 0.35f,
+                    verticalBias = ((episode.number % 3) - 1) * 0.3f,
+                ),
+            )
+        }
+        if (episodeCover.isNotEmpty() && !episode.locked) {
+            AsyncImage(
+                model = episodeCover,
                 contentDescription = "Episode ${episode.number}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)),
-                    ),
-                ),
-            )
         }
+        // Gradasi bawah agar nomor/durasi terbaca di cover apa pun.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.45f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.82f),
+                ),
+            ),
+        )
         if (episode.locked) {
-            Column(
-                Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+            Box(
+                Modifier.align(Alignment.Center).size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Text("🔒", fontSize = 18.sp)
+                Text("🔒", fontSize = 15.sp)
+            }
+            Text(
+                "${episode.number}",
+                Modifier.align(Alignment.BottomStart).padding(7.dp),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            Row(
+                Modifier.align(Alignment.BottomStart).padding(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(20.dp).clip(CircleShape)
+                        .background(Gold),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("▶", color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(5.dp))
                 Text(
                     "${episode.number}",
-                    color = Muted,
+                    color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
-        } else {
-            Text(
-                "▶ ${episode.number}",
-                Modifier.align(Alignment.BottomStart).padding(6.dp),
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-            )
             if (info != null && info.durationMs > 0) {
                 Text(
                     fmtTime(info.durationMs),
-                    Modifier.align(Alignment.BottomEnd).padding(6.dp),
-                    color = Color.LightGray,
+                    Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    color = Color.White,
                     fontSize = 9.sp,
                 )
             }
         }
-        Badge(
-            episode.badge,
-            Modifier.align(Alignment.TopStart).padding(4.dp),
-            background = when {
-                episode.locked -> PanelLine
-                episode.limitedFree -> Gold
-                else -> NewTeal
-            },
-            foreground = if (episode.locked) Muted else Ink,
-        )
     }
 }
 
@@ -2502,7 +2566,7 @@ private fun PlayerScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "Episode ${current.number} · ${current.badge}",
+                                "Episode ${current.number}",
                                 color = Gold,
                                 fontSize = 11.sp,
                             )
@@ -2683,7 +2747,7 @@ private fun PlayerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "Episode ${current.number} · ${current.badge}" +
+                    "Episode ${current.number}" +
                         (info?.takeIf { it.durationMs > 0 }
                             ?.let { " · ${fmtTime(it.durationMs)}" } ?: ""),
                     color = Gold,

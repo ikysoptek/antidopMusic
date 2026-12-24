@@ -1140,6 +1140,7 @@ private fun MeloloPlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context as? Activity }
     var fullscreen by remember { mutableStateOf(false) }
+    com.antidop.music.ui.mode.HideModeAccessWhileFullscreen(fullscreen)
     val controlsVisibleState = remember { mutableStateOf(true) }
     val playerViewState = remember { mutableStateOf<PlayerView?>(null) }
 

@@ -43,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -152,12 +153,32 @@ private fun openMode(context: Context, targetId: String) {
  * Pill ramping di tepi kiri tengah (bisa digeser naik/turun), tidak menimpa
  * bottom bar. Ketuk untuk membuka picker semua mode yang bisa di-scroll.
  */
+/**
+ * Hitungan player streaming yang sedang fullscreen. Selama > 0 pill
+ * pemilih mode disembunyikan agar tidak menimpa video; muncul lagi
+ * begitu fullscreen keluar / player ditutup.
+ */
+private object ModeAccessSuppression {
+    var count by mutableStateOf(0)
+}
+
+/** Panggil dari player streaming dengan state fullscreen-nya. */
+@Composable
+fun HideModeAccessWhileFullscreen(fullscreen: Boolean) {
+    DisposableEffect(fullscreen) {
+        if (fullscreen) ModeAccessSuppression.count++
+        onDispose { if (fullscreen) ModeAccessSuppression.count-- }
+    }
+}
+
 @Composable
 fun PersistentModeAccess(current: String) {
     val context = LocalContext.current
     val currentId = normalizeMode(current)
     var showPicker by remember { mutableStateOf(false) }
     var offsetY by remember { mutableFloatStateOf(0f) }
+
+    if (ModeAccessSuppression.count > 0) return
 
     Box(
         // Strip kiri saja (bukan selayar penuh) agar tidak menutupi tab/konten di bawahnya.

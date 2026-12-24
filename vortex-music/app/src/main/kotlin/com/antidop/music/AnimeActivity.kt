@@ -93,6 +93,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.antidop.music.anime.SokujaClient
+import com.antidop.music.ui.mode.HideModeAccessWhileFullscreen
 import com.antidop.music.ui.mode.PersistentModeAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -667,6 +668,7 @@ private fun PlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context as? Activity }
     var fullscreen by remember { mutableStateOf(false) }
+    HideModeAccessWhileFullscreen(fullscreen)
     val controlsVisibleState = remember { mutableStateOf(true) }
     val playerViewState = remember { mutableStateOf<PlayerView?>(null) }
     val scrollState = rememberScrollState()
