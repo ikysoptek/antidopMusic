@@ -888,4 +888,3 @@ object TemplateViralScraper {
     }
 }
 
-private typealias BigInteger = java.math.BigInteger
