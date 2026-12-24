@@ -89,13 +89,6 @@ data class PinpointData(
 
 data class GeoResult(val name: String, val fullAddress: String, val lat: Double, val lon: Double)
 
-/**
- * Presipitasi titik di pin dari endpoint radar_prec. [label] adalah teks
- * rank/code/text dari respons apa adanya (mis. "Gerimis"), null bila
- * respons tidak memberi label teks — label tidak pernah dikarang.
- */
-data class PrecipPoint(val mm: Double, val label: String?)
-
 class GridPointData(
     val tempC: FloatArray,
     val weatherCode: IntArray,
@@ -165,17 +158,9 @@ object WmClient {
         else -> null
     }
 
-    /**
-     * Zoom tile overlay maksimum yang diambil dari server per layer.
-     * Terverifikasi dari VM 2026-12-24: radar menjawab HTTP 400 di atas
-     * z10. Satelit berhenti di z7 (max_zoom katalog = 7, z10 HTTP 404).
-     * Petir (vektor) berisi data z3..z7, z8 ke atas HTTP 204 kosong.
-     * Peringatan (vektor poligon) berisi data z2..z7, z8 ke atas 204.
-     * Kamera boleh zoom sampai z14; tile native terakhir diperbesar
-     * mulus (overzoom), titik/poligon vektor tetap persis posisinya.
-     */
+    /** Zoom tile overlay maksimum yang terverifikasi hidup per layer. */
     fun overlayMaxZoom(layer: WmLayer): Int = when (layer) {
-        WmLayer.SATELIT, WmLayer.PETIR, WmLayer.PERINGATAN -> 7
+        WmLayer.SATELIT -> 7
         else -> 10
     }
 
@@ -199,17 +184,7 @@ object WmClient {
                 )
             )
         }
-        val sorted = frames.sortedBy { it.timeSec }
-        if (layer == WmLayer.RADAR) {
-            // Timeline radar referensi: -1 jam .. prakiraan (+6 jam di
-            // referensi; frame prakiraan jauhnya premium dan tetap
-            // dieksklusi, jadi ujung kanan mengikuti frame non-premium
-            // terakhir yang benar-benar ada, terverifikasi sekitar +3 jam).
-            val nowSec = System.currentTimeMillis() / 1000L
-            val windowed = sorted.filter { it.timeSec >= nowSec - 70L * 60L }
-            if (windowed.isNotEmpty()) return@withContext windowed
-        }
-        sorted
+        frames.sortedBy { it.timeSec }
     }
 
     suspend fun loadQuakes(): List<QuakePoint> = withContext(Dispatchers.IO) {
@@ -260,66 +235,6 @@ object WmClient {
         }
         out
     }
-
-    /**
-     * Presipitasi titik untuk popup di pin layer Radar Hujan.
-     * Endpoint: aplapi.weathernews.jp/lba/wxdata/radar_prec dengan
-     * ver=70504 dan UA okhttp (sama seperti request lain di sini).
-     * Terverifikasi dari VM 2026-12-24 endpoint ini menjawab
-     * HTTP 400 {"auth":"NG","reason":1,"prec_list":[]} dari jaringan VM;
-     * dalam keadaan gagal seperti itu fungsi mengembalikan null dan
-     * popup TIDAK ditampilkan (tidak ada angka palsu). Bila respons
-     * sah, nilai diambil dari entri pertama prec_list yang punya angka
-     * presipitasi, label dari field text/label/rank teks apa adanya.
-     */
-    suspend fun loadPrecipPoint(lat: Double, lon: Double): PrecipPoint? =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val url = "https://aplapi.weathernews.jp/lba/wxdata/radar_prec/" +
-                    "?ver=70504&lat=$lat&lon=$lon"
-                val root = JSONObject(getText(url))
-                if (root.optString("auth").equals("NG", ignoreCase = true)) {
-                    return@runCatching null
-                }
-                val list = root.optJSONArray("prec_list") ?: return@runCatching null
-                val valueKeys = listOf(
-                    "prec", "value", "precipitation", "amount", "mm", "rain", "intensity",
-                )
-                val labelKeys = listOf("text", "label", "name", "rank_text", "rank")
-                for (i in 0 until list.length()) {
-                    val item = list.optJSONObject(i) ?: continue
-                    var mm: Double? = null
-                    for (key in valueKeys) {
-                        if (!item.has(key) || item.isNull(key)) continue
-                        val raw = item.opt(key)
-                        mm = when (raw) {
-                            is Number -> raw.toDouble()
-                            is String -> raw.replace(',', '.').toDoubleOrNull()
-                            else -> null
-                        }
-                        if (mm != null) break
-                    }
-                    val value = mm ?: continue
-                    if (value.isNaN() || value < 0.0) continue
-                    var label: String? = null
-                    for (key in labelKeys) {
-                        val raw = item.opt(key) as? String ?: continue
-                        val text = raw.trim()
-                        // Label murni angka (kode/rank numerik) tidak
-                        // diterjemahkan sendiri; tampilkan angka mm saja.
-                        if (text.isNotEmpty() && text.toDoubleOrNull() == null) {
-                            label = text
-                            break
-                        }
-                    }
-                    return@runCatching PrecipPoint(mm = value, label = label)
-                }
-                null
-            }.getOrElse { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                null
-            }
-        }
 
     // Nilai -999 pada pinpoint berarti data tidak ada.
     private fun clean(value: Double): Double? =
@@ -418,9 +333,6 @@ object WmClient {
         lonRight: Double,
         cols: Int,
         rows: Int,
-        hourlyVars: String =
-            "temperature_2m,precipitation_probability,precipitation," +
-                "weather_code,wind_speed_10m,wind_direction_10m",
     ): GridData = withContext(Dispatchers.IO) {
         val dLat = (latTop - latBottom) / rows
         val dLon = (lonRight - lonLeft) / cols
@@ -437,12 +349,10 @@ object WmClient {
         }
         fun fmt(values: List<Double>): String =
             values.joinToString(",") { String.format(Locale.US, "%.4f", it) }
-        // forecast_days=4 cukup untuk timeline Sekarang..+72 jam dan
-        // variabel dibatasi per layer agar grid rapat (16x12) tetap ringan.
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=${fmt(lats)}&longitude=${fmt(lons)}" +
-            "&hourly=$hourlyVars" +
-            "&forecast_days=4&timezone=UTC"
+            "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m" +
+            "&forecast_days=5&timezone=UTC"
         val body = getText(url).trim()
         val locations: JSONArray = if (body.startsWith("[")) JSONArray(body)
         else JSONArray().put(JSONObject(body))

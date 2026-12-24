@@ -178,7 +178,7 @@ enum class BuiltInFontOption(
     val displayNameId: String,
     val displayNameEn: String,
 ) {
-    DEFAULT("DEFAULT", "Bawaan Sistem", "System Default"),
+    DEFAULT("DEFAULT", "Outfit (Font Profil, Bawaan)", "Outfit (Profile Font, Default)"),
     OUTFIT("OUTFIT", "Outfit (Bawaan)", "Outfit (Built-in)"),
     MANROPE("MANROPE", "Manrope (Bawaan)", "Manrope (Built-in)"),
     SPACE_GROTESK("SPACE_GROTESK", "Space Grotesk (Bawaan)", "Space Grotesk (Built-in)"),

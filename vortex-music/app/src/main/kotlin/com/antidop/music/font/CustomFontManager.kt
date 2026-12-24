@@ -23,6 +23,7 @@ import com.antidop.music.constants.SelectedFontKey
 import com.antidop.music.constants.UiFontIdKey
 import com.antidop.music.ui.theme.Manrope
 import com.antidop.music.ui.theme.Outfit
+import com.antidop.music.ui.theme.ProfileFont
 import com.antidop.music.ui.theme.SpaceGrotesk
 import com.antidop.music.utils.AppLocaleManager
 import com.antidop.music.utils.dataStore
@@ -48,8 +49,8 @@ import java.util.UUID
 
 data class ResolvedRoleFont(
     val selectedId: String = BuiltInFontOption.DEFAULT.prefValue,
-    val displayName: String = "Bawaan Sistem",
-    val fontFamily: FontFamily = FontFamily.Default,
+    val displayName: String = "Outfit (Font Profil)",
+    val fontFamily: FontFamily = ProfileFont,
     val regularTypeface: Typeface = Typeface.DEFAULT,
     val mediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL),
     val boldTypeface: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD),
@@ -261,7 +262,8 @@ object CustomFontManager {
             BuiltInFontOption.DEFAULT -> ResolvedRoleFont(
                 selectedId = option.prefValue,
                 displayName = label,
-                fontFamily = FontFamily.Default,
+                // Bawaan aplikasi = font smooth Profil (Outfit) di semua layar.
+                fontFamily = ProfileFont,
                 regularTypeface = Typeface.DEFAULT,
                 mediumTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL),
                 boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD),
