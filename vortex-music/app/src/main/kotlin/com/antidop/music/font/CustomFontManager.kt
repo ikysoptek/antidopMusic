@@ -177,13 +177,17 @@ object CustomFontManager {
 
                 RoleIdsSnapshot(uiId, displayId, lyricsId, exporterId, installed)
             }.collect { snap ->
-                val state = ResolvedFontsState(
-                    ui = resolveRole(appContext, FontRole.APP_UI, snap.uiId, snap.installed),
-                    display = resolveRole(appContext, FontRole.DISPLAY, snap.displayId, snap.installed),
-                    lyrics = resolveRole(appContext, FontRole.LYRICS, snap.lyricsId, snap.installed),
-                    exporter = resolveRole(appContext, FontRole.EXPORTER, snap.exporterId, snap.installed),
-                    isReady = true,
-                )
+                // Resolusi font tidak boleh menjatuhkan proses: kegagalan
+                // apa pun jatuh ke font bawaan sistem.
+                val state = runCatching {
+                    ResolvedFontsState(
+                        ui = resolveRole(appContext, FontRole.APP_UI, snap.uiId, snap.installed),
+                        display = resolveRole(appContext, FontRole.DISPLAY, snap.displayId, snap.installed),
+                        lyrics = resolveRole(appContext, FontRole.LYRICS, snap.lyricsId, snap.installed),
+                        exporter = resolveRole(appContext, FontRole.EXPORTER, snap.exporterId, snap.installed),
+                        isReady = true,
+                    )
+                }.getOrElse { ResolvedFontsState(isReady = true) }
                 _resolvedFontsFlow.value = state
             }
         }

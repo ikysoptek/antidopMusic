@@ -65,7 +65,15 @@ object GlassSubjectCutout {
             var modelNotReady = false
 
             val subject = try {
-                subjectCutout(input)
+                // Subject Segmentation hidup di Play services (dynamite
+                // module). Bila Play services tidak tersedia/terlalu lama,
+                // jangan sentuh sama sekali: langsung cadangan selfie.
+                val playReady = runCatching {
+                    com.google.android.gms.common.GoogleApiAvailability.getInstance()
+                        .isGooglePlayServicesAvailable(context) ==
+                        com.google.android.gms.common.ConnectionResult.SUCCESS
+                }.getOrDefault(false)
+                if (playReady) subjectCutout(input) else null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

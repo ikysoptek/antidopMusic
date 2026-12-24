@@ -238,7 +238,13 @@ fun BottomSheetPlayer(
     val bottomSheetPageState = LocalBottomSheetPageState.current
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    GlassCardHost()
+    // Host Kartu Kaca (sheet Tampilan pemutar + efek kedalaman ML Kit)
+    // TIDAK di-compose saat startup/miniplayer: fitur opsional ini baru
+    // disentuh saat pemutar dibuka penuh atau sheet/dialognya aktif,
+    // supaya kegagalan ML Kit tidak pernah menjatuhkan launch aplikasi.
+    if (state.isExpanded || GlassCardMode.open || GlassCardMode.choosing) {
+        GlassCardHost()
+    }
 
     val useNewPlayerDesign by rememberPreference(UseNewPlayerDesignKey, true)
     val hidePlayerThumbnail by rememberPreference(HidePlayerThumbnailKey, false)

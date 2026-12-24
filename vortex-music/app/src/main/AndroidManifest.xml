@@ -66,11 +66,11 @@
             android:name="org.apache.http.legacy"
             android:required="false" />
 
-        <!-- Model ML Kit Subject Segmentation (efek kedalaman Kartu Kaca)
-             diunduh Play services saat instal; tidak dibundel di APK. -->
-        <meta-data
-            android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="subject_segment" />
+        <!-- SENGAJA tanpa meta-data com.google.mlkit.vision.DEPENDENCIES:
+             model Subject Segmentation tidak diminta saat instal/startup.
+             Efek kedalaman opsional; model diunduh Play services saat
+             fitur pertama dipakai, dan kegagalannya dilaporkan jujur di
+             sheet (cadangan Selfie Segmentation yang dibundel). -->
 
         <activity
             android:name=".ui.screens.CrashActivity"

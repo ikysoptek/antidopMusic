@@ -145,10 +145,14 @@
 -keep class com.antidop.music.db.dao.** { *; }
 -keep class com.antidop.music.db.MusicDatabase { *; }
 
-# ML Kit Selfie Segmentation
+# ML Kit Selfie + Subject Segmentation (registrar ditemukan lewat
+# ComponentDiscoveryService meta-data; nama kelasnya tidak boleh berubah)
 -keep class com.google.mlkit.vision.segmentation.selfie.** { *; }
 -keep class com.google.mlkit.vision.segmentation.** { *; }
+-keep class com.google.mlkit.common.internal.** { *; }
+-keep class com.google.firebase.components.** { *; }
 -dontwarn com.google.mlkit.**
+-dontwarn com.google.firebase.components.**
 
 # WorkManager workers (reflected by WorkerFactory across R8 repackaging)
 -keep class * extends androidx.work.ListenableWorker {

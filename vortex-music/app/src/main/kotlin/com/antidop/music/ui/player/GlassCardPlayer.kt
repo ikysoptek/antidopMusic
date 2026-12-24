@@ -1673,11 +1673,24 @@ fun GlassCardHost() {
     // sheet maupun pemutar), hasil di-cache per foto oleh
     // GlassSubjectCutout. "Lewati" membatalkan job ini. Gagal/tanpa
     // subjek tidak dicoba ulang otomatis untuk foto yang sama.
-    LaunchedEffect(GlassCardMode.customBg, GlassCardMode.photoBg, GlassCardMode.depth) {
+    LaunchedEffect(
+        GlassCardMode.customBg,
+        GlassCardMode.photoBg,
+        GlassCardMode.depth,
+        GlassCardMode.open,
+        GlassCardMode.choosing,
+    ) {
         val src = GlassCardMode.customBg
+        // ML Kit hanya disentuh saat pengguna benar-benar membuka mode
+        // Kaca / sheet Tampilan pemutar — tidak pernah saat startup.
+        if (!GlassCardMode.open && !GlassCardMode.choosing) {
+            return@LaunchedEffect
+        }
         if (!GlassCardMode.depth || !GlassCardMode.photoBg || src == null) {
             return@LaunchedEffect
         }
+        // Beri UI kesempatan tampil dulu sebelum kerja berat ML Kit.
+        delay(500)
         if (GlassCardMode.cutoutFor == src && GlassCardMode.cutout != null) {
             GlassCardMode.depthState = GlassDepthState.Done
             return@LaunchedEffect
