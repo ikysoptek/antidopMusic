@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Lyrics
@@ -1088,6 +1089,15 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             )
                         )
                     }
+                    // Batalkan foto custom sekali ketuk, tanpa dialog:
+                    // hanya muncul saat foto custom aktif (Kaca dan
+                    // Klasik berbagi baris ini), hilang lagi setelah
+                    // reset. Jalur reset yang sama dengan sheet.
+                    if (usePhoto) {
+                        GlassPill("Hapus foto", icon = Icons.Rounded.Delete) {
+                            resetCustomPhoto(context)
+                        }
+                    }
                     GlassPill(if (effectiveMotion) "Gerak 3D: nyala" else "Gerak 3D: mati") {
                         GlassCardMode.motion = !motion
                         prefs.edit().putBoolean("motion", GlassCardMode.motion).apply()
@@ -1514,17 +1524,32 @@ private fun boxBlurPass(src: IntArray, w: Int, h: Int, radius: Int, horizontal: 
 }
 
 @Composable
-private fun GlassPill(label: String, onClick: () -> Unit) {
-    Text(
-        label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
-        letterSpacing = (-0.2).sp, maxLines = 1,
-        modifier = Modifier.height(40.dp).clip(RoundedCornerShape(50))
+private fun GlassPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.height(40.dp).clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = 0.22f))
             .border(1.dp, Color.White.copy(alpha = 0.38f), RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp)
-            .wrapContentHeight(Alignment.CenterVertically),
-    )
+            .padding(horizontal = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                icon, contentDescription = null, tint = Color.White,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        Text(
+            label, color = Color.White, fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.2).sp, maxLines = 1,
+        )
+    }
 }
 
 @Composable
@@ -1582,6 +1607,44 @@ object GlassCardMode {
     var depthJob: Job? = null
 }
 
+/**
+ * Satu-satunya jalur reset foto custom, dipakai tombol "Hapus foto"
+ * baris bawah pemutar (Kaca dan Klasik), tombol "Hapus foto" sheet
+ * Tampilan pemutar, dan pilihan Latar kartu "Sampul" di sheet yang
+ * sama, supaya ketiganya selalu sinkron: latar balik sampul (Kaca:
+ * cover kotak tengah lagi, subjek cutout hilang; Klasik: latar
+ * sampul), preferensi foto dibersihkan, cache cutout foto itu
+ * dihapus, mode latar kembali Sampul. Tanpa dialog konfirmasi;
+ * toast hanya bila memang ada foto yang dihapus (ketuk Sampul saat
+ * sudah Sampul tidak memunculkan toast). clearCache hanya menghapus
+ * file PNG cache, tidak menyentuh ML Kit.
+ */
+private fun resetCustomPhoto(context: Context) {
+    val hadPhoto = GlassCardMode.customBg != null
+    (GlassCardMode.customBg ?: GlassCardMode.cutoutFor)?.let { photo ->
+        GlassSubjectCutout.clearCache(context, photo)
+    }
+    // Pemisahan orang yang masih jalan untuk foto ini dibatalkan
+    // supaya hasilnya tidak menulis cache/state setelah reset.
+    GlassCardMode.depthJob?.cancel()
+    GlassCardMode.depthJob = null
+    GlassCardMode.customBg = null
+    GlassCardMode.photoBg = false
+    GlassCardMode.cutout = null
+    GlassCardMode.cutoutFor = null
+    GlassCardMode.depthFailedFor = null
+    GlassCardMode.depthSkippedFor = null
+    GlassCardMode.depthState = GlassDepthState.Idle
+    context.getSharedPreferences("glass_card_player", Context.MODE_PRIVATE)
+        .edit().remove("bg").putBoolean("photo_bg", false).apply()
+    if (hadPhoto) {
+        android.widget.Toast.makeText(
+            context, "Foto dihapus, balik ke sampul",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+}
+
 /** Target + posisi tilt saat ini; ditulis sensor/frame loop, dibaca saat draw. */
 private class TiltState {
     var running = false
@@ -1633,15 +1696,7 @@ fun GlassCardHost() {
         prefs.edit().putString("bg", uri.toString()).putBoolean("photo_bg", true).apply()
     }
     fun onRemovePhoto() {
-        GlassCardMode.customBg?.let { GlassSubjectCutout.clearCache(context, it) }
-        GlassCardMode.customBg = null
-        GlassCardMode.photoBg = false
-        GlassCardMode.cutout = null
-        GlassCardMode.cutoutFor = null
-        GlassCardMode.depthFailedFor = null
-        GlassCardMode.depthSkippedFor = null
-        GlassCardMode.depthState = GlassDepthState.Idle
-        prefs.edit().remove("bg").putBoolean("photo_bg", false).apply()
+        resetCustomPhoto(context)
     }
     val sheetPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -1746,8 +1801,15 @@ fun GlassCardHost() {
             onPlayerBackground = { playerBackground = it },
             onPickPhoto = { launchPicker() },
             onPhotoBgChange = { photo ->
-                GlassCardMode.photoBg = photo
-                prefs.edit().putBoolean("photo_bg", photo).apply()
+                if (photo) {
+                    GlassCardMode.photoBg = true
+                    prefs.edit().putBoolean("photo_bg", true).apply()
+                } else {
+                    // Latar kartu "Sampul" = reset penuh yang sama
+                    // persis dengan tombol Hapus foto, bukan sekadar
+                    // mematikan photoBg sambil menyimpan fotonya.
+                    resetCustomPhoto(context)
+                }
             },
             onRemovePhoto = { onRemovePhoto() },
             onDepthChange = { value ->
