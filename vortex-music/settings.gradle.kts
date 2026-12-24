@@ -36,3 +36,18 @@ include(":rush")
 include(":paxsenix")
 include(":musixmatch")
 
+// Diagnostik CI sementara: annotation penyebab kegagalan build.
+gradle.buildFinished {
+    var cause: Throwable? = failure
+    var depth = 0
+    while (cause != null && depth < 14) {
+        val msg = (cause.message ?: cause.javaClass.name).replace("\n", " | ")
+        println("::error::DIAG [" + cause.javaClass.simpleName + "] " + msg.take(900))
+        cause.suppressed.forEach { sup ->
+            val sm = (sup.message ?: sup.javaClass.name).replace("\n", " | ")
+            println("::error::DIAG-SUP [" + sup.javaClass.simpleName + "] " + sm.take(900))
+        }
+        cause = cause.cause
+        depth++
+    }
+}
