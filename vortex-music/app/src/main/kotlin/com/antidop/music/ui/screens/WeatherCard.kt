@@ -16,12 +16,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -271,7 +269,9 @@ fun WeatherCard(modifier: Modifier = Modifier) {
                 ),
                 size = size
             )
-            val focalX = minOf(82.dp.toPx(), size.width * 0.30f)
+            // Adegan (awan/matahari/bulan) hanya di lahan kosong sebelah KANAN;
+            // teks lokasi/suhu/kondisi di kiri tidak pernah tertutup awan.
+            val focalX = size.width - minOf(74.dp.toPx(), size.width * 0.22f)
             val prev = prevKind
             val f = fade.value
             if (prev != null && f < 1f) {
@@ -287,15 +287,15 @@ fun WeatherCard(modifier: Modifier = Modifier) {
             // Peredup halus di sisi teks + vignette + kilau atas + garis tepi dalam.
             drawRect(
                 Brush.horizontalGradient(
-                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
-                    startX = size.width * 0.38f, endX = size.width
+                    listOf(Color.Black.copy(alpha = 0.20f), Color.Transparent),
+                    startX = 0f, endX = size.width * 0.58f
                 ),
                 size = size
             )
             drawRect(
                 Brush.radialGradient(
-                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.20f)),
-                    center = Offset(size.width * 0.42f, size.height * 0.42f),
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                    center = Offset(size.width * 0.72f, size.height * 0.42f),
                     radius = size.width * 0.78f
                 ),
                 size = size
@@ -316,18 +316,24 @@ fun WeatherCard(modifier: Modifier = Modifier) {
             )
         }
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Ruang adegan cuaca (lebar sama seperti ikon lama, posisi teks tidak bergeser).
-            Spacer(Modifier.width(142.dp))
-            Column(Modifier.weight(1f)) {
-                Text(w.city, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            // Teks di kiri (maks ~54% lebar kartu); kanan lahan adegan cuaca.
+            Column(Modifier.fillMaxWidth(0.54f)) {
+                Text(
+                    w.city, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
                 Row(verticalAlignment = Alignment.Top) {
                     Text("${w.tempC.toInt()}", color = Color.White, fontSize = 54.sp, fontWeight = FontWeight.ExtraBold)
                     Text("°", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                 }
-                Text(w.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    w.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -720,18 +726,17 @@ private fun DrawScope.drawCloud(
     }
 }
 
-/** Awan atmosfer jauh yang melintas pelan se-kartu (parallax latar). */
+/** Awan atmosfer jauh: melayang kecil hanya di zona adegan kanan (centerX),
+ * tidak melintas menutup teks di kiri. */
 private fun DrawScope.drawAmbientClouds(
     t: Float, assets: WeatherSceneAssets, palette: CloudPalette,
-    alpha: Float, speedDp: Float
+    alpha: Float, speedDp: Float, centerX: Float
 ) {
-    val w = size.width
     val h = size.height
     for (i in 0..1) {
-        val scaleX = (86f + i * 34f).dp.toPx()
-        val total = w + scaleX * 2.4f
-        val dir = if (i == 0) 1f else -1f
-        val x = wrap(i * total * 0.55f + dir * t * speedDp.dp.toPx() * (1f - i * 0.35f), total) - scaleX * 1.2f
+        val scaleX = (40f + i * 12f).dp.toPx()
+        val drift = sin(t * 0.045f * speedDp * (1f - i * 0.35f) + i * 2.4f) * (10f + i * 4f).dp.toPx()
+        val x = centerX + (if (i == 0) -10f else 12f).dp.toPx() + drift
         val y = h * (0.16f + i * 0.30f) + sin(t * 0.22f + i * 2.1f) * 3.dp.toPx()
         drawCloud(x, y, scaleX, scaleX * 0.52f, assets.cloudPaths[(i + 1) % 3], assets, palette, alpha = alpha)
     }
@@ -1133,8 +1138,8 @@ private fun DrawScope.drawWeatherScene(
     val dusk = isDay && (hour in 17..18 || hour in 5..6)
     val nightScene = !isDay || kind == WeatherKind.NIGHT || kind == WeatherKind.PARTLY_NIGHT
     val palette = cloudPalette(kind, night = nightScene)
-    val cloudScaleX = 62.dp.toPx()
-    val cloudScaleY = 48.dp.toPx()
+    val cloudScaleX = 45.9.dp.toPx()
+    val cloudScaleY = 35.5.dp.toPx()
 
     when (kind) {
         WeatherKind.SUN -> {
@@ -1146,16 +1151,16 @@ private fun DrawScope.drawWeatherScene(
                 ),
                 size = size
             )
-            drawAmbientClouds(t, assets, palette, alpha = 0.20f, speedDp = 4.5f)
-            drawSun(focalX, h * 0.44f, 29.dp.toPx(), t, dusk)
+            drawAmbientClouds(t, assets, palette, alpha = 0.20f, speedDp = 4.5f, centerX = focalX)
+            drawSun(focalX, h * 0.44f, 21.5.dp.toPx(), t, dusk)
             // Awan tipis melayang rendah di bawah matahari.
-            val drift = sin(t * 0.20f) * 8.dp.toPx()
+            val drift = sin(t * 0.20f) * 5.9.dp.toPx()
             drawCloud(
-                focalX + 16.dp.toPx() + drift, h * 0.86f, 44.dp.toPx(), 17.dp.toPx(),
+                focalX + 11.8.dp.toPx() + drift, h * 0.86f, 32.6.dp.toPx(), 12.6.dp.toPx(),
                 assets.cloudPaths[1], assets, palette, alpha = 0.62f
             )
             drawCloud(
-                focalX - 38.dp.toPx() - drift * 0.7f, h * 0.94f, 34.dp.toPx(), 13.dp.toPx(),
+                focalX - 28.1.dp.toPx() - drift * 0.7f, h * 0.94f, 25.2.dp.toPx(), 9.6.dp.toPx(),
                 assets.cloudPaths[2], assets, palette, alpha = 0.48f
             )
             drawMotes(t, assets, warm = true)
@@ -1164,26 +1169,26 @@ private fun DrawScope.drawWeatherScene(
             drawRect(
                 Brush.radialGradient(
                     listOf(Color(0xFFFFC46B).copy(alpha = if (dusk) 0.30f else 0.20f), Color.Transparent),
-                    center = Offset(focalX - 24.dp.toPx(), h * 0.30f), radius = w * 0.62f
+                    center = Offset(focalX - 17.8.dp.toPx(), h * 0.30f), radius = w * 0.62f
                 ),
                 size = size
             )
-            drawAmbientClouds(t, assets, palette, alpha = 0.28f, speedDp = 5f)
-            drawSun(focalX - 27.dp.toPx(), h * 0.31f, 23.dp.toPx(), t, dusk)
+            drawAmbientClouds(t, assets, palette, alpha = 0.28f, speedDp = 5f, centerX = focalX)
+            drawSun(focalX - 20.dp.toPx(), h * 0.31f, 17.dp.toPx(), t, dusk)
             // Awan belakang kecil lebih lambat, awan utama di depan (parallax).
             drawCloud(
-                focalX + 36.dp.toPx() + sin(t * 0.16f + 1.4f) * 7.dp.toPx(), h * 0.30f,
-                36.dp.toPx(), 26.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.82f
+                focalX + 26.6.dp.toPx() + sin(t * 0.16f + 1.4f) * 5.2.dp.toPx(), h * 0.30f,
+                26.6.dp.toPx(), 19.2.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.82f
             )
             drawCloud(
-                focalX + 10.dp.toPx() + sin(t * 0.26f) * 6.dp.toPx(),
-                h * 0.58f + sin(t * 0.42f + 0.8f) * 2.2.dp.toPx(),
+                focalX + 7.4.dp.toPx() + sin(t * 0.26f) * 4.4.dp.toPx(),
+                h * 0.58f + sin(t * 0.42f + 0.8f) * 1.6.dp.toPx(),
                 cloudScaleX, cloudScaleY, assets.cloudPaths[0], assets, palette, alpha = 0.96f
             )
             // Helai depan rendah melintas berlawanan arah, matahari tetap mengintip.
             drawCloud(
-                focalX - 6.dp.toPx() - sin(t * 0.20f + 2.2f) * 9.dp.toPx(), h * 0.90f,
-                50.dp.toPx(), 16.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.50f
+                focalX - 4.4.dp.toPx() - sin(t * 0.20f + 2.2f) * 6.7.dp.toPx(), h * 0.90f,
+                37.dp.toPx(), 11.8.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.50f
             )
             drawMotes(t, assets, warm = true)
         }
@@ -1191,14 +1196,14 @@ private fun DrawScope.drawWeatherScene(
             // Malam cerah (kode 0): bintang + bulan jadi bintang utama,
             // hanya helai awan sangat tipis jauh di bawah bulan.
             drawStars(t, assets)
-            drawMoon(focalX, h * 0.43f, 29.dp.toPx(), t, assets)
-            val drift = sin(t * 0.14f + 0.6f) * 12.dp.toPx()
+            drawMoon(focalX, h * 0.43f, 21.5.dp.toPx(), t, assets)
+            val drift = sin(t * 0.14f + 0.6f) * 8.9.dp.toPx()
             drawCloud(
-                focalX + 14.dp.toPx() + drift, h * 0.76f, 50.dp.toPx(), 21.dp.toPx(),
+                focalX + 10.4.dp.toPx() + drift, h * 0.76f, 37.dp.toPx(), 15.5.dp.toPx(),
                 assets.cloudPaths[1], assets, palette, alpha = 0.62f
             )
             drawCloud(
-                focalX - 42.dp.toPx() - drift * 0.6f, h * 0.92f, 36.dp.toPx(), 15.dp.toPx(),
+                focalX - 31.1.dp.toPx() - drift * 0.6f, h * 0.92f, 26.6.dp.toPx(), 11.1.dp.toPx(),
                 assets.cloudPaths[2], assets, palette, alpha = 0.48f
             )
         }
@@ -1209,57 +1214,57 @@ private fun DrawScope.drawWeatherScene(
             drawRect(
                 Brush.radialGradient(
                     listOf(Color(0xFF9DB8E8).copy(alpha = 0.20f), Color.Transparent),
-                    center = Offset(focalX - 26.dp.toPx(), h * 0.28f), radius = w * 0.60f
+                    center = Offset(focalX - 19.2.dp.toPx(), h * 0.28f), radius = w * 0.60f
                 ),
                 size = size
             )
             drawStars(t, assets, maxAlpha = 0.55f)
-            drawAmbientClouds(t, assets, palette, alpha = 0.40f, speedDp = 4.5f)
-            drawMoon(focalX - 30.dp.toPx(), h * 0.30f, 20.dp.toPx(), t, assets)
+            drawAmbientClouds(t, assets, palette, alpha = 0.40f, speedDp = 4.5f, centerX = focalX)
+            drawMoon(focalX - 22.2.dp.toPx(), h * 0.30f, 14.8.dp.toPx(), t, assets)
             // Lapisan belakang: lebih kecil, lebih transparan, gerak paling lambat.
             drawCloud(
-                focalX + 34.dp.toPx() + sin(t * 0.15f + 1.6f) * 8.dp.toPx(), h * 0.32f,
-                38.dp.toPx(), 27.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.82f
+                focalX + 25.2.dp.toPx() + sin(t * 0.15f + 1.6f) * 5.9.dp.toPx(), h * 0.32f,
+                28.1.dp.toPx(), 20.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.82f
             )
             drawCloud(
-                focalX - 48.dp.toPx() - sin(t * 0.12f + 0.4f) * 7.dp.toPx(), h * 0.24f,
-                34.dp.toPx(), 22.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.70f
+                focalX - 35.5.dp.toPx() - sin(t * 0.12f + 0.4f) * 5.2.dp.toPx(), h * 0.24f,
+                25.2.dp.toPx(), 16.3.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.70f
             )
             // Awan utama tipis tapi nyata, melayang di tengah focal.
             drawCloud(
-                focalX + 8.dp.toPx() + sin(t * 0.24f) * 6.dp.toPx(),
-                h * 0.58f + sin(t * 0.40f + 0.9f) * 2.2.dp.toPx(),
-                60.dp.toPx(), 43.dp.toPx(), assets.cloudPaths[0], assets, palette, alpha = 0.92f
+                focalX + 5.9.dp.toPx() + sin(t * 0.24f) * 4.4.dp.toPx(),
+                h * 0.58f + sin(t * 0.40f + 0.9f) * 1.6.dp.toPx(),
+                44.4.dp.toPx(), 31.8.dp.toPx(), assets.cloudPaths[0], assets, palette, alpha = 0.92f
             )
             // Helai depan lebar-rendah melintas berlawanan arah (parallax terdekat).
             drawCloud(
-                focalX - 2.dp.toPx() - sin(t * 0.19f + 2.4f) * 10.dp.toPx(), h * 0.88f,
-                56.dp.toPx(), 18.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.68f
+                focalX - 1.5.dp.toPx() - sin(t * 0.19f + 2.4f) * 7.4.dp.toPx(), h * 0.88f,
+                41.4.dp.toPx(), 13.3.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.68f
             )
         }
         WeatherKind.CLOUD -> {
             // Berawan pekat: awan lebih banyak dan lebih padat dari berawan tipis.
             // Malam hari bintang redup hanya mengintip di celah (digambar duluan).
             if (nightScene) drawStars(t, assets, maxAlpha = 0.30f)
-            drawAmbientClouds(t, assets, palette, alpha = 0.42f, speedDp = 6f)
+            drawAmbientClouds(t, assets, palette, alpha = 0.42f, speedDp = 6f, centerX = focalX)
             // Lapisan-lapisan beda kecepatan/arah gerak halus (parallax).
             drawCloud(
-                focalX - 34.dp.toPx() + sin(t * 0.15f + 2.0f) * 9.dp.toPx(), h * 0.28f,
-                40.dp.toPx(), 29.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.90f
+                focalX - 25.2.dp.toPx() + sin(t * 0.15f + 2.0f) * 6.7.dp.toPx(), h * 0.28f,
+                29.6.dp.toPx(), 21.5.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.90f
             )
             drawCloud(
-                focalX + 36.dp.toPx() - sin(t * 0.19f + 0.5f) * 8.dp.toPx(), h * 0.40f,
-                46.dp.toPx(), 33.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.94f
+                focalX + 26.6.dp.toPx() - sin(t * 0.19f + 0.5f) * 5.9.dp.toPx(), h * 0.40f,
+                34.dp.toPx(), 24.4.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.94f
             )
             drawCloud(
-                focalX + sin(t * 0.27f) * 6.dp.toPx(),
-                h * 0.62f + sin(t * 0.45f + 1.1f) * 2.4.dp.toPx(),
+                focalX + sin(t * 0.27f) * 4.4.dp.toPx(),
+                h * 0.62f + sin(t * 0.45f + 1.1f) * 1.8.dp.toPx(),
                 cloudScaleX, cloudScaleY, assets.cloudPaths[0], assets, palette, alpha = 1f
             )
             // Helai depan rendah menutup dasar langit, gerak berlawanan.
             drawCloud(
-                focalX + 4.dp.toPx() - sin(t * 0.21f + 1.2f) * 10.dp.toPx(), h * 0.90f,
-                54.dp.toPx(), 18.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.68f
+                focalX + 3.dp.toPx() - sin(t * 0.21f + 1.2f) * 7.4.dp.toPx(), h * 0.90f,
+                40.dp.toPx(), 13.3.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.68f
             )
         }
         WeatherKind.FOG -> {
@@ -1270,17 +1275,17 @@ private fun DrawScope.drawWeatherScene(
             drawCircle(
                 Brush.radialGradient(
                     listOf(disc.copy(alpha = 0.42f), disc.copy(alpha = 0.10f), Color.Transparent),
-                    center = Offset(focalX, h * 0.36f), radius = 58.dp.toPx()
+                    center = Offset(focalX, h * 0.36f), radius = 42.9.dp.toPx()
                 ),
-                radius = 58.dp.toPx(), center = Offset(focalX, h * 0.36f)
+                radius = 42.9.dp.toPx(), center = Offset(focalX, h * 0.36f)
             )
-            drawCircle(disc.copy(alpha = 0.30f), 21.dp.toPx(), Offset(focalX, h * 0.36f))
+            drawCircle(disc.copy(alpha = 0.30f), 15.5.dp.toPx(), Offset(focalX, h * 0.36f))
             drawCloud(
-                focalX - 40.dp.toPx() - sin(t * 0.10f + 1.1f) * 8.dp.toPx(), h * 0.34f,
-                40.dp.toPx(), 28.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.58f
+                focalX - 29.6.dp.toPx() - sin(t * 0.10f + 1.1f) * 5.9.dp.toPx(), h * 0.34f,
+                29.6.dp.toPx(), 20.7.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.58f
             )
             drawCloud(
-                focalX + sin(t * 0.12f) * 7.dp.toPx(), h * 0.52f,
+                focalX + sin(t * 0.12f) * 5.2.dp.toPx(), h * 0.52f,
                 cloudScaleX, cloudScaleY * 0.9f, assets.cloudPaths[1], assets, palette, alpha = 0.74f
             )
             drawFogBands(t, assets, front = false)
@@ -1298,18 +1303,18 @@ private fun DrawScope.drawWeatherScene(
             // Gerimis dan hujan sama-sama berawan nyata, siang maupun malam;
             // bedanya hanya kerapatan/kehalusan hujan di drawRain.
             if (nightScene) drawStars(t, assets, maxAlpha = 0.18f)
-            drawAmbientClouds(t, assets, palette, alpha = 0.38f, speedDp = 7f)
-            val cloudCy = h * 0.34f + sin(t * 0.40f) * 2.dp.toPx()
-            val cloudCx = focalX + sin(t * 0.22f) * 5.dp.toPx()
+            drawAmbientClouds(t, assets, palette, alpha = 0.38f, speedDp = 7f, centerX = focalX)
+            val cloudCy = h * 0.34f + sin(t * 0.40f) * 1.5.dp.toPx()
+            val cloudCx = focalX + sin(t * 0.22f) * 3.7.dp.toPx()
             // Lapisan belakang lebih gelap & lambat, mengapit awan utama.
             drawCloud(
-                cloudCx - 38.dp.toPx() + sin(t * 0.14f + 1.8f) * 8.dp.toPx(), cloudCy - 12.dp.toPx(),
-                42.dp.toPx(), 31.dp.toPx(), assets.cloudPaths[2], assets,
+                cloudCx - 28.1.dp.toPx() + sin(t * 0.14f + 1.8f) * 5.9.dp.toPx(), cloudCy - 8.9.dp.toPx(),
+                31.1.dp.toPx(), 22.9.dp.toPx(), assets.cloudPaths[2], assets,
                 cloudPalette(WeatherKind.STORM, night = nightScene), alpha = 0.88f
             )
             drawCloud(
-                cloudCx + 36.dp.toPx() - sin(t * 0.17f + 0.6f) * 8.dp.toPx(), cloudCy - 8.dp.toPx(),
-                40.dp.toPx(), 29.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.90f
+                cloudCx + 26.6.dp.toPx() - sin(t * 0.17f + 0.6f) * 5.9.dp.toPx(), cloudCy - 5.9.dp.toPx(),
+                29.6.dp.toPx(), 21.5.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.90f
             )
             drawRain(
                 t, assets, cloudCx, cloudCy + cloudScaleY * 0.40f, cloudScaleX,
@@ -1331,17 +1336,17 @@ private fun DrawScope.drawWeatherScene(
         WeatherKind.STORM -> {
             val (strikeIndex, flash) = lightningAt(t)
             val litPalette = cloudPalette(WeatherKind.STORM, flash, night = nightScene)
-            drawAmbientClouds(t, assets, litPalette, alpha = 0.44f, speedDp = 9f)
-            val cloudCy = h * 0.32f + sin(t * 0.46f) * 2.2.dp.toPx()
-            val cloudCx = focalX + sin(t * 0.26f) * 6.dp.toPx()
+            drawAmbientClouds(t, assets, litPalette, alpha = 0.44f, speedDp = 9f, centerX = focalX)
+            val cloudCy = h * 0.32f + sin(t * 0.46f) * 1.6.dp.toPx()
+            val cloudCx = focalX + sin(t * 0.26f) * 4.4.dp.toPx()
             // Dua lapisan awan gelap mengapit awan utama, ikut menyala saat kilat.
             drawCloud(
-                cloudCx - 42.dp.toPx() + sin(t * 0.15f + 2.1f) * 9.dp.toPx(), cloudCy - 13.dp.toPx(),
-                42.dp.toPx(), 30.dp.toPx(), assets.cloudPaths[2], assets, litPalette, alpha = 0.88f
+                cloudCx - 31.1.dp.toPx() + sin(t * 0.15f + 2.1f) * 6.7.dp.toPx(), cloudCy - 9.6.dp.toPx(),
+                31.1.dp.toPx(), 22.2.dp.toPx(), assets.cloudPaths[2], assets, litPalette, alpha = 0.88f
             )
             drawCloud(
-                cloudCx + 34.dp.toPx() - sin(t * 0.17f + 0.9f) * 9.dp.toPx(), cloudCy - 10.dp.toPx(),
-                46.dp.toPx(), 33.dp.toPx(), assets.cloudPaths[1], assets, litPalette, alpha = 0.92f
+                cloudCx + 25.2.dp.toPx() - sin(t * 0.17f + 0.9f) * 6.7.dp.toPx(), cloudCy - 7.4.dp.toPx(),
+                34.dp.toPx(), 24.4.dp.toPx(), assets.cloudPaths[1], assets, litPalette, alpha = 0.92f
             )
             drawRain(
                 t, assets, cloudCx, cloudCy + cloudScaleY * 0.40f, cloudScaleX,
@@ -1365,23 +1370,23 @@ private fun DrawScope.drawWeatherScene(
             }
             drawBolt(
                 assets, strikeIndex, flash,
-                topX = cloudCx + 5.dp.toPx(),
+                topX = cloudCx + 3.7.dp.toPx(),
                 topY = cloudCy + cloudScaleY * 0.38f,
-                bottomY = h - 9.dp.toPx()
+                bottomY = h - 6.7.dp.toPx()
             )
         }
         WeatherKind.SNOW -> {
             if (nightScene) drawStars(t, assets, maxAlpha = 0.30f)
-            drawAmbientClouds(t, assets, palette, alpha = 0.34f, speedDp = 4f)
-            val cloudCy = h * 0.32f + sin(t * 0.36f + 0.7f) * 2.dp.toPx()
-            val cloudCx = focalX + sin(t * 0.18f) * 6.dp.toPx()
+            drawAmbientClouds(t, assets, palette, alpha = 0.34f, speedDp = 4f, centerX = focalX)
+            val cloudCy = h * 0.32f + sin(t * 0.36f + 0.7f) * 1.5.dp.toPx()
+            val cloudCx = focalX + sin(t * 0.18f) * 4.4.dp.toPx()
             drawCloud(
-                cloudCx - 38.dp.toPx() + sin(t * 0.13f + 2.2f) * 8.dp.toPx(), cloudCy - 11.dp.toPx(),
-                40.dp.toPx(), 29.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.88f
+                cloudCx - 28.1.dp.toPx() + sin(t * 0.13f + 2.2f) * 5.9.dp.toPx(), cloudCy - 8.1.dp.toPx(),
+                29.6.dp.toPx(), 21.5.dp.toPx(), assets.cloudPaths[2], assets, palette, alpha = 0.88f
             )
             drawCloud(
-                cloudCx + 36.dp.toPx() - sin(t * 0.16f + 0.8f) * 8.dp.toPx(), cloudCy - 7.dp.toPx(),
-                38.dp.toPx(), 27.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.90f
+                cloudCx + 26.6.dp.toPx() - sin(t * 0.16f + 0.8f) * 5.9.dp.toPx(), cloudCy - 5.2.dp.toPx(),
+                28.1.dp.toPx(), 20.dp.toPx(), assets.cloudPaths[1], assets, palette, alpha = 0.90f
             )
             drawSnow(t, assets)
             drawCloud(

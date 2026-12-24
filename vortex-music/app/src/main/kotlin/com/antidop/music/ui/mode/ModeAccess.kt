@@ -92,8 +92,8 @@ private val modeEntries = listOf(
     ModeEntry("pine", "PineDrama", "Drama pendek, episode gratis", Icons.Rounded.TheaterComedy, Color(0xFFFF8A65)),
     ModeEntry("melolo", "Melolo", "Drama pendek Melolo", Icons.Rounded.SmartDisplay, Color(0xFFEC407A)),
     ModeEntry("hatsu", "Hatsu", "Baca komik & manhwa", Icons.Rounded.MenuBook, Color(0xFF2E9BFF)),
-    ModeEntry("hd", "Kompres Video HD", "Perkecil video untuk status WhatsApp", Icons.Rounded.Compress, Color(0xFF4FC3F7)),
     ModeEntry("cuaca", "Peta Cuaca", "Radar hujan, satelit, gempa & topan", Icons.Rounded.Public, Color(0xFF1E9BE0)),
+    ModeEntry("hd", "Kompres Video HD", "Perkecil video untuk status WhatsApp", Icons.Rounded.Compress, Color(0xFF4FC3F7)),
 )
 
 /** Normalisasi nama mode bebas dari pemanggil ("hd", "kompres", "musik", ...) ke id internal. */

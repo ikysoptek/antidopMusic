@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Cyclone
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.Search
@@ -36,7 +36,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbCloudy
-import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,8 +68,8 @@ internal data class LayerMeta(
 )
 
 internal val layerMetas = listOf(
-    LayerMeta(WmLayer.RADAR, Icons.Rounded.Grain, Color(0xFF2375FF)),
-    LayerMeta(WmLayer.CUACA, Icons.Rounded.WbSunny, Color(0xFFFF8A00)),
+    LayerMeta(WmLayer.RADAR, Icons.Rounded.WaterDrop, Color(0xFF2375FF)),
+    LayerMeta(WmLayer.CUACA, Icons.Rounded.GridView, Color(0xFFFF8A00)),
     LayerMeta(WmLayer.SATELIT, Icons.Rounded.SatelliteAlt, Color(0xFF1E9BE0)),
     LayerMeta(WmLayer.ANGIN, Icons.Rounded.Air, Color(0xFF2196F3)),
     LayerMeta(WmLayer.PERINGATAN, Icons.Rounded.WarningAmber, Color(0xFFE53935)),
@@ -178,9 +178,10 @@ internal fun RoundMapButton(
 }
 
 /**
- * Timeline scrubber strip gelap: tombol lompat oranye di kedua ujung,
- * titik-titik frame, titik terpilih oranye, label jam relatif di bawah.
- * [marks] = pasangan fraksi 0..1 dan labelnya.
+ * Timeline scrubber strip gelap gaya referensi.
+ * Radar: tick bar-chart oranye + tombol skip oranye kiri-kanan.
+ * Cuaca/Angin/Petir: titik-titik oranye. Satelit: titik-titik putih.
+ * [marks] = pasangan fraksi 0..1 dan label jam relatifnya.
  */
 @Composable
 internal fun TimelineScrubber(
@@ -189,12 +190,18 @@ internal fun TimelineScrubber(
     marks: List<Pair<Float, String>>,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    dotColor: Color = Color(0xFFFFB74D),
+    showJumpButtons: Boolean = false,
+    barTicks: Boolean = false,
 ) {
     var widthPx by remember { mutableIntStateOf(0) }
     fun selectFromX(x: Float) {
         if (widthPx <= 0 || totalCount <= 1) return
         val fraction = (x / widthPx).coerceIn(0f, 1f)
-        onSelect((fraction * (totalCount - 1)).toInt().coerceIn(0, totalCount - 1))
+        // Pembulatan ke frame terdekat agar scrub terasa menempel.
+        onSelect(
+            (fraction * (totalCount - 1) + 0.5f).toInt().coerceIn(0, totalCount - 1)
+        )
     }
     Row(
         modifier = modifier
@@ -203,8 +210,10 @@ internal fun TimelineScrubber(
             .padding(horizontal = 6.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        JumpButton(icon = Icons.Rounded.FastRewind, description = "Ke awal") {
-            if (totalCount > 0) onSelect(0)
+        if (showJumpButtons) {
+            JumpButton(icon = Icons.Rounded.FastRewind, description = "Ke awal timeline") {
+                if (totalCount > 0) onSelect(0)
+            }
         }
         Column(
             modifier = Modifier
@@ -224,21 +233,35 @@ internal fun TimelineScrubber(
             Canvas(modifier = Modifier.fillMaxWidth().height(22.dp)) {
                 if (totalCount <= 0) return@Canvas
                 val midY = size.height / 2f
-                drawLine(
-                    color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(0f, midY),
-                    end = Offset(size.width, midY),
-                    strokeWidth = 2f,
-                )
-                val step = maxOf(1, totalCount / 56)
+                if (!barTicks) {
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.22f),
+                        start = Offset(0f, midY),
+                        end = Offset(size.width, midY),
+                        strokeWidth = 2f,
+                    )
+                }
+                val step = maxOf(1, totalCount / 72)
                 var i = 0
                 while (i < totalCount) {
                     val fraction = if (totalCount == 1) 0f else i.toFloat() / (totalCount - 1)
-                    drawCircle(
-                        color = Color(0xFFFFB74D).copy(alpha = 0.75f),
-                        radius = 2.6f,
-                        center = Offset(fraction * size.width, midY),
-                    )
+                    val x = fraction * size.width
+                    if (barTicks) {
+                        // Tick bar-chart seragam (tinggi tidak dikarang
+                        // dari data intensitas yang tidak kita miliki).
+                        drawLine(
+                            color = Color(0xFFFF8A00).copy(alpha = 0.85f),
+                            start = Offset(x, midY - 7f),
+                            end = Offset(x, midY + 7f),
+                            strokeWidth = 3f,
+                        )
+                    } else {
+                        drawCircle(
+                            color = dotColor.copy(alpha = 0.85f),
+                            radius = 2.8f,
+                            center = Offset(x, midY),
+                        )
+                    }
                     i += step
                 }
                 val selFraction = if (totalCount == 1) {
@@ -247,7 +270,7 @@ internal fun TimelineScrubber(
                     selectedIndex.coerceIn(0, totalCount - 1).toFloat() / (totalCount - 1)
                 }
                 val selX = selFraction * size.width
-                drawCircle(color = Color.White, radius = 7.5f, center = Offset(selX, midY))
+                drawCircle(color = Color.White, radius = 8f, center = Offset(selX, midY))
                 drawCircle(color = Color(0xFFFF8A00), radius = 5.5f, center = Offset(selX, midY))
             }
             BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(15.dp)) {
@@ -255,7 +278,7 @@ internal fun TimelineScrubber(
                     val isNow = label == "Sekarang"
                     Text(
                         text = label,
-                        color = if (isNow) Color(0xFFFFB74D) else Color.White.copy(alpha = 0.85f),
+                        color = if (isNow) Color(0xFFFFB74D) else Color.White.copy(alpha = 0.9f),
                         fontSize = 9.5.sp,
                         fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal,
                         textAlign = TextAlign.Center,
@@ -267,8 +290,10 @@ internal fun TimelineScrubber(
                 }
             }
         }
-        JumpButton(icon = Icons.Rounded.FastForward, description = "Ke akhir") {
-            if (totalCount > 0) onSelect(totalCount - 1)
+        if (showJumpButtons) {
+            JumpButton(icon = Icons.Rounded.FastForward, description = "Ke akhir timeline") {
+                if (totalCount > 0) onSelect(totalCount - 1)
+            }
         }
     }
 }
@@ -292,25 +317,33 @@ private fun JumpButton(icon: ImageVector, description: String, onClick: () -> Un
     }
 }
 
-/** Legenda kanan bawah sesuai layer (skala referensi). */
+/**
+ * Legenda bawah sesuai layer (skala referensi):
+ * radar segmen mm/h 1-8-64 kanan bawah, angin gradien km/h 4-30-60-90
+ * kanan bawah, cuaca kategori Cerah/Berawan/Hujan/Hujan salju/Salju
+ * membentang di bawah. Layer lain tanpa legenda (peringatan memakai
+ * tombol ?; satelit/petir polos seperti referensi).
+ */
 @Composable
 internal fun LayerLegend(layer: WmLayer, modifier: Modifier = Modifier) {
     when (layer) {
-        WmLayer.RADAR -> GradientLegend(
+        WmLayer.RADAR -> SegmentedLegend(
             unit = "mm/h",
             colors = listOf(
-                Color(0xFF9CEBFF), Color(0xFF25AEFF), Color(0xFF2EE66B),
-                Color(0xFFF7E733), Color(0xFFFF8A00), Color(0xFFFF3B30),
-                Color(0xFFD6339E),
+                Color(0xFFFFFFFF), Color(0xFFB3E5FC), Color(0xFF4FC3F7),
+                Color(0xFF29B6F6), Color(0xFF2EE66B), Color(0xFFF7E733),
+                Color(0xFFFF8A00), Color(0xFFFF3B30), Color(0xFFD6339E),
             ),
-            labels = listOf("1", "8", "64"),
+            // Label di bawah segmen ke-2 (1), ke-5 (8), dan terakhir (64).
+            labels = mapOf(1 to "1", 4 to "8", 8 to "64"),
             modifier = modifier,
         )
         WmLayer.ANGIN -> GradientLegend(
             unit = "km/h",
             colors = listOf(
-                Color(0xFF29B6C8), Color(0xFF43C465), Color(0xFFF2D13D),
-                Color(0xFFF28C28), Color(0xFFE64B35), Color(0xFFB03A8C),
+                Color(0xFF29B6C8), Color(0xFF35C48D), Color(0xFF43C465),
+                Color(0xFF8ED94F), Color(0xFFF2D13D), Color(0xFFF28C28),
+                Color(0xFFE64B35), Color(0xFFB03A8C),
             ),
             labels = listOf("4", "30", "60", "90"),
             modifier = modifier,
@@ -319,48 +352,99 @@ internal fun LayerLegend(layer: WmLayer, modifier: Modifier = Modifier) {
             modifier = modifier
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 9.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LegendSwatch(Color(0xFFFFB300), "Cerah")
-            LegendSwatch(Color(0xFF90A4AE), "Berawan")
-            LegendSwatch(Color(0xFF1E88E5), "Hujan")
-            LegendSwatch(Color(0xFF7E57C2), "Petir")
+            LegendGroup(
+                listOf(Color(0xFFFF3B30), Color(0xFFFF8A00), Color(0xFFFFCF3F)),
+                "Cerah",
+            )
+            LegendGroup(
+                listOf(Color(0xFFBDBDBD), Color(0xFF9E9E9E)),
+                "Berawan",
+            )
+            LegendGroup(
+                listOf(Color(0xFF4FC3F7), Color(0xFF1E88E5), Color(0xFF0D47A1)),
+                "Hujan",
+            )
+            LegendGroup(listOf(Color(0xFFEC407A)), "Hujan salju")
+            LegendGroup(
+                listOf(Color(0xFFFFFFFF), Color(0xFFB0BEC5)),
+                "Salju",
+            )
         }
-        WmLayer.PETIR -> Text(
-            text = "Ikon kuning = sambaran petir terdeteksi",
-            color = Color.White.copy(alpha = 0.9f),
-            fontSize = 10.sp,
-            modifier = modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 9.dp, vertical = 6.dp),
-        )
-        WmLayer.SATELIT -> Text(
-            text = "24 jam terakhir • frame premium tidak ditampilkan",
-            color = Color.White.copy(alpha = 0.9f),
-            fontSize = 10.sp,
-            modifier = modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 9.dp, vertical = 6.dp),
-        )
         else -> Unit
     }
 }
 
 @Composable
-private fun LegendSwatch(color: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(11.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(color)
+private fun LegendGroup(colors: List<Color>, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            colors.forEach { color ->
+                Box(
+                    modifier = Modifier
+                        .size(width = 10.dp, height = 9.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(color)
+                )
+            }
+        }
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 9.5.sp,
+            maxLines = 1,
+            modifier = Modifier.padding(top = 2.dp),
         )
-        Spacer(Modifier.width(4.dp))
-        Text(text = label, color = Color.White, fontSize = 10.5.sp)
+    }
+}
+
+@Composable
+private fun SegmentedLegend(
+    unit: String,
+    colors: List<Color>,
+    labels: Map<Int, String>,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = unit,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.width(7.dp))
+        Column {
+            Row(modifier = Modifier.width(144.dp)) {
+                colors.forEach { color ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(11.dp)
+                            .background(color)
+                    )
+                }
+            }
+            Row(modifier = Modifier.width(144.dp).padding(top = 2.dp)) {
+                colors.indices.forEach { idx ->
+                    Text(
+                        text = labels[idx].orEmpty(),
+                        color = Color.White,
+                        fontSize = 9.5.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 

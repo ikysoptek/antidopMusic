@@ -10,14 +10,9 @@
  * slot aktif), sehingga berkas yang diterima editor adalah File web biasa
  * persis seperti unggahan manual di browser.
  *
- * Urutan layanan: Catbox (utama, sesuai permintaan), litterbox (saudara
- * Catbox, berkas sementara 72 jam), uguu.se, tmpfiles, pixeldrain —
- * semuanya anonim tanpa key. 0x0.st sengaja tidak dipakai: unggahannya
- * dimatikan pemiliknya (terverifikasi 2026-12-24). Catatan: halaman
- * editor ber-COEP require-corp, jadi fetch URL hasil unggahan dari
- * halaman bisa tetap ditolak CORS/COEP walau unggahan native berhasil;
- * itu sebabnya jalur ini sekarang strategi TERAKHIR sesudah pemasangan
- * base64 lokal berlapis terverifikasi gagal, bukan jalur utama.
+ * Urutan layanan: Catbox (utama, sesuai permintaan), lalu tmpfiles dan
+ * pixeldrain sebagai cadangan anonim tanpa key bila Catbox menolak/gagal.
+ * Semua percobaan gagal -> pemanggil beralih ke jalur lokal lama.
  *
  * Privasi: fungsi ini HANYA dipanggil sesudah pengguna sendiri memilih foto
  * untuk slot, dan hanya berkas pilihan itu yang diunggah. URL hasil unggahan
@@ -78,28 +73,6 @@ internal object SlotPhotoUploader {
         ) { body ->
             // Balasan sukses Catbox: URL polos https://files.catbox.moe/...
             body.trim().takeIf { it.startsWith("https://files.catbox.moe/") }
-        },
-        Service(
-            label = "litterbox",
-            endpoint = "https://litterbox.catbox.moe/resources/internals/api.php",
-            fileField = "fileToUpload",
-            extraFields = listOf("reqtype" to "fileupload", "time" to "72h"),
-        ) { body ->
-            // Balasan sukses litterbox: URL polos https://litter.catbox.moe/...
-            body.trim().takeIf { it.startsWith("https://litter.catbox.moe/") }
-        },
-        Service(
-            label = "uguu",
-            endpoint = "https://uguu.se/upload.php",
-            fileField = "files[]",
-            extraFields = emptyList(),
-        ) { body ->
-            // Balasan: JSON files[0].url = https://a.uguu.se/<nama>.
-            val url = runCatching {
-                JSONObject(body).optJSONArray("files")
-                    ?.optJSONObject(0)?.optString("url").orEmpty()
-            }.getOrDefault("")
-            url.takeIf { it.startsWith("https://") && it.contains(".uguu.se/") }
         },
         Service(
             label = "tmpfiles",
@@ -167,10 +140,12 @@ internal object SlotPhotoUploader {
                 reasons += "${service.label}: ${shortReason(e)}"
             }
         }
-        val summary = if (reasons.isEmpty()) {
-            "tidak ada layanan unggahan yang merespons"
-        } else {
-            reasons.joinToString("; ")
+        // Toast menyebut Catbox (layanan utama) lebih dulu; kegagalan
+        // cadangan diringkas supaya pesannya tetap pendek.
+        val summary = when {
+            reasons.isEmpty() -> "tidak ada layanan unggahan yang merespons"
+            reasons.size == 1 -> reasons[0]
+            else -> reasons[0] + "; cadangan juga gagal"
         }
         return Result.Failure(summary)
     }

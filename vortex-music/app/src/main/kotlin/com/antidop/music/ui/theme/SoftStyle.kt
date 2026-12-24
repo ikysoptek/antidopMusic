@@ -4,8 +4,7 @@
  * - Kertas buku tulis bergaris krem + garis margin merah + lubang binder
  * - Kartu pastel dengan garis tinta navy tebal & bayangan keras (tanpa blur)
  * - Selotip washi biru pastel, coretan doodle (bintang, kilau, spiral)
- * - Font: semuanya font smooth Profil (Outfit, lihat ProfileFont di Font.kt);
- *   tidak ada lagi font tulisan tangan di UI umum
+ * - Font: Gloria Hallelujah (judul), Patrick Hand (lirik), Plus Jakarta Sans (isi), JetBrains Mono (angka)
  */
 package com.antidop.music.ui.theme
 
@@ -33,9 +32,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.antidop.music.R
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.cos
@@ -89,23 +91,25 @@ object SoftPalette {
     fun ink(dark: Boolean): Color = if (dark) InkDark else Ink
 }
 
-// Semua peran font Soft sekarang = font smooth Profil (Outfit). Nama-nama lama
-// dipertahankan supaya pemanggil yang ada (Tools, Island, Lockscreen, Wrapped,
-// Poster) langsung ikut font global tanpa perlu diubah satu per satu.
+/** Judul besar / header halaman: Gloria Hallelujah (dipakai dengan FontWeight.Bold). */
+val SoftDisplayFont: FontFamily = FontFamily(Font(R.font.gloria_hallelujah))
 
-/** Judul besar / header halaman: font Profil (dipakai dengan Bold / ExtraBold). */
-val SoftDisplayFont: FontFamily = ProfileFont
+/** Lirik lagu / karaoke: Patrick Hand (dipakai dengan Bold / ExtraBold). */
+val SoftLyricFont: FontFamily = FontFamily(Font(R.font.patrick_hand))
 
-/** Lirik lagu / karaoke: font Profil (dipakai dengan Bold / ExtraBold). */
-val SoftLyricFont: FontFamily = ProfileFont
+/** Judul lagu, nama kartu, artis, subjudul, menu: Plus Jakarta Sans. */
+val SoftSansFont: FontFamily = FontFamily(
+    Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
+    Font(R.font.plus_jakarta_sans_extrabold, FontWeight.ExtraBold),
+)
 
-/** Judul lagu, nama kartu, artis, subjudul, menu: font Profil. */
-val SoftSansFont: FontFamily = ProfileFont
+/** Angka durasi, XP & label badge: JetBrains Mono Bold. */
+val SoftMonoFont: FontFamily = FontFamily(Font(R.font.jetbrains_mono_bold, FontWeight.Bold))
 
-/** Angka durasi, XP & label badge: font Profil (bukan mono lagi). */
-val SoftMonoFont: FontFamily = ProfileFont
-
-/** Kompatibilitas: nama lama untuk font judul; sekarang font Profil juga. */
+/** Kompatibilitas: nama lama untuk font judul tulisan tangan. */
 val SoftHandFont: FontFamily = SoftDisplayFont
 
 /** True saat Dynamic Island memakai tema Pastel Notebook (pil biru muda + teks navy). */

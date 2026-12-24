@@ -393,6 +393,22 @@ fun AppModeSwitcherDialog(
                     },
                 )
 
+                val cuacaContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "Peta Cuaca",
+                    subtitle = "Radar hujan, satelit, gempa & topan",
+                    icon = Icons.Rounded.Public,
+                    selected = false,
+                    accent = Color(0xFF1E9BE0),
+                    onClick = {
+                        cuacaContext.startActivity(
+                            android.content.Intent(cuacaContext, com.antidop.music.WeatherMapActivity::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
+                        onDismiss()
+                    },
+                )
+
                 val context = androidx.compose.ui.platform.LocalContext.current
                 ModeChoiceCard(
                     title = AppLocaleManager.localized("HD Video Compressor", "Kompres Video HD"),
@@ -409,21 +425,6 @@ fun AppModeSwitcherDialog(
                     },
                 )
 
-                val cuacaContext = androidx.compose.ui.platform.LocalContext.current
-                ModeChoiceCard(
-                    title = "Peta Cuaca",
-                    subtitle = "Radar hujan, satelit, gempa & topan",
-                    icon = Icons.Rounded.Public,
-                    selected = false,
-                    accent = Color(0xFF1E9BE0),
-                    onClick = {
-                        cuacaContext.startActivity(
-                            android.content.Intent(cuacaContext, com.antidop.music.WeatherMapActivity::class.java)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        )
-                        onDismiss()
-                    },
-                )
             }
         }
     }
