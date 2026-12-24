@@ -89,7 +89,10 @@ fun AiSettings(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Migrasi satu kali ke preset default Cuki (lihat AssistantLlm).
-    LaunchedEffect(Unit) { AssistantLlm.migrateToCukiDefault(context) }
+    LaunchedEffect(Unit) {
+        AssistantLlm.migrateToCukiDefault(context)
+        AssistantLlm.migrateRetiredGeminiModel(context)
+    }
     // Key bawaan dari BuildConfig (GitHub Secret saat build); apikey manual
     // di bawah adalah override yang menang bila diisi.
     val hasBuiltInCukiKey = BuildConfig.CUKI_API_KEY.isNotBlank()
@@ -151,7 +154,9 @@ fun AiSettings(
         // tersedia di tier gratis Google AI Studio. Sisanya bisa dipilih
         // manual, termasuk model kustom lewat dialog model.
         "Gemini" to listOf(
-            "gemini-2.5-flash",
+            // Default pertama: pengganti gemini-2.5-flash yang pensiun
+            // untuk pengguna baru Google AI Studio (HTTP 404).
+            AssistantLlm.GEMINI_DEFAULT_MODEL,
             "gemini-2.5-flash-lite",
             "gemini-flash-latest",
             "gemini-flash-lite-latest",
@@ -523,8 +528,8 @@ fun AiSettings(
                         description = {
                             Text(
                                 com.antidop.music.utils.AppLocaleManager.localized(
-                                    "Tap to activate the Gemini preset (gemini-2.5-flash) and open Google AI Studio. Create a free API key there, copy it, then paste it into the API key above. Once only; stored on this phone.",
-                                    "Ketuk untuk mengaktifkan preset Gemini (gemini-2.5-flash) dan membuka Google AI Studio. Buat API key gratis di sana, salin, lalu tempel ke API key di atas. Sekali saja; tersimpan di HP ini."
+                                    "Tap to activate the Gemini preset (${AssistantLlm.GEMINI_DEFAULT_MODEL}) and open Google AI Studio. Create a free API key there, copy it, then paste it into the API key above. Once only; stored on this phone.",
+                                    "Ketuk untuk mengaktifkan preset Gemini (${AssistantLlm.GEMINI_DEFAULT_MODEL}) dan membuka Google AI Studio. Buat API key gratis di sana, salin, lalu tempel ke API key di atas. Sekali saja; tersimpan di HP ini."
                                 )
                             )
                         },
@@ -532,8 +537,12 @@ fun AiSettings(
                             aiProvider = "Gemini"
                             openRouterBaseUrl =
                                 "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                            if (!openRouterModel.startsWith("gemini")) {
-                                openRouterModel = "gemini-2.5-flash"
+                            if (
+                                !openRouterModel.startsWith("gemini") ||
+                                openRouterModel.trim().removePrefix("models/")
+                                    .equals(AssistantLlm.GEMINI_RETIRED_MODEL, ignoreCase = true)
+                            ) {
+                                openRouterModel = AssistantLlm.GEMINI_DEFAULT_MODEL
                             }
                             runCatching {
                                 uriHandler.openUri("https://aistudio.google.com/apikey")

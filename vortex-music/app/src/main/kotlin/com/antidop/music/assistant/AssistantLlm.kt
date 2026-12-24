@@ -74,9 +74,14 @@ data class AssistantAiConfig(
     val geminiModel: String
         get() {
             val m = model.trim().removePrefix("models/")
-            return if (m.startsWith("gemini", ignoreCase = true) && "/" !in m) {
+            return if (
+                m.startsWith("gemini", ignoreCase = true) && "/" !in m &&
+                !m.equals(AssistantLlm.GEMINI_RETIRED_MODEL, ignoreCase = true)
+            ) {
                 m
             } else {
+                // Termasuk model pensiun gemini-2.5-flash (404 untuk
+                // pengguna baru Google AI Studio) -> default yang hidup.
                 AssistantLlm.GEMINI_DEFAULT_MODEL
             }
         }
@@ -90,8 +95,15 @@ object AssistantLlm {
     /** Endpoint tetap preset Cuki Gemini (GET, apikey + prompt di query). */
     const val CUKI_ENDPOINT = "https://api.cuki.biz.id/api/ai/gemini"
 
-    /** Model default preset Gemini gratis (bisa diganti pengguna di UI). */
-    const val GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
+    /**
+     * Model default preset Gemini gratis (bisa diganti pengguna di UI).
+     * gemini-2.5-flash sudah tidak tersedia untuk pengguna baru Google AI
+     * Studio (HTTP 404), jadi default-nya model yang disarankan Google.
+     */
+    const val GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+    /** Model lama yang pensiun untuk pengguna baru; dimigrasi otomatis. */
+    const val GEMINI_RETIRED_MODEL = "gemini-2.5-flash"
 
     /** Endpoint resmi Gemini API (native, streaming SSE). */
     const val GEMINI_NATIVE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -135,9 +147,26 @@ object AssistantLlm {
         }
     }
 
+    /**
+     * Migrasi model Gemini pensiun: nilai tersimpan persis
+     * "gemini-2.5-flash" (atau "models/gemini-2.5-flash") diganti default
+     * baru agar pengguna lama tidak kena HTTP 404. Model custom lain dan
+     * pilihan provider pengguna tidak disentuh.
+     */
+    suspend fun migrateRetiredGeminiModel(context: Context) {
+        val dataStore = context.applicationContext.dataStore
+        val prefs = runCatching { dataStore.data.first() }.getOrNull() ?: return
+        val stored = prefs[OpenRouterModelKey]?.trim()?.removePrefix("models/") ?: return
+        if (!stored.equals(GEMINI_RETIRED_MODEL, ignoreCase = true)) return
+        runCatching {
+            dataStore.edit { it[OpenRouterModelKey] = GEMINI_DEFAULT_MODEL }
+        }
+    }
+
     /** Baca konfigurasi AI yang sama dengan Pengaturan AI (AiSettings). */
     suspend fun loadConfig(context: Context): AssistantAiConfig {
         migrateToCukiDefault(context)
+        migrateRetiredGeminiModel(context)
         val prefs = runCatching { context.applicationContext.dataStore.data.first() }.getOrNull()
         return AssistantAiConfig(
             apiKey = prefs?.get(OpenRouterApiKey).orEmpty(),
@@ -315,9 +344,17 @@ object AssistantLlm {
             if (!response.isSuccessful) {
                 val snippet = runCatching { responseBody.string().take(300) }.getOrDefault("")
                 throw IllegalStateException(
-                    "Gemini menolak permintaan (HTTP ${response.code}). " +
-                        "Cek API key Google AI Studio dan model ($model) di Pengaturan AI." +
-                        if (snippet.isNotBlank()) "\n$snippet" else "",
+                    if (response.code == 404) {
+                        // 404 = model tidak tersedia untuk akun ini, bukan
+                        // masalah API key; arahkan ke model yang benar.
+                        "Model Gemini ($model) tidak tersedia untuk API key ini. " +
+                            "Ganti model ke $GEMINI_DEFAULT_MODEL di Pengaturan AI." +
+                            if (snippet.isNotBlank()) "\n$snippet" else ""
+                    } else {
+                        "Gemini menolak permintaan (HTTP ${response.code}). " +
+                            "Cek API key Google AI Studio dan model ($model) di Pengaturan AI." +
+                            if (snippet.isNotBlank()) "\n$snippet" else ""
+                    },
                 )
             }
             val contentType = response.header("Content-Type").orEmpty()
