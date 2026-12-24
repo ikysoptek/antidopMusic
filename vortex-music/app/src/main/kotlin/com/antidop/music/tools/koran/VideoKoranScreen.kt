@@ -1,13 +1,10 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Layar tool "Video Koran" (konsep "Newspaper Typography" — creator
- * Razeerh, di-port native Kotlin). Buka tool, edit teks, tekan Render:
- * musik default bawaan dipakai otomatis (diunduh sekali lalu di-cache).
- * Ganti musik (lagu diputar/unduhan/file) hanya opsi tambahan kecil.
- * Hasil 576x1024, 30 fps, ±21 detik, tersimpan ke Galeri
- * (Movies/Antidop Koran). Cooldown mengikuti gate Tools yang sama
- * (RateLimiter, developer bebas).
+ * Layar tool "Video Koran": hook kuning tetap di tengah, halaman koran strobe
+ * di belakangnya (konsep "Newspaper Typography" — creator Razeerh, di-port
+ * native Kotlin). Render 576x1024, 30 fps, ±21 detik, tersimpan ke Galeri.
+ * Cooldown mengikuti gate Tools yang sama (RateLimiter, developer bebas).
  */
 package com.antidop.music.tools.koran
 
@@ -29,7 +26,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,23 +57,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.antidop.music.LocalDatabase
-import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.LocalPlayerConnection
 import com.antidop.music.constants.SongSortType
 import com.antidop.music.lyrics.LyricsUtils
 import com.antidop.music.lyricvideo.LyricVideoShareUtils
 import com.antidop.music.tools.RateLimiter
+import com.antidop.music.tools.ToolActionBar
 import com.antidop.music.tools.ToolSource
 import com.antidop.music.tools.VxCard
 import com.antidop.music.tools.VxChip
@@ -88,7 +82,6 @@ import com.antidop.music.tools.toolsHairline
 import com.antidop.music.tools.toolsTileBg
 import com.antidop.music.tools.vxFg
 import com.antidop.music.tools.vxSub
-import com.antidop.music.ui.theme.LocalAppLogoTheme
 import com.antidop.music.ui.theme.SoftMonoFont
 import com.antidop.music.ui.theme.SoftSansFont
 import kotlinx.coroutines.CancellationException
@@ -98,10 +91,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class KoranMusicKind { DEFAULT, CURRENT, DOWNLOAD, FILE }
-
-private const val DEFAULT_HOOK =
-    "Fokus pada dirimu sendiri, jangan pernah terlena dengan hasrat dunia ini."
+private enum class KoranSourceKind { CURRENT, DOWNLOAD, FILE }
 
 @Composable
 fun VideoKoranScreen(navController: NavController) {
@@ -110,6 +100,7 @@ fun VideoKoranScreen(navController: NavController) {
     val playerConnection = LocalPlayerConnection.current
     val database = LocalDatabase.current
     val accountEmails = rememberToolAccountEmails()
+    val isDev = RateLimiter.isDeveloperAny(accountEmails)
 
     val mediaMetadata by (playerConnection?.mediaMetadata?.collectAsState()
         ?: remember { mutableStateOf(null) })
@@ -120,12 +111,10 @@ fun VideoKoranScreen(navController: NavController) {
         database.downloadedSongs(SongSortType.CREATE_DATE, true)
     }.collectAsState(initial = emptyList())
 
-    var hook by remember { mutableStateOf(DEFAULT_HOOK) }
+    var hook by remember { mutableStateOf("") }
     var hookEdited by remember { mutableStateOf(false) }
-    var musicKind by remember { mutableStateOf(KoranMusicKind.DEFAULT) }
-    var showMusicOptions by remember { mutableStateOf(false) }
+    var sourceKind by remember { mutableStateOf(KoranSourceKind.CURRENT) }
     var selectedDownloadId by remember { mutableStateOf<String?>(null) }
-    var selectedDownloadTitle by remember { mutableStateOf("") }
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
     var pickedName by remember { mutableStateOf("") }
 
@@ -137,12 +126,6 @@ fun VideoKoranScreen(navController: NavController) {
     var renderJob by remember { mutableStateOf<Job?>(null) }
     var cooldown by remember { mutableLongStateOf(0L) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    var fontsCached by remember { mutableStateOf(false) }
-    var fontFallback by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        fontsCached = withContext(Dispatchers.IO) { KoranFonts.isCached(ctx) }
-    }
 
     // Default hook: baris lirik yang sedang berjalan (bila ada), selama belum diedit pengguna.
     LaunchedEffect(lyricsEntity, mediaMetadata?.id) {
@@ -154,19 +137,14 @@ fun VideoKoranScreen(navController: NavController) {
                 .filter { it.text.isNotBlank() }
             (entries.lastOrNull { it.time <= posMs } ?: entries.firstOrNull())?.text?.trim()
         }
-        if (!line.isNullOrBlank() && !hookEdited) {
-            hook = line.take(KoranSpec.HOOK_MAX_CHARS)
-        }
+        if (!line.isNullOrBlank() && !hookEdited) hook = line.take(140)
     }
 
-    // Pratinjau halaman front asli, diperbarui saat hook berubah (debounce).
-    // Font asli dipakai bila sudah ter-cache; sebelum itu font sistem.
-    LaunchedEffect(hook, fontsCached) {
+    // Pratinjau frame tengah, diperbarui saat hook berubah (debounce).
+    LaunchedEffect(hook) {
         delay(350)
         preview = withContext(Dispatchers.Default) {
-            runCatching {
-                KoranRenderer.previewBitmap(hook, KoranFonts.cached(ctx))
-            }.getOrNull()
+            runCatching { KoranRenderer.previewBitmap(hook) }.getOrNull()
         }
     }
 
@@ -193,10 +171,6 @@ fun VideoKoranScreen(navController: NavController) {
                     } else null
                 }
             }.getOrNull() ?: "File audio terpilih"
-            musicKind = KoranMusicKind.FILE
-        } else if (pickedUri == null) {
-            // Batal pilih file: balik ke musik bawaan, tanpa error.
-            musicKind = KoranMusicKind.DEFAULT
         }
     }
 
@@ -204,55 +178,40 @@ fun VideoKoranScreen(navController: NavController) {
         error = null
         resultUri = null
         if (hook.isBlank()) {
-            error = "Isi teksnya dulu ya."
+            error = "Isi teks hook dulu ya."
             return
+        }
+        val current = mediaMetadata
+        when (sourceKind) {
+            KoranSourceKind.CURRENT -> if (current == null) {
+                error = "Tidak ada lagu yang sedang diputar. Putar lagu dulu, atau pilih unduhan/file audio."
+                return
+            }
+            KoranSourceKind.DOWNLOAD -> if (selectedDownloadId == null) {
+                error = "Pilih lagu dari daftar unduhan dulu ya."
+                return
+            }
+            KoranSourceKind.FILE -> if (pickedUri == null) {
+                error = "Pilih file audio dulu ya."
+                return
+            }
         }
         if (RateLimiter.remainingMs(ctx, ToolSource.SCRAPER, accountEmails) > 0) return
         RateLimiter.mark(ctx, ToolSource.SCRAPER, accountEmails)
         rendering = true
         progress = 0f
         status = "Menyiapkan…"
-        // Musik pilihan yang belum lengkap (tidak ada lagu diputar / belum
-        // pilih unduhan/file) otomatis jatuh ke musik bawaan — bukan error.
-        val effectiveKind = when (musicKind) {
-            KoranMusicKind.CURRENT -> if (mediaMetadata != null) musicKind else KoranMusicKind.DEFAULT
-            KoranMusicKind.DOWNLOAD -> if (selectedDownloadId != null) musicKind else KoranMusicKind.DEFAULT
-            KoranMusicKind.FILE -> if (pickedUri != null) musicKind else KoranMusicKind.DEFAULT
-            KoranMusicKind.DEFAULT -> KoranMusicKind.DEFAULT
-        }
         renderJob = scope.launch {
             try {
-                val fonts = KoranFonts.ensure(ctx) { frac, label ->
-                    status = label
-                    progress = frac * 0.04f
-                }
-                fontsCached = fonts.authentic
-                fontFallback = !fonts.authentic
-                val audio: KoranAudioSource = when (effectiveKind) {
-                    KoranMusicKind.DEFAULT -> {
-                        val file = KoranDefaultMusic.ensure(ctx) { frac, label ->
-                            status = label
-                            progress = frac * 0.08f
-                        }
-                        KoranAudioSource.FromFile(file)
-                    }
-                    KoranMusicKind.FILE -> KoranAudioSource.FromUri(pickedUri!!)
-                    KoranMusicKind.CURRENT, KoranMusicKind.DOWNLOAD -> {
-                        val current = mediaMetadata
-                        val mediaId = if (effectiveKind == KoranMusicKind.CURRENT) {
-                            current!!.id
-                        } else {
-                            selectedDownloadId!!
-                        }
-                        val startMs = if (effectiveKind == KoranMusicKind.CURRENT) {
-                            val pos = runCatching {
-                                playerConnection?.player?.currentPosition ?: 0L
-                            }.getOrDefault(0L)
+                val audio: KoranAudioSource = when (sourceKind) {
+                    KoranSourceKind.FILE -> KoranAudioSource.FromUri(pickedUri!!)
+                    KoranSourceKind.CURRENT, KoranSourceKind.DOWNLOAD -> {
+                        val mediaId = if (sourceKind == KoranSourceKind.CURRENT) current!!.id else selectedDownloadId!!
+                        val startMs = if (sourceKind == KoranSourceKind.CURRENT) {
+                            val pos = runCatching { playerConnection?.player?.currentPosition ?: 0L }.getOrDefault(0L)
                             val durMs = (current?.duration?.toLong() ?: 0L) * 1000L
                             if (durMs > 21_000L) pos.coerceIn(0L, durMs - 21_000L) else 0L
-                        } else {
-                            0L
-                        }
+                        } else 0L
                         status = "Menyiapkan audio lagu…"
                         val clip = try {
                             LyricVideoShareUtils.resolveAudioClip(
@@ -260,12 +219,8 @@ fun VideoKoranScreen(navController: NavController) {
                                 mediaId = mediaId,
                                 startTimeMs = startMs,
                                 durationMs = 21_000L,
-                                downloadCache = runCatching {
-                                    playerConnection?.service?.downloadCache
-                                }.getOrNull(),
-                                playerCache = runCatching {
-                                    playerConnection?.service?.playerCache
-                                }.getOrNull(),
+                                downloadCache = runCatching { playerConnection?.service?.downloadCache }.getOrNull(),
+                                playerCache = runCatching { playerConnection?.service?.playerCache }.getOrNull(),
                                 onProgress = { msg, frac ->
                                     status = msg
                                     progress = frac * 0.08f
@@ -275,13 +230,14 @@ fun VideoKoranScreen(navController: NavController) {
                             throw e
                         } catch (e: Exception) {
                             throw KoranException(
-                                "Audio lagu tidak bisa disiapkan. Coba lagi, atau pakai musik bawaan."
+                                "Audio lagu tidak bisa disiapkan (${e.message ?: "gagal mengunduh"}). " +
+                                    "Coba lagi, atau pakai file audio dari perangkat."
                             )
                         }
                         KoranAudioSource.FromFile(clip)
                     }
                 }
-                val uri = KoranEncoder.render(ctx, hook, audio, fonts) { p, label ->
+                val uri = KoranEncoder.render(ctx, hook, audio) { p, label ->
                     progress = p
                     status = label
                 }
@@ -295,7 +251,7 @@ fun VideoKoranScreen(navController: NavController) {
                 error = e.message
                 status = ""
             } catch (e: Exception) {
-                error = "Render gagal. Coba lagi ya."
+                error = "Render gagal (${e.message ?: e.javaClass.simpleName}). Coba lagi ya."
                 status = ""
             } finally {
                 rendering = false
@@ -306,20 +262,14 @@ fun VideoKoranScreen(navController: NavController) {
 
     val waitSec = (cooldown + 999) / 1000
     val canRender = !rendering && cooldown <= 0L
-    val musicLabel = when (musicKind) {
-        KoranMusicKind.DEFAULT -> "Musik bawaan koran"
-        KoranMusicKind.CURRENT -> mediaMetadata?.title ?: "Musik bawaan koran"
-        KoranMusicKind.DOWNLOAD -> selectedDownloadTitle.ifBlank { "Musik bawaan koran" }
-        KoranMusicKind.FILE -> pickedName.ifBlank { "Musik bawaan koran" }
-    }
 
     VxScreen {
-        VxHeader("Video Koran", null, onBack = { navController.popBackStack() })
+        VxHeader("Video Koran", "Hook kuning • koran strobe • ±21 detik", onBack = { navController.popBackStack() })
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Pratinjau
+            // Pratinjau frame tengah
             item(key = "preview") {
                 Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
                     val bmp = preview
@@ -343,38 +293,22 @@ fun VideoKoranScreen(navController: NavController) {
                                 .background(toolsTileBg()),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                "Menyiapkan pratinjau…",
-                                color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.sp,
-                            )
+                            Text("Menyiapkan pratinjau…", color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.sp)
                         }
                     }
                 }
             }
 
-            if (!fontsCached) {
-                item(key = "font_note") {
-                    Text(
-                        if (fontFallback) {
-                            "Font koran asli gagal diunduh — render memakai font sistem."
-                        } else {
-                            "Font koran asli diunduh sekali saat render pertama."
-                        },
-                        color = vxSub(), fontFamily = SoftSansFont, fontSize = 11.5.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            // Teks hook — langsung bisa diedit
+            // Teks hook
             item(key = "hook") {
-                VxCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Box(Modifier.heightIn(min = 56.dp)) {
+                Column {
+                    KoranLabel("Teks hook (tetap di tengah, highlight kuning)")
+                    Spacer(Modifier.height(8.dp))
+                    VxCard(Modifier.fillMaxWidth()) {
+                        Box(Modifier.padding(16.dp).heightIn(min = 64.dp)) {
                             if (hook.isEmpty()) {
                                 Text(
-                                    "Tulis teks kamu di sini…",
+                                    "Tulis hook kamu di sini…",
                                     color = vxSub().copy(alpha = 0.7f),
                                     fontFamily = SoftSansFont, fontSize = 15.sp,
                                 )
@@ -382,113 +316,93 @@ fun VideoKoranScreen(navController: NavController) {
                             BasicTextField(
                                 value = hook,
                                 onValueChange = {
-                                    hook = it.take(KoranSpec.HOOK_MAX_CHARS)
+                                    hook = it.take(200)
                                     hookEdited = true
                                 },
                                 textStyle = TextStyle(
                                     color = vxFg(), fontFamily = SoftSansFont,
                                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                    lineHeight = 21.sp,
                                 ),
-                                cursorBrush = SolidColor(Color(0xFFF2EF67)),
+                                cursorBrush = SolidColor(Color(0xFFFFD60A)),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        Text(
-                            "${hook.length}/${KoranSpec.HOOK_MAX_CHARS}",
-                            color = vxSub().copy(alpha = 0.7f),
-                            fontFamily = SoftMonoFont, fontSize = 11.sp,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                 }
             }
 
-            // Musik: bawaan otomatis, ganti hanya opsi kecil
-            item(key = "music") {
+            // Pilihan musik
+            item(key = "source") {
                 Column {
+                    KoranLabel("Musik")
+                    Spacer(Modifier.height(8.dp))
                     Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            "♪  $musicLabel",
-                            color = vxFg(), fontFamily = SoftSansFont,
-                            fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            if (showMusicOptions) "Tutup" else "Ganti musik",
-                            color = vxSub(), fontFamily = SoftSansFont,
-                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showMusicOptions = !showMusicOptions }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
+                        VxChip("Lagu Diputar", sourceKind == KoranSourceKind.CURRENT) { sourceKind = KoranSourceKind.CURRENT }
+                        VxChip("Unduhan", sourceKind == KoranSourceKind.DOWNLOAD) { sourceKind = KoranSourceKind.DOWNLOAD }
+                        VxChip("File Audio", sourceKind == KoranSourceKind.FILE) { sourceKind = KoranSourceKind.FILE }
                     }
-                    if (showMusicOptions) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            VxChip("Bawaan", musicKind == KoranMusicKind.DEFAULT) {
-                                musicKind = KoranMusicKind.DEFAULT
-                            }
-                            VxChip("Lagu Diputar", musicKind == KoranMusicKind.CURRENT) {
-                                musicKind = KoranMusicKind.CURRENT
-                            }
-                            VxChip("Unduhan", musicKind == KoranMusicKind.DOWNLOAD) {
-                                musicKind = KoranMusicKind.DOWNLOAD
-                            }
-                            VxChip("File Audio", musicKind == KoranMusicKind.FILE) {
-                                picker.launch("audio/*")
-                            }
-                        }
-                        when (musicKind) {
-                            KoranMusicKind.CURRENT -> {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    mediaMetadata?.let {
-                                        it.title + " • dari posisi putar sekarang"
-                                    } ?: "Belum ada lagu diputar, render pakai musik bawaan.",
-                                    color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.5.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            KoranMusicKind.FILE -> {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    pickedName.ifBlank { "Belum pilih file, render pakai musik bawaan." },
-                                    color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.5.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { picker.launch("audio/*") },
-                                )
-                            }
-                            KoranMusicKind.DOWNLOAD -> {
-                                if (downloads.isEmpty()) {
-                                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(10.dp))
+                    when (sourceKind) {
+                        KoranSourceKind.CURRENT -> VxCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp)) {
+                                val cur = mediaMetadata
+                                if (cur != null) {
                                     Text(
-                                        "Belum ada unduhan, render pakai musik bawaan.",
+                                        cur.title, color = vxFg(), fontFamily = SoftSansFont,
+                                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        cur.artists.joinToString { it.name }.ifBlank { "Antidop Musik" } +
+                                            " • diambil dari posisi putar sekarang",
                                         color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.5.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else {
+                                    Text(
+                                        "Tidak ada lagu yang sedang diputar.",
+                                        color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.5.sp,
                                     )
                                 }
                             }
-                            KoranMusicKind.DEFAULT -> Unit
+                        }
+                        KoranSourceKind.FILE -> VxCard(Modifier.fillMaxWidth(), onClick = { picker.launch("audio/*") }) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text(
+                                    if (pickedUri == null) "Pilih file audio…" else pickedName,
+                                    color = vxFg(), fontFamily = SoftSansFont,
+                                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    if (pickedUri == null) "MP3 / M4A / WAV dari perangkat" else "Ketuk untuk ganti file • diambil dari awal",
+                                    color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.5.sp,
+                                )
+                            }
+                        }
+                        KoranSourceKind.DOWNLOAD -> {
+                            if (downloads.isEmpty()) {
+                                VxCard(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "Belum ada lagu unduhan di app.",
+                                        color = vxSub(), fontFamily = SoftSansFont, fontSize = 13.5.sp,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            if (showMusicOptions && musicKind == KoranMusicKind.DOWNLOAD && downloads.isNotEmpty()) {
+            if (sourceKind == KoranSourceKind.DOWNLOAD && downloads.isNotEmpty()) {
                 items(downloads, key = { it.song.id }) { item ->
                     val selected = selectedDownloadId == item.song.id
                     VxCard(Modifier.fillMaxWidth(), onClick = {
                         selectedDownloadId = item.song.id
-                        selectedDownloadTitle = item.song.title
                     }) {
                         Row(
                             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -496,19 +410,12 @@ fun VideoKoranScreen(navController: NavController) {
                         ) {
                             Box(
                                 Modifier.size(20.dp).clip(CircleShape)
-                                    .border(
-                                        1.5.dp,
-                                        if (selected) Color(0xFFF2EF67) else toolsHairline(),
-                                        CircleShape,
-                                    )
-                                    .background(if (selected) Color(0xFFF2EF67) else Color.Transparent),
+                                    .border(1.5.dp, if (selected) Color(0xFFFFD60A) else toolsHairline(), CircleShape)
+                                    .background(if (selected) Color(0xFFFFD60A) else Color.Transparent),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (selected) {
-                                    Text(
-                                        "✓", color = Color(0xFF141414),
-                                        fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
-                                    )
+                                    Text("✓", color = Color(0xFF141414), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
@@ -519,7 +426,7 @@ fun VideoKoranScreen(navController: NavController) {
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    item.artists.joinToString { it.name }.ifBlank { "Antidop Musik" },
+                                    item.artists.joinToString { it.name }.ifBlank { "Antidop Musik" } + " • dari awal lagu",
                                     color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
@@ -529,21 +436,27 @@ fun VideoKoranScreen(navController: NavController) {
                 }
             }
 
+            // Catatan jujur soal durasi/audio
+            item(key = "note") {
+                Text(
+                    "Durasi tetap ±21 detik (576×1024, 30 fps). Audio yang lebih panjang dipotong " +
+                        "dengan fade out di akhir; yang lebih pendek diulang sampai penuh. " +
+                        "Hasil tersimpan ke Galeri (Movies/Antidop Koran).",
+                    color = vxSub(), fontFamily = SoftSansFont, fontSize = 12.5.sp, lineHeight = 18.sp,
+                )
+            }
+
             // Progres / status / error / hasil
             if (rendering || status.isNotEmpty() || error != null || resultUri != null) {
                 item(key = "status") {
                     VxCard(Modifier.fillMaxWidth()) {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (rendering) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         status.ifBlank { "Merender…" },
                                         color = vxFg(), fontFamily = SoftSansFont,
                                         fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
@@ -557,29 +470,21 @@ fun VideoKoranScreen(navController: NavController) {
                                         .clip(RoundedCornerShape(4.dp)).background(toolsTileBg()),
                                 ) {
                                     Box(
-                                        Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(Color(0xFFF2EF67)),
+                                        Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight()
+                                            .clip(RoundedCornerShape(4.dp)).background(Color(0xFFFFD60A)),
                                     )
                                 }
                             } else if (status.isNotEmpty()) {
-                                Text(
-                                    status, color = vxFg(),
-                                    fontFamily = SoftSansFont, fontSize = 14.sp,
-                                )
+                                Text(status, color = vxFg(), fontFamily = SoftSansFont, fontSize = 14.sp)
                             }
                             if (error != null) {
-                                Text(
-                                    error!!, color = vxSub(),
-                                    fontFamily = SoftSansFont, fontSize = 13.5.sp,
-                                )
+                                Text(error!!, color = Color(0xFFFF6B5E), fontFamily = SoftSansFont, fontSize = 13.5.sp)
                             }
                             if (resultUri != null && !rendering) {
                                 Box(
                                     Modifier.fillMaxWidth().height(48.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFFF2EF67))
+                                        .background(Color(0xFFFFD60A))
                                         .clickable {
                                             runCatching {
                                                 val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -588,11 +493,7 @@ fun VideoKoranScreen(navController: NavController) {
                                                 }
                                                 ctx.startActivity(intent)
                                             }.onFailure {
-                                                Toast.makeText(
-                                                    ctx,
-                                                    "Tidak ada app pemutar video yang bisa membuka hasil ini.",
-                                                    Toast.LENGTH_LONG,
-                                                ).show()
+                                                Toast.makeText(ctx, "Tidak ada app pemutar video yang bisa membuka hasil ini.", Toast.LENGTH_LONG).show()
                                             }
                                         },
                                     contentAlignment = Alignment.Center,
@@ -612,22 +513,13 @@ fun VideoKoranScreen(navController: NavController) {
             item(key = "bottom_space") { Spacer(Modifier.height(8.dp)) }
         }
 
-        // Tombol bawah: font premium normal (Plus Jakarta Sans ExtraBold),
-        // bukan font tulisan tangan dari ToolActionBar bersama.
-        val bottomPad = maxOf(
-            LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding(),
-            12.dp,
-        )
         if (rendering) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPad),
-            ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Box(
-                    Modifier.fillMaxWidth().height(56.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(toolsTileBg())
-                        .border(1.dp, toolsHairline(), RoundedCornerShape(18.dp))
+                    Modifier.fillMaxWidth().height(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF3A2326))
+                        .border(1.dp, Color(0xFFFF6B5E).copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                         .clickable {
                             status = "Membatalkan…"
                             renderJob?.cancel()
@@ -636,35 +528,27 @@ fun VideoKoranScreen(navController: NavController) {
                 ) {
                     Text(
                         "Batalkan Render",
-                        color = vxFg(), fontFamily = SoftSansFont,
+                        color = Color(0xFFFF8A7A), fontFamily = SoftSansFont,
                         fontWeight = FontWeight.ExtraBold, fontSize = 16.sp,
-                        letterSpacing = 0.3.sp,
                     )
                 }
             }
         } else {
-            val accent = LocalAppLogoTheme.current.primaryColor
-            val onAccent = if (accent.luminance() > 0.5f) Color(0xFF0A0B0E) else Color.White
-            Column(
-                Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPad),
-            ) {
-                Box(
-                    Modifier.fillMaxWidth().height(56.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (canRender) accent else toolsTileBg())
-                        .clickable(enabled = canRender) { startRender() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (cooldown > 0) "Tunggu ${waitSec} dtk" else "Render Video Koran",
-                        color = if (canRender) onAccent else vxSub(),
-                        fontFamily = SoftSansFont,
-                        fontWeight = FontWeight.ExtraBold, fontSize = 16.sp,
-                        letterSpacing = 0.3.sp,
-                    )
-                }
-            }
+            ToolActionBar(
+                enabled = canRender,
+                label = if (cooldown > 0) "Tunggu ${waitSec} dtk" else "Render Video Koran",
+                hint = if (isDev || cooldown <= 0) "" else "Cooldown tools berlaku setelah render dimulai.",
+                onClick = { startRender() },
+            )
         }
     }
+}
+
+@Composable
+private fun KoranLabel(text: String) {
+    Text(
+        text,
+        color = vxSub(), fontFamily = SoftSansFont,
+        fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp,
+    )
 }

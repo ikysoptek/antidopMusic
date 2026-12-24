@@ -23,8 +23,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.min
@@ -40,110 +38,6 @@ class KoranException(message: String) : Exception(message)
 sealed class KoranAudioSource {
     data class FromFile(val file: File) : KoranAudioSource()
     data class FromUri(val uri: Uri) : KoranAudioSource()
-}
-
-/**
- * Musik default bawaan Video Koran, sama seperti kode canvas aslinya
- * (creator Razeerh): MP3 dari image2url, diunduh sekali lalu di-cache di
- * penyimpanan internal app (tidak dibundel ke APK/repo). Batas unduhan
- * 80 MB, timeout total 30 detik — sama seperti spek aslinya.
- */
-object KoranDefaultMusic {
-
-    const val DEFAULT_MUSIC_URL =
-        "https://www.image2url.com/r2/default/audio/1797771513793-f21fa80b-ef1d-4128-ae44-6dc44b8c896d.mp3"
-    private const val LOCAL_MUSIC_NAME = "ainsi_bass_la_vida.mp3"
-    private const val MAX_BYTES = 80L * 1024 * 1024
-    private const val TIMEOUT_MS = 30_000L
-
-    private fun cacheFile(context: Context): File =
-        File(File(context.filesDir, "koran"), LOCAL_MUSIC_NAME)
-
-    fun isCached(context: Context): Boolean {
-        val f = cacheFile(context)
-        return f.isFile && f.length() > 10_000L
-    }
-
-    /**
-     * Pastikan lagu default ada di cache; unduh bila belum. [onProgress]
-     * menerima 0f..1f + label. Gagal unduh melempar [KoranException] singkat.
-     */
-    suspend fun ensure(
-        context: Context,
-        onProgress: (Float, String) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
-        val dest = cacheFile(context)
-        if (dest.isFile && dest.length() > 10_000L) return@withContext dest
-        dest.parentFile?.mkdirs()
-        val tmp = File(dest.parentFile, "$LOCAL_MUSIC_NAME.part")
-        onProgress(0f, "Mengunduh musik bawaan…")
-        var conn: HttpURLConnection? = null
-        try {
-            val deadline = System.currentTimeMillis() + TIMEOUT_MS
-            conn = (URL(DEFAULT_MUSIC_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "antidopMusic")
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw KoranException("Musik bawaan gagal diunduh (HTTP $code). Cek internet, atau ganti musiknya.")
-            }
-            val declared = conn.contentLengthLong
-            if (declared > MAX_BYTES) {
-                throw KoranException("Musik bawaan terlalu besar. Ganti musiknya ya.")
-            }
-            var total = 0L
-            var firstByte = -1
-            conn.inputStream.use { input ->
-                tmp.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        if (System.currentTimeMillis() > deadline) {
-                            throw KoranException("Unduh musik bawaan kelamaan. Cek internet lalu coba lagi.")
-                        }
-                        val read = input.read(buf)
-                        if (read < 0) break
-                        if (firstByte < 0 && read > 0) firstByte = buf[0].toInt() and 0xff
-                        total += read
-                        if (total > MAX_BYTES) {
-                            throw KoranException("Musik bawaan terlalu besar. Ganti musiknya ya.")
-                        }
-                        out.write(buf, 0, read)
-                        if (declared > 0) {
-                            onProgress(
-                                (total.toFloat() / declared).coerceIn(0f, 1f),
-                                "Mengunduh musik bawaan… ${(total * 100 / declared).toInt()}%",
-                            )
-                        }
-                    }
-                }
-            }
-            if (total <= 10_000L || firstByte == '<'.code) {
-                throw KoranException("Musik bawaan tidak valid. Cek internet, atau ganti musiknya.")
-            }
-            if (dest.exists()) dest.delete()
-            if (!tmp.renameTo(dest)) {
-                tmp.copyTo(dest, overwrite = true)
-                tmp.delete()
-            }
-            onProgress(1f, "Musik bawaan siap")
-            dest
-        } catch (e: CancellationException) {
-            runCatching { tmp.delete() }
-            throw e
-        } catch (e: KoranException) {
-            runCatching { tmp.delete() }
-            throw e
-        } catch (e: Exception) {
-            runCatching { tmp.delete() }
-            throw KoranException("Musik bawaan gagal diunduh. Cek internet, atau ganti musiknya.")
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
-    }
 }
 
 object KoranEncoder {
@@ -162,17 +56,16 @@ object KoranEncoder {
         context: Context,
         hookText: String,
         audio: KoranAudioSource,
-        fonts: KoranFonts.FontSet = KoranFonts.systemSet(),
         onProgress: (Float, String) -> Unit,
     ): Uri = withContext(Dispatchers.Default) {
         onProgress(0.02f, "Menyiapkan audio…")
         val pcm = decodeToPcm(context, audio)
         ensureActive()
         onProgress(0.10f, "Menggambar halaman koran…")
-        val session = KoranRenderer.Session(hookText, fonts)
+        val pages = KoranRenderer.createPages()
         val tmpFile = File(context.cacheDir, "koran_${System.currentTimeMillis()}.mp4")
         try {
-            encode(tmpFile, session, pcm, onProgress)
+            encode(tmpFile, pages, KoranRenderer.layoutHook(hookText), pcm, onProgress)
             ensureActive()
             onProgress(0.98f, "Menyimpan ke Galeri…")
             val uri = saveToGallery(context, tmpFile)
@@ -180,7 +73,7 @@ object KoranEncoder {
             onProgress(1f, "Selesai")
             uri
         } finally {
-            session.close()
+            pages.forEach { runCatching { it.recycle() } }
             runCatching { tmpFile.delete() }
         }
     }
@@ -409,7 +302,8 @@ object KoranEncoder {
 
     private suspend fun encode(
         tmpFile: File,
-        session: KoranRenderer.Session,
+        pages: List<Bitmap>,
+        hook: HookLayout,
         pcm: ShortArray,
         onProgress: (Float, String) -> Unit,
     ) {
@@ -548,7 +442,9 @@ object KoranEncoder {
                     if (inIdx >= 0) {
                         progressed = true
                         if (frame < KoranSpec.TOTAL_FRAMES) {
-                            session.drawFrame(canvas, frame)
+                            val timeSec = frame.toFloat() / KoranSpec.FPS
+                            val segment = KoranRenderer.segmentAt(timeSec)
+                            KoranRenderer.drawFrame(canvas, pages[segment.pageIndex], hook, segment)
                             frameBmp.getPixels(pixels, 0, KoranSpec.WIDTH, 0, 0, KoranSpec.WIDTH, KoranSpec.HEIGHT)
                             val image = vEnc.getInputImage(inIdx)
                                 ?: throw KoranException("Encoder video tidak memberi buffer gambar.")

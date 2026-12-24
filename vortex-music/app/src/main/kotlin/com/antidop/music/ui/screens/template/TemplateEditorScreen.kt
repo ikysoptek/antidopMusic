@@ -14,18 +14,8 @@
  * memberi proxy URI (content://media/picker/...) yang last_modified-nya
  * tidak konsisten antar-query, sehingga Chromium menolak berkasnya
  * (ERR_UPLOAD_FILE_CHANGED) dan slot diam-diam tidak berubah. Media pilihan
- * disiapkan dulu di proses aplikasi (grant picker memang untuk package ini):
- * foto dikonversi ke JPEG sRGB sisi terpanjang maks 2048 (PNG bila ada alfa
- * atau accept halaman hanya mengizinkan PNG) dengan orientasi EXIF diterapkan
- * dan nama berkas sederhana yang ekstensinya cocok mime-nya — foto HP mentah
- * (HEIC/HEIF, puluhan MP, nama panjang/aneh, ekstensi tak cocok isi) adalah
- * yang paling sering ditolak editor web tanpa pesan. Video disalin apa adanya
- * dengan nama ternormalisasi. Yang diserahkan URI FileProvider berkas cache
- * yang stabil itu, sesudah diverifikasi bisa dibaca ulang lewat resolver.
- * Kegagalan persiapan tidak ditelan: toast menyebut sebabnya dan berkas asli
- * dicoba sebagai jalan terakhir. Hook JS diagnostik (SLOT_HOOK_JS) memastikan
- * peristiwa change benar-benar sampai ke halaman dan berkasnya bisa didecode
- * di sana; toast sukses hanya muncul sesudah bukti itu, bukan sebelumnya.
+ * disalin dulu di proses aplikasi (grant picker memang untuk package ini)
+ * ke cache, lalu URI FileProvider berkas stabil itu yang diserahkan.
  * Hasil Export: DownloadListener untuk http(s) (DownloadManager) dan
  * jembatan JS untuk blob:/data: (klik <a download> dicegat, isi blob
  * di-fetch di halaman lalu dikirim per potongan base64 ke Kotlin dan
@@ -38,11 +28,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.ColorSpace
-import android.graphics.Matrix
-import android.graphics.Paint
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -114,7 +99,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
-import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -122,11 +106,8 @@ import androidx.navigation.NavController
 import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.template.TemplateViralScraper
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.OutputStream
-import kotlin.math.max
-import kotlin.math.roundToInt
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -141,10 +122,6 @@ private const val TEMPLATE_HOST = "templateviral.web.id"
 private const val DOWNLOAD_BRIDGE = "AntidopEditorDownload"
 private const val MAX_EXPORT_BYTES = 600L * 1024 * 1024
 private const val SLOT_COPY_DIR = "template-editor-slots"
-
-/** Sisi terpanjang foto slot sesudah konversi; cukup untuk export 1080p. */
-private const val SLOT_IMAGE_MAX_SIDE = 2048
-private const val SLOT_JPEG_QUALITY = 92
 
 /** ID template dari URL halaman /t/<id>, null bila bukan URL template. */
 internal fun templateIdFromUrl(url: String): String? =
@@ -166,9 +143,6 @@ internal fun templateEditorRoute(pageUrl: String, title: String): String {
 private class WebViewHolder { var webView: WebView? = null }
 private class FileChooserHolder {
     var callback: ValueCallback<Array<Uri>>? = null
-
-    /** Accept ternormalisasi dari input file halaman (untuk format hasil konversi). */
-    var acceptTypes: List<String> = emptyList()
 
     /** Salinan cache media slot sesi ini; jangan dihapus selama editor hidup
      *  (halaman bisa membaca ulang berkasnya saat export). */
@@ -207,12 +181,6 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
             onBusy = { busy -> savingState.value = busy },
             onMessage = { msg ->
                 Toast.makeText(context.applicationContext, msg, Toast.LENGTH_LONG).show()
-            },
-            onSlotMessage = { msg, ok ->
-                Toast.makeText(
-                    context.applicationContext, msg,
-                    if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
-                ).show()
             },
         )
     }
@@ -258,37 +226,23 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                 fileChooser.callback = null
                 cb.onReceiveValue(null)
             } else {
-                // Siapkan di IO (konversi foto / salin video bisa besar;
-                // jangan blokir main thread), baru serahkan URI stabilnya
-                // SEKALI ke WebView. Kegagalan persiapan TIDAK ditelan:
-                // sebabnya di-toast dan URI asli dicoba sebagai jalan
-                // terakhir, supaya jelas tahap mana yang gagal di HP.
+                // Salin ke cache di IO (video bisa besar; jangan blokir main
+                // thread), baru serahkan URI stabilnya SEKALI ke WebView.
                 preparingState.value = true
-                val accepts = fileChooser.acceptTypes
                 scope.launch {
-                    val warnings = mutableListOf<String>()
+                    var copiedAny = false
                     val stable = try {
                         withContext(Dispatchers.IO) {
                             picked.map { uri ->
-                                try {
-                                    val prepared = preparePickedMedia(
-                                        context.applicationContext, uri, fileChooser, accepts,
+                                val copy = runCatching {
+                                    copyPickedMediaToCache(
+                                        context.applicationContext, uri, fileChooser,
                                     )
-                                    prepared.warning?.let { warnings += it }
-                                    prepared.uri
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: OutOfMemoryError) {
-                                    warnings += "Memori tidak cukup untuk menyiapkan media " +
-                                        "pilihan; berkas asli dicoba. Kalau slot tidak berubah, " +
-                                        "pakai foto JPG/PNG yang lebih kecil."
-                                    uri
-                                } catch (e: Exception) {
-                                    warnings += "Gagal menyiapkan media pilihan " +
-                                        "(${slotFailureReason(e)}); berkas asli dicoba. " +
-                                        "Kalau slot tidak berubah, pilih berkas lain."
-                                    uri
-                                }
+                                }.getOrNull()
+                                if (copy != null) copiedAny = true
+                                // Salinan gagal: URI asli tetap dicoba,
+                                // lebih baik daripada slot kosong diam-diam.
+                                copy ?: uri
                             }
                         }
                     } catch (e: CancellationException) {
@@ -304,18 +258,12 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                         // Pastikan halaman tidak dalam keadaan ter-pause
                         // saat menerima hasil chooser.
                         holder.webView?.onResume()
-                        val sentAt = System.currentTimeMillis()
                         cb.onReceiveValue(stable.toTypedArray())
-                        // Sukses tidak diklaim di sini: hook JS di halaman
-                        // yang membuktikan change sampai + berkas ter-decode,
-                        // lalu toast lewat jembatan. Di sini hanya peringatan
-                        // kegagalan persiapan yang ditampilkan.
-                        warnings.firstOrNull()?.let { warning ->
-                            Toast.makeText(context, warning, Toast.LENGTH_LONG).show()
-                        }
-                        scheduleSlotResponseCheck(
-                            holder, sentAt, context.applicationContext,
-                        )
+                        Toast.makeText(
+                            context,
+                            if (copiedAny) "Media terpasang ke slot" else "Media dipilih",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
             }
@@ -490,7 +438,6 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                                     loadedState.value = true
                                     progressState.intValue = 100
                                     view.evaluateJavascript(DOWNLOAD_HOOK_JS, null)
-                                    view.evaluateJavascript(SLOT_HOOK_JS, null)
                                     runCatching { CookieManager.getInstance().flush() }
                                 }
 
@@ -549,7 +496,6 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                                     // stabil melewati recomposition & picker.
                                     fileChooser.callback?.onReceiveValue(null)
                                     fileChooser.callback = callback
-                                    fileChooser.acceptTypes = normalizeAcceptTypes(params)
                                     return try {
                                         fileLauncher.launch(buildFileChooserIntent(params))
                                         true
@@ -662,7 +608,7 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            "Menyiapkan foto/video untuk slot…", color = Tpl.Paper,
+                            "Memasang foto/video ke slot…", color = Tpl.Paper,
                             fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         )
                     }
@@ -673,38 +619,29 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
 }
 
 /**
- * Accept input file halaman dinormalisasi ke daftar mime: accept bisa berupa
- * mime (pola "image/" diikuti bintang), gabungan koma, atau ekstensi
- * (".jpg") yang diterjemahkan ke mime-nya.
- */
-private fun normalizeAcceptTypes(
-    params: WebChromeClient.FileChooserParams?,
-): List<String> = params?.acceptTypes.orEmpty()
-    .flatMap { it.split(',') }
-    .map { it.trim().lowercase(Locale.US) }
-    .filter { it.isNotEmpty() }
-    .map { accept ->
-        if (accept.startsWith(".")) {
-            MimeTypeMap.getSingleton()
-                .getMimeTypeFromExtension(accept.removePrefix(".")) ?: accept
-        } else {
-            accept
-        }
-    }
-    .distinct()
-
-/**
- * Intent pemilih berkas dari accept/mode input file halaman. Slot media
- * memakai ACTION_GET_CONTENT (Photo Picker sistem); accept non-media memakai
- * ACTION_OPEN_DOCUMENT. Mode multiple -> EXTRA_ALLOW_MULTIPLE (hasil multi
- * dibaca parseResult dari clipData). URI proxy Photo Picker tidak masalah di
- * sini karena hasilnya tidak diteruskan mentah: preparePickedMedia membaca
- * berkasnya di proses aplikasi lalu menyerahkan berkas cache yang stabil.
+ * Intent pemilih berkas dari accept/mode input file halaman.
+ * Accept bisa berupa mime (pola "image/" diikuti bintang), gabungan koma,
+ * atau ekstensi (".jpg") — semuanya dinormalisasi ke mime. Slot media memakai
+ * ACTION_GET_CONTENT (Photo Picker sistem); accept non-media memakai
+ * ACTION_OPEN_DOCUMENT. Mode multiple -> EXTRA_ALLOW_MULTIPLE (hasil
+ * multi dibaca parseResult dari clipData).
  */
 private fun buildFileChooserIntent(
     params: WebChromeClient.FileChooserParams?,
 ): Intent {
-    val accepts = normalizeAcceptTypes(params)
+    val accepts = params?.acceptTypes.orEmpty()
+        .flatMap { it.split(',') }
+        .map { it.trim().lowercase(Locale.US) }
+        .filter { it.isNotEmpty() }
+        .map { accept ->
+            if (accept.startsWith(".")) {
+                MimeTypeMap.getSingleton()
+                    .getMimeTypeFromExtension(accept.removePrefix(".")) ?: accept
+            } else {
+                accept
+            }
+        }
+        .distinct()
     val mediaOnly = accepts.isNotEmpty() && accepts.all {
         it == "*/*" || it.startsWith("image/") || it.startsWith("video/")
     }
@@ -726,61 +663,28 @@ private fun buildFileChooserIntent(
     return intent
 }
 
-/** Hasil persiapan media slot: URI siap serah + peringatan jujur bila ada. */
-private class PreparedSlotMedia(val uri: Uri, val warning: String?)
-
-/** Sebab kegagalan persiapan dalam bahasa singkat untuk toast diagnostik. */
-private fun slotFailureReason(e: Throwable): String = when (e) {
-    is SecurityException -> "izin baca berkas ditolak"
-    is FileNotFoundException -> "berkas tidak ditemukan"
-    else -> "berkas tidak bisa dibaca"
-}
-
-private val SLOT_IMAGE_EXTS = setOf(
-    "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "bmp", "gif", "svg",
-)
-
 /**
- * Siapkan media pilihan picker untuk diserahkan ke WebView editor dan
- * kembalikan URI FileProvider-nya (authority mengikuti manifest:
- * <applicationId>.FileProvider — context.packageName memang applicationId
- * termasuk suffix varian, dan cache-path sudah terdaftar di provider_paths).
- * WebView membaca URI ini lewat ContentResolver proses aplikasi sendiri
- * (dokumentasi WebView: ia bisa mengakses berkas yang bisa diakses aplikasi),
- * jadi grant ke package sendiri di bawah hanya penegas, bukan syarat.
+ * Salin media pilihan picker ke cache aplikasi dan kembalikan URI
+ * FileProvider-nya (authority mengikuti manifest: <applicationId>.FileProvider,
+ * cache-path sudah terdaftar di provider_paths).
  *
- * Kenapa tidak diteruskan mentah, dua lapis:
- * 1. Proxy URI Photo Picker (content://media/picker/...) melaporkan
- *    last_modified yang berubah-ubah, sehingga Chromium menolak berkasnya
- *    saat halaman membacanya (ERR_UPLOAD_FILE_CHANGED) tanpa pesan apa pun.
- * 2. Foto HP mentah sering ditolak editor web diam-diam: HEIC/HEIF yang
- *    tidak bisa didecode Chromium, dimensi puluhan MP / berkas belasan MB
- *    melewati batas canvas/editor, nama tampilan sangat panjang (salinan
- *    gagal ENAMETOOLONG) atau ekstensinya tidak cocok isi sehingga mime
- *    hasil query kosong/octet-stream dan validasi tipe editor gagal.
- *
- * Karena itu foto (selain GIF/SVG yang memang dibaca Chromium apa adanya)
- * dikonversi ke JPEG sRGB sisi terpanjang maks [SLOT_IMAGE_MAX_SIDE] dengan
- * orientasi EXIF diterapkan — PNG bila foto punya alfa atau accept halaman
- * hanya mengizinkan PNG; bila accept hanya mengizinkan format lain (mis.
- * WebP) berkas disalin apa adanya. Video selalu disalin apa adanya.
- * Nama berkas hasil selalu sederhana ("slot-<waktu>.jpg" dsb.) dengan
- * ekstensi yang cocok mime-nya, lalu URI-nya diverifikasi bisa di-query dan
- * dibaca ulang lewat resolver sebelum diserahkan. Konversi yang gagal tidak
- * ditelan: berkas asli disalin dan [PreparedSlotMedia.warning] menyebut
- * sebabnya untuk di-toast pemanggil. Berkas dicatat di holder dan baru
- * dihapus saat editor ditutup, karena halaman dapat membaca ulang berkasnya
- * saat export.
+ * Ini perbaikan akar bug slot tidak berubah: proxy URI Photo Picker
+ * (content://media/picker/...) melaporkan last_modified yang berubah-ubah,
+ * sehingga Chromium WebView menolak berkasnya saat halaman membacanya
+ * (ERR_UPLOAD_FILE_CHANGED) tanpa pesan apa pun. Membaca URI itu dari
+ * proses aplikasi sendiri berhasil karena grant picker diberikan ke
+ * package ini; berkas cache hasil salinan punya nama, ekstensi, mime, dan
+ * lastModified yang stabil, jadi preview slot halaman ter-update.
+ * Berkas dicatat di holder dan baru dihapus saat editor ditutup, karena
+ * halaman dapat membaca ulang berkasnya saat export.
  */
-private fun preparePickedMedia(
+private fun copyPickedMediaToCache(
     context: Context,
     uri: Uri,
     holder: FileChooserHolder,
-    accepts: List<String>,
-): PreparedSlotMedia {
+): Uri {
     val resolver = context.contentResolver
-    val mime = resolver.getType(uri)?.lowercase(Locale.US)
-        ?.substringBefore(';')?.trim().orEmpty()
+    val mime = resolver.getType(uri)?.lowercase(Locale.US).orEmpty()
     var displayName = ""
     runCatching {
         resolver.query(
@@ -792,62 +696,20 @@ private fun preparePickedMedia(
             }
         }
     }
-    val displayExt = displayName.substringAfterLast('.', "")
-        .lowercase(Locale.US)
-        .takeIf { it.matches(Regex("[a-z0-9]{1,5}")) }.orEmpty()
-    val isImage = mime.startsWith("image/") ||
-        ((mime.isEmpty() || mime == "application/octet-stream") &&
-            displayExt in SLOT_IMAGE_EXTS)
-    val dir = File(context.cacheDir, SLOT_COPY_DIR).apply { mkdirs() }
-
-    var warning: String? = null
-    val keepAsIs = mime == "image/gif" || mime == "image/svg+xml" ||
-        displayExt == "gif" || displayExt == "svg"
-    if (isImage && !keepAsIs) {
-        val jpegAllowed = accepts.isEmpty() || accepts.any {
-            it == "*/*" || it == "image/*" || it == "image/jpeg" || it == "image/jpg"
-        }
-        val pngAllowed = accepts.isEmpty() || accepts.any {
-            it == "*/*" || it == "image/*" || it == "image/png"
-        }
-        if (jpegAllowed || pngAllowed) {
-            try {
-                val converted = convertImageToSlotFile(
-                    context, uri, dir, holder, forcePng = !jpegAllowed,
-                )
-                return PreparedSlotMedia(
-                    slotProviderUri(context, converted, "image"), null,
-                )
-            } catch (e: OutOfMemoryError) {
-                warning = "Foto pilihan terlalu besar untuk dikonversi " +
-                    "(memori tidak cukup); berkas asli dicoba. Kalau slot " +
-                    "tidak berubah, pakai foto JPG/PNG yang lebih kecil."
-            } catch (e: Exception) {
-                val format = mime.substringAfter('/', "").uppercase(Locale.US)
-                    .ifEmpty { displayExt.uppercase(Locale.US) }
-                    .ifEmpty { "pilihan" }
-                warning = "Foto $format gagal dikonversi " +
-                    "(${slotFailureReason(e)}); berkas asli dicoba. Kalau " +
-                    "slot tidak berubah, pakai foto JPG/PNG."
-            }
-        }
-    }
-
-    // Video / GIF / SVG / format khusus accept / jalan terakhir sesudah
-    // konversi gagal: salin apa adanya dengan nama ternormalisasi yang
-    // ekstensinya berasal dari mime (bukan nama tampilan yang bisa panjang,
-    // berkarakter aneh, atau ekstensinya menipu isi).
     val extFromMime = MimeTypeMap.getSingleton()
         .getExtensionFromMimeType(mime).orEmpty()
-    val copyExt = extFromMime.ifEmpty { displayExt }.ifEmpty {
-        when {
-            isImage -> "jpg"
-            mime.startsWith("video/") -> "mp4"
-            else -> "bin"
-        }
+    var safeName = displayName.substringAfterLast('/').substringAfterLast('\\')
+        .trim().replace(Regex("""[\\/:*?"<>|]"""), "_")
+    if (safeName.isBlank() || safeName == "." || safeName == "..") {
+        safeName = "slot-media" + if (extFromMime.isNotEmpty()) ".$extFromMime" else ""
+    } else if (!safeName.contains('.') && extFromMime.isNotEmpty()) {
+        safeName = "$safeName.$extFromMime"
     }
-    val dest = File(dir, slotFileName(copyExt))
-    synchronized(holder.copiedFiles) { holder.copiedFiles.add(dest) }
+    val dir = File(context.cacheDir, SLOT_COPY_DIR).apply { mkdirs() }
+    val dest = File(
+        dir,
+        "${System.currentTimeMillis()}-${System.nanoTime() % 100000}-$safeName",
+    )
     val input = resolver.openInputStream(uri)
         ?: error("Media pilihan tidak bisa dibaca")
     input.use { stream ->
@@ -857,193 +719,16 @@ private fun preparePickedMedia(
         dest.delete()
         error("Media pilihan kosong")
     }
-    val family = when {
-        isImage -> "image"
-        mime.startsWith("video/") -> "video"
-        else -> null
-    }
-    return PreparedSlotMedia(slotProviderUri(context, dest, family), warning)
-}
-
-/** Nama berkas slot sederhana dan unik; tanpa sisa nama tampilan picker. */
-private fun slotFileName(ext: String): String =
-    "slot-${System.currentTimeMillis()}-${System.nanoTime() % 100000}.$ext"
-
-/**
- * URI FileProvider untuk berkas slot + verifikasi baca ulang lewat resolver
- * (mime keluarga yang diharapkan, nama/ukuran dari query, dan byte pertama
- * benar-benar terbaca). Gagal verifikasi = lempar, supaya pemanggil beralih
- * ke berkas asli dengan toast diagnostik alih-alih menyerahkan URI mati.
- */
-private fun slotProviderUri(context: Context, file: File, family: String?): Uri {
+    synchronized(holder.copiedFiles) { holder.copiedFiles.add(dest) }
     val providerUri = FileProvider.getUriForFile(
-        context, context.packageName + ".FileProvider", file,
+        context, context.packageName + ".FileProvider", dest,
     )
     runCatching {
         context.grantUriPermission(
             context.packageName, providerUri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
         )
     }
-    val resolver = context.contentResolver
-    if (family != null) {
-        val type = resolver.getType(providerUri).orEmpty()
-        check(type.startsWith("$family/")) {
-            "Mime berkas slot tidak terbaca sebagai $family"
-        }
-    }
-    resolver.query(
-        providerUri,
-        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-        null, null, null,
-    )?.use { cursor ->
-        check(cursor.moveToFirst()) { "Berkas slot tidak bisa di-query" }
-        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-        check(sizeIdx < 0 || cursor.getLong(sizeIdx) > 0L) { "Berkas slot kosong" }
-    } ?: error("Berkas slot tidak bisa di-query")
-    val readable = resolver.openInputStream(providerUri)?.use { it.read() >= 0 }
-        ?: false
-    check(readable) { "Berkas slot tidak bisa dibaca ulang" }
     return providerUri
-}
-
-/**
- * Konversi foto pilihan ke JPEG sRGB (PNG bila [forcePng] atau ada alfa),
- * sisi terpanjang maks [SLOT_IMAGE_MAX_SIDE], orientasi EXIF diterapkan.
- * Decode memakai inSampleSize dari bounds supaya foto puluhan MP tidak
- * pernah ter-decode utuh, lalu satu pass Matrix (rotasi/cermin EXIF +
- * skala) menggambar ke bitmap hasil — tanpa salinan rotasi ukuran penuh.
- * Melempar bila format tidak dikenali decoder platform (mis. HEIC di HP
- * tanpa decoder HEIF); pemanggil yang memutuskan jalan terakhirnya.
- */
-private fun convertImageToSlotFile(
-    context: Context,
-    uri: Uri,
-    dir: File,
-    holder: FileChooserHolder,
-    forcePng: Boolean,
-): File {
-    val resolver = context.contentResolver
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { stream ->
-        BitmapFactory.decodeStream(stream, null, bounds)
-    } ?: error("Foto pilihan tidak bisa dibaca")
-    check(bounds.outWidth > 0 && bounds.outHeight > 0) {
-        "Format foto tidak dikenali"
-    }
-    var sample = 1
-    while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= SLOT_IMAGE_MAX_SIDE) {
-        sample *= 2
-    }
-    val options = BitmapFactory.Options().apply {
-        inSampleSize = sample
-        inPreferredConfig = Bitmap.Config.ARGB_8888
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Minta hasil decode langsung di sRGB (foto wide-gamut P3 dari
-            // kamera HP tidak lagi tampak pudar/bergeser di editor web).
-            inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
-        }
-    }
-    val src = resolver.openInputStream(uri)?.use { stream ->
-        BitmapFactory.decodeStream(stream, null, options)
-    } ?: error("Foto pilihan tidak bisa didecode")
-    try {
-        var rotation = 0
-        var flipped = false
-        runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                val exif = ExifInterface(stream)
-                rotation = exif.rotationDegrees
-                flipped = exif.isFlipped
-            }
-        }
-        val swap = rotation == 90 || rotation == 270
-        val rotatedW = if (swap) src.height else src.width
-        val rotatedH = if (swap) src.width else src.height
-        val scale = minOf(
-            1f, SLOT_IMAGE_MAX_SIDE.toFloat() / max(rotatedW, rotatedH),
-        )
-        val outW = max(1, (rotatedW * scale).roundToInt())
-        val outH = max(1, (rotatedH * scale).roundToInt())
-        val usePng = forcePng || src.hasAlpha()
-        val out = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Bitmap.createBitmap(
-                outW, outH, Bitmap.Config.ARGB_8888, true,
-                ColorSpace.get(ColorSpace.Named.SRGB),
-            )
-        } else {
-            Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        }
-        try {
-            val canvas = Canvas(out)
-            if (!usePng) canvas.drawColor(android.graphics.Color.WHITE)
-            // Urutan: geser ke pusat -> rotasi EXIF -> skala (+cermin bila
-            // EXIF flipped) -> geser ke pusat hasil. Kombinasi ini benar
-            // untuk kedelapan nilai orientasi EXIF.
-            val matrix = Matrix().apply {
-                postTranslate(-src.width / 2f, -src.height / 2f)
-                if (rotation != 0) postRotate(rotation.toFloat())
-                postScale(if (flipped) -scale else scale, scale)
-                postTranslate(outW / 2f, outH / 2f)
-            }
-            canvas.drawBitmap(
-                src, matrix,
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
-            )
-            val dest = File(dir, slotFileName(if (usePng) "png" else "jpg"))
-            synchronized(holder.copiedFiles) { holder.copiedFiles.add(dest) }
-            FileOutputStream(dest).use { output ->
-                val written = out.compress(
-                    if (usePng) Bitmap.CompressFormat.PNG
-                    else Bitmap.CompressFormat.JPEG,
-                    if (usePng) 100 else SLOT_JPEG_QUALITY,
-                    output,
-                )
-                check(written) { "Gagal menulis foto hasil konversi" }
-            }
-            if (dest.length() <= 0L) {
-                dest.delete()
-                error("Foto hasil konversi kosong")
-            }
-            return dest
-        } finally {
-            out.recycle()
-        }
-    } finally {
-        src.recycle()
-    }
-}
-
-/**
- * Sesudah callback chooser diserahkan, beri halaman waktu memprosesnya lalu
- * periksa catatan hook diagnostik: bila peristiwa change tidak pernah sampai
- * (callback ditolak Chromium / input tidak merespons), toast jujur bersyarat
- * — bukan klaim gagal mutlak, karena editor yang memakai API pemilih lain
- * bisa saja berhasil tanpa peristiwa change yang terlihat hook.
- */
-private fun scheduleSlotResponseCheck(
-    holder: WebViewHolder,
-    sentAt: Long,
-    appContext: Context,
-) {
-    val webView = holder.webView ?: return
-    Handler(Looper.getMainLooper()).postDelayed({
-        if (holder.webView !== webView) return@postDelayed
-        runCatching {
-            webView.evaluateJavascript(
-                "(window.__antidopLastSlot && " +
-                    "window.__antidopLastSlot.at >= ${sentAt - 1000}) ? 'seen' : 'none'"
-            ) { result ->
-                if (result == "\"none\"") {
-                    Toast.makeText(
-                        appContext,
-                        "Berkas sudah dikirim, tapi editor belum merespons. " +
-                            "Kalau slot belum berubah, ketuk slot lalu pilih lagi.",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-            }
-        }
-    }, 3500)
 }
 
 private fun isTemplateHost(url: String?): Boolean {
@@ -1184,7 +869,6 @@ private class TemplateDownloadBridge(
     private val appContext: Context,
     private val onBusy: (Boolean) -> Unit,
     private val onMessage: (String) -> Unit,
-    private val onSlotMessage: (String, Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
@@ -1255,17 +939,6 @@ private class TemplateDownloadBridge(
             if (savedTo != null) "Hasil export tersimpan di $savedTo"
             else "Hasil export gagal disimpan. Coba export lagi."
         )
-    }
-
-    /**
-     * Laporan hook diagnostik slot (SLOT_HOOK_JS): "ok" berarti peristiwa
-     * change sampai ke halaman dan berkasnya ter-decode di sana; "error"
-     * berarti editor menerima berkasnya tapi formatnya gagal dibaca.
-     */
-    @JavascriptInterface
-    fun slotStatus(status: String, message: String) {
-        val ok = status == "ok"
-        mainHandler.post { onSlotMessage(message, ok) }
     }
 
     @JavascriptInterface
@@ -1400,127 +1073,5 @@ private val DOWNLOAD_HOOK_JS = """
       window.__antidopSaveBlob(href, a.getAttribute('download') || '');
     }
   }, true);
-})();
-""".trimIndent()
-
-/**
- * Hook diagnostik slot di halaman editor: dengarkan peristiwa change pada
- * input file (yang terpasang di dokumen maupun yang dibuat dinamis lalu
- * di-click programatis tanpa ditempel ke DOM), catat berkas terakhir di
- * window.__antidopLastSlot untuk pemeriksaan scheduleSlotResponseCheck, dan
- * uji decode berkasnya di konteks halaman (createImageBitmap untuk foto,
- * metadata <video> untuk video). Hasilnya dilaporkan ke Kotlin lewat
- * jembatan yang sama dengan unduhan. Hook ini murni pengamat: tidak
- * preventDefault, tidak mengubah berkas, dan semua jalurnya dibungkus
- * try/catch supaya kegagalan diagnostik tidak pernah mengganggu editor.
- */
-private val SLOT_HOOK_JS = """
-(function(){
-  if (window.__antidopSlotHook) return;
-  window.__antidopSlotHook = true;
-  var lastKey = '';
-  var lastAt = 0;
-  function report(status, msg){
-    try { $DOWNLOAD_BRIDGE.slotStatus(status, msg); } catch(e){}
-  }
-  function check(file){
-    var key = file.name + '|' + file.size + '|' + file.lastModified;
-    var now = Date.now();
-    if (key === lastKey && now - lastAt < 3000) return;
-    lastKey = key;
-    lastAt = now;
-    var type = file.type || '';
-    window.__antidopLastSlot = {
-      name: file.name, type: type, size: file.size, at: now, status: 'checking'
-    };
-    function ok(kind){
-      if (window.__antidopLastSlot) window.__antidopLastSlot.status = 'ok';
-      report('ok', kind === 'video' ? 'Video diterima editor' : 'Foto diterima editor');
-    }
-    function bad(kind){
-      if (window.__antidopLastSlot) window.__antidopLastSlot.status = 'error';
-      if (kind === 'video') {
-        report('error', 'Editor menerima video, tapi formatnya (' +
-          (type || 'tidak dikenal') + ') gagal dibaca. Kalau slot tidak ' +
-          'berubah, pakai video MP4 H.264.');
-      } else {
-        report('error', 'Editor menerima foto, tapi formatnya (' +
-          (type || 'tidak dikenal') + ') gagal dibaca. Coba foto JPG/PNG lain.');
-      }
-    }
-    try {
-      if (type === 'image/gif' || type === 'image/svg+xml') {
-        ok('image');
-      } else if (type.indexOf('image/') === 0) {
-        if (window.createImageBitmap) {
-          createImageBitmap(file).then(function(b){
-            try { b.close(); } catch(e){}
-            ok('image');
-          }, function(){ bad('image'); });
-        } else {
-          var img = new Image();
-          var imgUrl = URL.createObjectURL(file);
-          img.onload = function(){ URL.revokeObjectURL(imgUrl); ok('image'); };
-          img.onerror = function(){ URL.revokeObjectURL(imgUrl); bad('image'); };
-          img.src = imgUrl;
-        }
-      } else if (type.indexOf('video/') === 0) {
-        var v = document.createElement('video');
-        var vidUrl = URL.createObjectURL(file);
-        var done = false;
-        v.preload = 'metadata';
-        v.muted = true;
-        v.onloadedmetadata = function(){
-          if (done) return;
-          done = true;
-          URL.revokeObjectURL(vidUrl);
-          ok('video');
-        };
-        v.onerror = function(){
-          if (done) return;
-          done = true;
-          URL.revokeObjectURL(vidUrl);
-          bad('video');
-        };
-        setTimeout(function(){
-          if (!done) { done = true; URL.revokeObjectURL(vidUrl); }
-        }, 10000);
-        v.src = vidUrl;
-      } else {
-        if (window.__antidopLastSlot) window.__antidopLastSlot.status = 'error';
-        report('error', 'Editor menerima berkas tanpa format media yang ' +
-          'dikenal (' + (type || 'kosong') + '). Coba foto JPG/PNG atau video MP4.');
-      }
-    } catch(e) {
-      // Diagnostik gagal tidak boleh mengganggu editor.
-    }
-  }
-  function watch(input){
-    try {
-      if (!input || input.__antidopWatched) return;
-      input.__antidopWatched = true;
-      input.addEventListener('change', function(){
-        if (input.files && input.files[0]) check(input.files[0]);
-      });
-    } catch(e){}
-  }
-  document.addEventListener('change', function(e){
-    var t = e.target;
-    if (t && t.tagName === 'INPUT' && t.type === 'file' &&
-        t.files && t.files[0]) {
-      check(t.files[0]);
-    }
-  }, true);
-  try {
-    var proto = window.HTMLInputElement && HTMLInputElement.prototype;
-    if (proto && proto.click && !proto.__antidopClickHook) {
-      var origClick = proto.click;
-      proto.__antidopClickHook = true;
-      proto.click = function(){
-        try { if (this.type === 'file') watch(this); } catch(e){}
-        return origClick.apply(this, arguments);
-      };
-    }
-  } catch(e){}
 })();
 """.trimIndent()
