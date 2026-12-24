@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -90,6 +91,7 @@ import com.antidop.music.assistant.AssistantLlm
 import com.antidop.music.assistant.AssistantMessage
 import com.antidop.music.assistant.AssistantReply
 import com.antidop.music.constants.AccountNameKey
+import com.antidop.music.constants.AiProviderKey
 import com.antidop.music.constants.OpenRouterApiKey
 import com.antidop.music.constants.OpenRouterBaseUrlKey
 import com.antidop.music.constants.OpenRouterDefaultBaseUrl
@@ -98,6 +100,7 @@ import com.antidop.music.constants.OpenRouterModelKey
 import com.antidop.music.constants.ProfileLocalNameV2Key
 import com.antidop.music.ui.mode.EXTRA_TARGET_MODE
 import com.antidop.music.utils.rememberPreference
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 
@@ -132,6 +135,9 @@ fun TanyaAntidopScreen(navController: NavController) {
     }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // True selama menunggu jawaban pertama muncul (titik-titik mengetik),
+    // termasuk saat perintah datang dari chip tanpa bubble pengguna.
+    var awaitingReply by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
@@ -147,7 +153,12 @@ fun TanyaAntidopScreen(navController: NavController) {
     val metadataFlow = playerConnection?.mediaMetadata
         ?: kotlinx.coroutines.flow.MutableStateFlow<com.antidop.music.models.MediaMetadata?>(null)
     val currentMetadata by metadataFlow.collectAsState()
-    val hasSong = currentMetadata != null
+    val playbackStateFlow = playerConnection?.playbackState
+        ?: kotlinx.coroutines.flow.MutableStateFlow(1)
+    val playbackState by playbackStateFlow.collectAsState()
+    // Miniplayer tampil bila ada lagu di pemutar; flow metadata saja bisa
+    // tertinggal sesaat, jadi ikut state pemutar (2=buffering,3=ready,4=ended).
+    val hasSong = currentMetadata != null || playbackState in 2..4
 
     fun persist() {
         AssistantChatStore.save(context, messages.toList())
@@ -161,8 +172,35 @@ fun TanyaAntidopScreen(navController: NavController) {
         }
     }
 
-    fun appendAssistant(message: AssistantMessage) {
-        messages.add(message)
+    /**
+     * Tampilkan jawaban asisten dengan efek mengetik halus: teks muncul
+     * bertahap, kartu final (chip aksi/daftar lagu) utuh setelah animasi.
+     * Jawaban navigasi tidak di-typewriter supaya perpindahan halaman
+     * tidak terasa tertunda.
+     */
+    suspend fun revealMessage(message: AssistantMessage, typewriter: Boolean) {
+        awaitingReply = false
+        if (!typewriter || message.text.length < 24) {
+            messages.add(message)
+            persist()
+            return
+        }
+        val partial = message.copy(text = "", actions = emptyList(), songs = emptyList())
+        messages.add(partial)
+        val total = message.text.length
+        val step = maxOf(2, total / 42)
+        var shown = 0
+        while (shown < total) {
+            shown = minOf(total, shown + step)
+            // Jangan potong pasangan surrogate (emoji) di tengah.
+            if (shown < total && message.text[shown - 1].isHighSurrogate()) shown++
+            val idx = messages.indexOfFirst { it.id == message.id }
+            if (idx < 0) break
+            messages[idx] = partial.copy(text = message.text.substring(0, shown))
+            if (shown < total) delay(26)
+        }
+        val idx = messages.indexOfFirst { it.id == message.id }
+        if (idx >= 0) messages[idx] = message else messages.add(message)
         persist()
     }
 
@@ -180,42 +218,51 @@ fun TanyaAntidopScreen(navController: NavController) {
             persist()
         }
         busy = true
+        awaitingReply = true
         scope.launch {
             try {
+                val startedAt = System.currentTimeMillis()
                 val reply = runCatching { engine.handle(text) }.getOrNull()
                 if (reply != null) {
-                    appendAssistant(reply.message)
+                    // Beri indikator mengetik waktu tampil sebentar walau
+                    // perintah lokal selesai seketika; pencarian katalog
+                    // yang memang lama tidak ditambah jeda lagi.
+                    val isNavigation = reply.navRoute != null || reply.modeId != null
+                    val minTypingMs = if (isNavigation) 280L else 420L
+                    val elapsed = System.currentTimeMillis() - startedAt
+                    if (elapsed < minTypingMs) delay(minTypingMs - elapsed)
+                    revealMessage(reply.message, typewriter = !isNavigation)
                     applyEffects(reply)
                 } else {
-                    answerWithLlm(
+                    val finalMessage = answerWithLlm(
                         context = context,
                         engine = engine,
                         history = messages.toList(),
                         question = text,
-                        onPlaceholder = { placeholder -> messages.add(placeholder) },
-                        onUpdate = { updated ->
-                            val idx = messages.indexOfFirst { it.id == updated.id }
-                            if (idx >= 0) messages[idx] = updated
+                        onStreaming = { streamed ->
+                            awaitingReply = false
+                            val idx = messages.indexOfFirst { it.id == streamed.id }
+                            if (idx >= 0) messages[idx] = streamed else messages.add(streamed)
                         },
-                        onDone = { persist() },
                     )
+                    if (finalMessage != null) {
+                        revealMessage(finalMessage, typewriter = true)
+                    } else {
+                        persist()
+                    }
                 }
             } finally {
                 busy = false
+                awaitingReply = false
             }
         }
     }
 
-    LaunchedEffect(messages.size, busy) {
-        if (messages.isNotEmpty()) {
-            runCatching { listState.animateScrollToItem(messages.size - 1) }
-        }
-    }
-    // Ikuti pertumbuhan teks streaming
     val lastTextLength = messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(lastTextLength / 240) {
-        if (busy && messages.isNotEmpty()) {
-            runCatching { listState.scrollToItem(messages.size - 1) }
+    LaunchedEffect(messages.size, awaitingReply, lastTextLength / 120) {
+        val itemCount = messages.size + if (awaitingReply) 1 else 0
+        if (itemCount > 0) {
+            runCatching { listState.scrollToItem(itemCount - 1) }
         }
     }
 
@@ -242,6 +289,13 @@ fun TanyaAntidopScreen(navController: NavController) {
                     modifier = Modifier.size(20.dp),
                 )
             }
+            Box(
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(Navy.Accent),
+            )
             Text(
                 text = "Tanya Antidop",
                 color = Navy.TextPrimary,
@@ -249,7 +303,7 @@ fun TanyaAntidopScreen(navController: NavController) {
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 9.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -303,7 +357,7 @@ fun TanyaAntidopScreen(navController: NavController) {
                         }
                     }
                 }
-                if (busy && messages.lastOrNull()?.fromUser == true) {
+                if (awaitingReply) {
                     item(key = "typing") { TypingIndicator() }
                 }
             }
@@ -313,7 +367,7 @@ fun TanyaAntidopScreen(navController: NavController) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = if (hasSong) 84.dp else 14.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = if (hasSong) 88.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -338,6 +392,7 @@ fun TanyaAntidopScreen(navController: NavController) {
                     textStyle = TextStyle(color = Navy.TextPrimary, fontSize = 15.sp),
                     cursorBrush = SolidColor(Navy.Accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    maxLines = 4,
                     keyboardActions = KeyboardActions(
                         onSend = {
                             val text = input
@@ -353,7 +408,13 @@ fun TanyaAntidopScreen(navController: NavController) {
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape)
-                    .background(if (input.isBlank() || busy) Navy.Chip else Color.White)
+                    .background(
+                        if (input.isBlank() || busy) {
+                            Brush.linearGradient(listOf(Navy.Chip, Navy.Chip))
+                        } else {
+                            Brush.linearGradient(listOf(Navy.Accent, Color(0xFF7C5CFF)))
+                        },
+                    )
                     .clickable(enabled = input.isNotBlank() && !busy) {
                         val text = input
                         input = ""
@@ -364,7 +425,7 @@ fun TanyaAntidopScreen(navController: NavController) {
                 Icon(
                     Icons.AutoMirrored.Rounded.Send,
                     contentDescription = "Kirim",
-                    tint = if (input.isBlank() || busy) Navy.TextSecondary else Color(0xFF0B1120),
+                    tint = if (input.isBlank() || busy) Navy.TextSecondary else Color.White,
                     modifier = Modifier.size(21.dp),
                 )
             }
@@ -382,44 +443,44 @@ fun TanyaAntidopScreen(navController: NavController) {
     }
 }
 
-/** Jawaban pertanyaan umum via LLM pengguna; jujur bila belum terhubung. */
+/**
+ * Jawaban pertanyaan umum via LLM pengguna; jujur bila belum terhubung.
+ * Selama streaming, [onStreaming] menerima kartu yang teksnya tumbuh dan
+ * fungsi ini mengembalikan null. Bila tidak ada streaming yang tampil
+ * (belum ada key / error sebelum token pertama / server non-streaming),
+ * pesan final dikembalikan supaya pemanggil menampilkannya dengan
+ * efek mengetik yang sama seperti jawaban lokal.
+ */
 private suspend fun answerWithLlm(
     context: Context,
     engine: AssistantEngine,
     history: List<AssistantMessage>,
     question: String,
-    onPlaceholder: (AssistantMessage) -> Unit,
-    onUpdate: (AssistantMessage) -> Unit,
-    onDone: () -> Unit,
-) {
+    onStreaming: (AssistantMessage) -> Unit,
+): AssistantMessage? {
     val config = AssistantLlm.loadConfig(context)
     if (!config.isConfigured) {
-        onPlaceholder(
-            AssistantMessage(
-                id = System.nanoTime(),
-                fromUser = false,
-                title = "AI belum terhubung",
-                text = "Pertanyaan umum seperti itu butuh AI, dan API key-nya belum diatur — aku tidak mau pura-pura menjawab.\n" +
-                    "Atur API key milikmu sendiri (OpenAI-compatible) sekali saja, atau pakai perintah lokal yang langsung jalan di bawah ini.",
-                actions = listOf(
-                    AssistantAction("Atur API key", "__ai_dialog", primary = true),
-                    AssistantAction("Lirik terlalu cepat", "lirik terlalu cepat"),
-                    AssistantAction("Ke reff", "ke reff"),
-                    AssistantAction("Lagu teratas bulan ini", "lagu teratas bulan ini"),
-                    AssistantAction("Bantuan", "bantuan"),
-                ),
+        return AssistantMessage(
+            id = System.nanoTime(),
+            fromUser = false,
+            title = "AI belum terhubung",
+            text = "Pertanyaan umum seperti itu butuh AI, dan API key-nya belum diatur — aku tidak mau pura-pura menjawab.\n" +
+                "Yang gratis: buat API key Gemini di Google AI Studio, tempel sekali di pengaturan AI, setelah itu pertanyaan umum kujawab langsung di sini. " +
+                "Perintah lokal (putar lagu, lirik, timer, buka halaman) tetap jalan tanpa AI.",
+            actions = listOf(
+                AssistantAction("Atur API key Gemini", "__ai_dialog", primary = true),
+                AssistantAction("Lagu teratas bulan ini", "lagu teratas bulan ini"),
+                AssistantAction("Bantuan", "bantuan"),
             ),
         )
-        onDone()
-        return
     }
 
     val placeholder = AssistantMessage(
         id = System.nanoTime(),
         fromUser = false,
-        text = "…",
+        text = "",
     )
-    onPlaceholder(placeholder)
+    var streamed = false
     val systemPrompt = AssistantLlm.buildSystemPrompt(
         currentSongLine = engine.currentSongLine(),
         statsLine = runCatching { engine.statsLine() }.getOrNull(),
@@ -428,32 +489,49 @@ private suspend fun answerWithLlm(
     val turns = history
         .filter { it.text.isNotBlank() && it.id != placeholder.id }
         .map { it.fromUser to it.text }
-    try {
+        // Bubble pertanyaan saat ini sudah ada di history; jangan kirim dua kali.
+        .let { list ->
+            if (list.lastOrNull()?.let { it.first && it.second == question } == true) {
+                list.dropLast(1)
+            } else {
+                list
+            }
+        }
+    return try {
         val answer = AssistantLlm.chat(
             config = config,
             systemPrompt = systemPrompt,
             history = turns,
             userText = question,
             onPartial = { partial ->
-                onUpdate(placeholder.copy(text = partial))
+                streamed = true
+                onStreaming(placeholder.copy(text = partial))
             },
         )
-        onUpdate(placeholder.copy(text = answer))
+        if (streamed) {
+            onStreaming(placeholder.copy(text = answer))
+            null
+        } else {
+            placeholder.copy(text = answer)
+        }
     } catch (e: Exception) {
-        onUpdate(
-            placeholder.copy(
-                title = "AI tidak menjawab",
-                text = (e.message ?: "Terjadi kesalahan saat menghubungi server AI.") +
-                    "\nPerintah lokal tetap bisa dipakai tanpa AI.",
-                actions = listOf(
-                    AssistantAction("Atur API key", "__ai_dialog", primary = true),
-                    AssistantAction("Coba lagi", question),
-                    AssistantAction("Bantuan", "bantuan"),
-                ),
+        val error = placeholder.copy(
+            title = "AI tidak menjawab",
+            text = (e.message ?: "Terjadi kesalahan saat menghubungi server AI.") +
+                "\nPerintah lokal tetap bisa dipakai tanpa AI.",
+            actions = listOf(
+                AssistantAction("Atur API key", "__ai_dialog", primary = true),
+                AssistantAction("Coba lagi", question),
+                AssistantAction("Bantuan", "bantuan"),
             ),
         )
+        if (streamed) {
+            onStreaming(error)
+            null
+        } else {
+            error
+        }
     }
-    onDone()
 }
 
 /** Buka mode aplikasi (pola sama seperti ModeAccess.openMode). */
@@ -524,7 +602,7 @@ private fun GreetingBlock(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             listOf(
-                "Lirik terlalu cepat",
+                "Lagu apa ini",
                 "Ke reff",
                 "Timer tidur 30 menit",
                 "Lagu teratas bulan ini",
@@ -550,10 +628,18 @@ private fun UserBubble(text: String) {
                         topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp,
                     ),
                 )
-                .background(Color.White)
+                .background(
+                    Brush.verticalGradient(listOf(Color.White, Color(0xFFE7EDF9))),
+                )
                 .padding(horizontal = 16.dp, vertical = 11.dp),
         ) {
-            Text(text = text, color = Color(0xFF0B1120), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = text,
+                color = Color(0xFF0B1120),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 21.sp,
+            )
         }
     }
 }
@@ -570,7 +656,9 @@ private fun AssistantCard(message: AssistantMessage, onAction: (AssistantAction)
                         topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp,
                     ),
                 )
-                .background(Navy.Card)
+                .background(
+                    Brush.verticalGradient(listOf(Navy.Card, Color(0xFF10182B))),
+                )
                 .border(
                     1.dp,
                     Navy.CardBorder,
@@ -676,6 +764,11 @@ private fun ActionChip(action: AssistantAction, onClick: () -> Unit) {
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(if (action.primary) Color.White else Navy.Chip)
+            .border(
+                1.dp,
+                if (action.primary) Color.Transparent else Color.White.copy(alpha = 0.10f),
+                RoundedCornerShape(50),
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 9.dp),
     ) {
@@ -693,28 +786,42 @@ private fun TypingIndicator() {
     val transition = rememberInfiniteTransition(label = "typing")
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Navy.Card)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .clip(
+                RoundedCornerShape(
+                    topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp,
+                ),
+            )
+            .background(
+                Brush.verticalGradient(listOf(Navy.Card, Color(0xFF10182B))),
+            )
+            .border(
+                1.dp,
+                Navy.CardBorder,
+                RoundedCornerShape(
+                    topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp,
+                ),
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(3) { i ->
-            val alpha by transition.animateFloat(
-                initialValue = 0.25f,
+            val phase by transition.animateFloat(
+                initialValue = 0f,
                 targetValue = 1f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 500, delayMillis = i * 160),
+                    animation = tween(durationMillis = 480, delayMillis = i * 150),
                     repeatMode = RepeatMode.Reverse,
                 ),
                 label = "dot$i",
             )
             Box(
                 modifier = Modifier
-                    .size(7.dp)
-                    .alpha(alpha)
+                    .offset(y = (-3f * phase).dp)
+                    .size(8.dp)
+                    .alpha(0.35f + 0.65f * phase)
                     .clip(CircleShape)
-                    .background(Navy.TextSecondary),
+                    .background(Navy.TextPrimary),
             )
         }
     }
@@ -722,6 +829,7 @@ private fun TypingIndicator() {
 
 @Composable
 private fun AiConfigDialog(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
+    var aiProvider by rememberPreference(AiProviderKey, defaultValue = "OpenRouter")
     var apiKey by rememberPreference(OpenRouterApiKey, defaultValue = "")
     var baseUrl by rememberPreference(OpenRouterBaseUrlKey, defaultValue = OpenRouterDefaultBaseUrl)
     var model by rememberPreference(OpenRouterModelKey, defaultValue = OpenRouterDefaultModel)
@@ -749,13 +857,30 @@ private fun AiConfigDialog(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Pakai API key milikmu sendiri (OpenAI-compatible). " +
-                        "Tersimpan lokal di HP ini saja dan sama dengan yang dipakai Pengaturan AI / terjemahan lirik. " +
-                        "Perintah lokal tetap jalan tanpa AI.",
+                    text = "Paling gampang dan gratis: Gemini dari Google AI Studio. " +
+                        "Buat API key gratis di aistudio.google.com/apikey, tempel sekali di bawah, selesai. " +
+                        "Provider OpenAI-compatible lain juga bisa. Tersimpan lokal di HP ini saja; perintah lokal tetap jalan tanpa AI.",
                     color = Navy.TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                 )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
+                        .clickable {
+                            urlField = AssistantLlm.GEMINI_OPENAI_BASE_URL
+                            modelField = AssistantLlm.GEMINI_DEFAULT_MODEL
+                        }
+                        .padding(horizontal = 15.dp, vertical = 9.dp),
+                ) {
+                    Text(
+                        text = "Pakai Gemini gratis (${AssistantLlm.GEMINI_DEFAULT_MODEL})",
+                        color = Color(0xFF0B1120),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 OutlinedTextField(
                     value = urlField,
                     onValueChange = { urlField = it },
@@ -791,7 +916,22 @@ private fun AiConfigDialog(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
                 onClick = {
                     apiKey = keyField.trim()
                     baseUrl = urlField.trim().ifBlank { OpenRouterDefaultBaseUrl }
-                    model = modelField.trim().ifBlank { OpenRouterDefaultModel }
+                    model = modelField.trim().ifBlank {
+                        if (baseUrl.contains("generativelanguage.googleapis.com")) {
+                            AssistantLlm.GEMINI_DEFAULT_MODEL
+                        } else {
+                            OpenRouterDefaultModel
+                        }
+                    }
+                    aiProvider = when {
+                        baseUrl.contains("generativelanguage.googleapis.com") -> "Gemini"
+                        baseUrl.contains("openrouter.ai") -> "OpenRouter"
+                        baseUrl.contains("api.openai.com") -> "OpenAI"
+                        baseUrl.contains("perplexity.ai") -> "Perplexity"
+                        baseUrl.contains("anthropic.com") -> "Claude"
+                        baseUrl.contains("api.x.ai") -> "XAi"
+                        else -> "Custom"
+                    }
                     onDismiss()
                 },
             ) {

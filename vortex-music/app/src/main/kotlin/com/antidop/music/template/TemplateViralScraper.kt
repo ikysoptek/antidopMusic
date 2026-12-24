@@ -461,6 +461,24 @@ object TemplateViralScraper {
     private fun parseItem(o: JSONObject): TemplateItem {
         val id = o.str("id")
         val pv = o.str("preview_v").let { if (it.isNotEmpty()) "?v=${enc(it)}" else "" }
+        // Sumber pratinjau yang dikenal hanya satu berkas
+        // /api/t/<id>/preview.mp4?v=<preview_v> — API tidak mengekspos
+        // parameter kualitas/varian resolusi, dan mengarang parameter
+        // semacam itu hanya berisiko ditolak server. Satu-satunya jalan
+        // naik kelas yang sah: bila payload suatu saat membawa field URL
+        // pratinjau HD/Original yang eksplisit, pakai itu; selain itu
+        // berkas preview.mp4 apa adanya (ketajaman lalu urusan rendering
+        // pemutar, bukan downscale di sini — URL tidak pernah diperkecil).
+        val hdPreviewUrl = listOf(
+            "preview_hd_url", "hd_preview_url", "preview_high_url",
+            "high_preview_url", "original_preview_url", "preview_original_url",
+        ).firstNotNullOfOrNull { key ->
+            o.str(key).trim().takeIf { candidate ->
+                candidate.startsWith("https://") &&
+                    (candidate.contains(".mp4") || candidate.contains(".webm") ||
+                        candidate.contains(".m3u8") || candidate.contains("/preview"))
+            }
+        }
         return TemplateItem(
             id = id, title = o.str("title"), app = o.str("app"), tier = o.str("tier"),
             ai = o.optBoolean("ai", false), ratio = o.str("ratio"),
@@ -468,7 +486,8 @@ object TemplateViralScraper {
             height = if (o.has("height") && !o.isNull("height")) o.optInt("height") else null,
             durationS = if (o.has("duration_s") && !o.isNull("duration_s")) o.optDouble("duration_s") else null,
             slots = if (o.has("slots") && !o.isNull("slots")) o.optInt("slots") else null,
-            previewUrl = if (id.isNotEmpty()) "$BASE/api/t/${enc(id)}/preview.mp4$pv" else "",
+            previewUrl = hdPreviewUrl
+                ?: if (id.isNotEmpty()) "$BASE/api/t/${enc(id)}/preview.mp4$pv" else "",
             coverUrl = if (id.isNotEmpty()) "$BASE/api/t/${enc(id)}/cover" else "",
             pageUrl = if (id.isNotEmpty()) "$BASE/t/${enc(id)}" else "",
         )
@@ -869,4 +888,3 @@ object TemplateViralScraper {
     }
 }
 
-private typealias BigInteger = java.math.BigInteger

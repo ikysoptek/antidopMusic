@@ -12,13 +12,20 @@
 package com.antidop.music.assistant
 
 import android.content.Context
+import com.antidop.innertube.YouTube
+import com.antidop.innertube.models.SongItem
+import com.antidop.innertube.models.WatchEndpoint
 import com.antidop.music.db.MusicDatabase
 import com.antidop.music.db.entities.SongWithStats
+import com.antidop.music.extensions.currentMetadata
 import com.antidop.music.extensions.toMediaItem
 import com.antidop.music.db.entities.LyricsEntity
 import com.antidop.music.lyrics.LyricsUtils
+import com.antidop.music.models.MediaMetadata
+import com.antidop.music.models.toMediaMetadata
 import com.antidop.music.playback.PlayerConnection
 import com.antidop.music.playback.queues.ListQueue
+import com.antidop.music.playback.queues.YouTubeQueue
 import com.antidop.music.streak.MusicJourneyManager
 import com.antidop.music.streak.StreakManager
 import com.antidop.music.tools.ToolsRegistry
@@ -59,6 +66,11 @@ class AssistantEngine(
             t.startsWith("urungkan ")
         ) return undo()
 
+        // Sapaan murni dijawab natural lebih dulu (sebelum parser lain sempat
+        // menafsirkannya jadi menu/navigasi). Sapaan + perintah, mis.
+        // "halo putar lagu x", tidak cocok pola murni ini dan lanjut ke bawah.
+        greetingCommand(t)?.let { return it }
+
         // Lirik: geser / kembalikan / sinkronkan
         lyricsCommand(t)?.let { return it }
 
@@ -89,11 +101,7 @@ class AssistantEngine(
         volumeCommand(t)?.let { return it }
 
         // Info lagu yang diputar
-        if (t in setOf(
-                "lagu apa ini", "lagu apa yang diputar", "lagu yang diputar", "info lagu",
-                "judul lagu ini", "ini lagu apa", "lagu apa", "sedang memutar apa",
-            ) || "lagu apa yang sedang" in t || "info lagu yang" in t
-        ) return nowPlayingInfo()
+        if (isNowPlayingQuery(t)) return nowPlayingInfo()
 
         // Level / streak / border
         if (Regex("""\b(levelku|level saya|level aku|streakku|streak saya|borderku|border saya|xpku|profilku)\b""")
@@ -116,9 +124,6 @@ class AssistantEngine(
 
         // Navigasi halaman & mode
         navigationCommand(t)?.let { return it }
-
-        // Sapaan / bantuan / identitas (lokal, jujur)
-        greetingCommand(t)?.let { return it }
 
         return null
     }
@@ -162,6 +167,7 @@ class AssistantEngine(
                 val delta = command.removePrefix("__seek:").toLongOrNull() ?: 30_000L
                 seekBy(delta)
             }
+            command.startsWith("__play:") -> playByTitle(command.removePrefix("__play:"))
             command.startsWith("__search:") -> {
                 val q = command.removePrefix("__search:")
                 AssistantReply(
@@ -218,7 +224,7 @@ class AssistantEngine(
     }
 
     private suspend fun setLyricsOffset(deltaMs: Int?, reset: Boolean, sync: Boolean): AssistantReply {
-        val meta = playerConnection?.mediaMetadata?.value
+        val meta = currentMetadata()
             ?: return noSongReply("Belum ada lagu yang diputar, jadi liriknya belum bisa digeser.")
         val existing = withContext(Dispatchers.IO) {
             runCatching { database.getSongById(meta.id) }.getOrNull()
@@ -291,7 +297,8 @@ class AssistantEngine(
 
     private suspend fun goToChorus(): AssistantReply {
         val pc = playerConnection
-        val meta = pc?.mediaMetadata?.value
+            ?: return noSongReply("Belum ada lagu yang diputar, jadi belum bisa lompat ke reff.")
+        val meta = currentMetadata()
             ?: return noSongReply("Belum ada lagu yang diputar, jadi belum bisa lompat ke reff.")
         val rawLyrics = withContext(Dispatchers.IO) {
             runCatching { database.lyrics(meta.id).first()?.lyrics }.getOrNull()
@@ -385,7 +392,8 @@ class AssistantEngine(
 
     private suspend fun seekBy(deltaMs: Long): AssistantReply {
         val pc = playerConnection
-        val meta = pc?.mediaMetadata?.value
+            ?: return noSongReply("Belum ada lagu yang diputar.")
+        val meta = currentMetadata()
             ?: return noSongReply("Belum ada lagu yang diputar.")
         val pos = runCatching { pc.player.currentPosition }.getOrDefault(0L)
         val duration = runCatching { pc.player.duration }.getOrDefault(0L)
@@ -742,7 +750,8 @@ class AssistantEngine(
 
     private fun nowPlayingInfo(): AssistantReply {
         val pc = playerConnection
-        val meta = pc?.mediaMetadata?.value
+            ?: return noSongReply("Belum ada lagu yang diputar sekarang.")
+        val meta = currentMetadata()
             ?: return noSongReply("Belum ada lagu yang diputar sekarang.")
         val pos = runCatching { pc.player.currentPosition }.getOrDefault(0L)
         val durationMs = runCatching { pc.player.duration }.getOrDefault(0L)
@@ -752,14 +761,14 @@ class AssistantEngine(
             appendLine("${meta.title} — $artists")
             meta.album?.title?.takeIf { it.isNotBlank() }?.let { appendLine("Album: $it") }
             append("Posisi ${formatClock(pos)} dari ${formatClock(durationMs)}")
-            append(if (pc.isPlaying.value) " • sedang diputar." else " • sedang dijeda.")
+            append(if (pc.isEffectivelyPlaying.value) " • sedang diputar." else " • sedang dijeda.")
         }
         return AssistantReply(
             message = msg(
                 title = "Lagu yang diputar",
                 text = body,
                 actions = listOf(
-                    AssistantAction(if (pc.isPlaying.value) "Jeda" else "Putar", if (pc.isPlaying.value) "jeda" else "putar"),
+                    AssistantAction(if (pc.isEffectivelyPlaying.value) "Jeda" else "Putar", if (pc.isEffectivelyPlaying.value) "jeda" else "putar"),
                     AssistantAction("Ke reff", "ke reff"),
                     AssistantAction("Lirik terlalu cepat", "lirik terlalu cepat"),
                 ),
@@ -834,10 +843,10 @@ class AssistantEngine(
     // Kontrol pemutar + cari/putar judul
     // ----------------------------------------------------------------------------------
 
-    private fun playbackCommand(t: String, original: String): AssistantReply? {
+    private suspend fun playbackCommand(t: String, original: String): AssistantReply? {
         val pc = playerConnection
 
-        // Cari lagu: "cari X", "carikan X"
+        // Cari lagu: "cari X", "carikan X" — ini memang minta halaman pencarian.
         Regex("""^(?:cari|carikan|search)\s+(.+)$""").find(t)?.let { m ->
             val startIdx = original.lowercase().indexOf(m.groupValues[1].take(4))
             val q = if (startIdx >= 0) {
@@ -857,25 +866,20 @@ class AssistantEngine(
             )
         }
 
-        // Putar judul tertentu: "putar lagu X" / "putar X" / "dengarkan X"
-        Regex("""^(?:putar|dengarkan|play)\s+(?:lagu\s+)?(.+)$""").find(t)?.let { m ->
-            val title = m.groupValues[1].trim()
-            if (title.isNotBlank() && title !in setOf("lagu ini", "ini", "lagunya", "musik", "lagu")) {
-                return AssistantReply(
-                    message = msg(
-                        text = "Aku carikan \"$title\" dulu ya — ketuk hasil teratas untuk memutarnya.",
-                        status = "Selesai",
-                    ),
-                    navRoute = "search/${URLEncoder.encode(title, "UTF-8")}",
-                )
-            }
-        }
+        // Putar judul tertentu: "putar lagu X", "putar X dari Y", "nyalakan X",
+        // "play X", "dengarkan X", "aku mau dengar X" (boleh diawali sapaan).
+        // Ini LANGSUNG dicari ke katalog lalu diputar, bukan membuka pencarian.
+        val playTitle = extractPlayTitle(t)
+        if (playTitle != null) return playByTitle(playTitle)
 
         if (pc == null) return null
-        val meta = pc.mediaMetadata.value
+        val meta = currentMetadata()
 
         return when {
-            t in setOf("putar", "play", "lanjutkan", "lanjut", "putar lagi", "play lagi", "hidupkan musik") -> {
+            t in setOf(
+                    "putar", "play", "lanjutkan", "lanjut", "putar lagi", "play lagi",
+                    "hidupkan musik", "nyalakan musik", "nyalakan lagu", "hidupkan lagu",
+                ) -> {
                 if (meta == null) {
                     noSongReply("Belum ada lagu di antrean. Cari lagu dulu, atau buka Beranda.")
                 } else {
@@ -954,6 +958,225 @@ class AssistantEngine(
             }
             else -> null
         }
+    }
+
+    /**
+     * Ambil judul dari pola putar/play/nyalakan/dengarkan + judul.
+     * Null bila bukan pola itu atau judulnya kata kontrol ("dari awal",
+     * "lagu berikutnya", "musik", dst.) yang ditangani cabang kontrol persis.
+     */
+    private fun extractPlayTitle(t: String): String? {
+        val greetingPrefix =
+            """(?:(?:halo|hai|hei|hey|hello|assalamualaikum|selamat\s+(?:pagi|siang|sore|malam))\s+)?"""
+        val verb = """(?:putar|putarkan|puter|play|nyalakan|hidupkan|dengarkan|dengerin|mainkan|setel)"""
+        val m = Regex("""^$greetingPrefix(?:tolong\s+|coba\s+)?$verb\s+(?:lagu\s+|musik\s+)?(.+)$""")
+            .find(t)
+            ?: Regex(
+                """^$greetingPrefix(?:aku\s+|saya\s+)?(?:mau|pengen|ingin|pengin)\s+""" +
+                    """(?:dengar|dengerin|mendengarkan)\s+(?:lagu\s+)?(.+)$""",
+            ).find(t)
+            ?: return null
+        var title = m.groupValues[1].trim()
+        // Buang kata pengisi di ujung: "putar lagu x dong ya"
+        title = title.replace(
+            Regex("""\s+(dong|ya|yah|plis|please|tolong|kak|bang|min|bro|sis)$"""),
+            "",
+        ).trim()
+        if (title.isBlank()) return null
+        // "setel timer/alarm", "nyalakan mode anime" bukan judul lagu.
+        if (title.substringBefore(" ") in setOf(
+                "timer", "alarm", "volume", "suara", "lirik", "mode", "tools", "halaman",
+            )
+        ) return null
+        if (title in setOf(
+                "ini", "lagu ini", "lagunya", "musik", "lagu", "dari awal", "lagi",
+                "berikutnya", "lagu berikutnya", "sebelumnya", "lagu sebelumnya",
+                "reff", "chorus", "suara", "timer", "radio",
+            )
+        ) return null
+        return title
+    }
+
+    /**
+     * Cari judul di katalog aplikasi (YouTube Music search yang sama dengan
+     * halaman Pencarian: YouTube.search + FILTER_SONG), lalu langsung putar
+     * hasil teratas yang cocok lewat mekanisme yang sama dengan UI pencarian
+     * (PlayerConnection.playQueue + YouTubeQueue). Tidak membuka halaman
+     * pencarian; itu hanya ditawarkan sebagai tombol bila tidak ketemu.
+     */
+    private suspend fun playByTitle(rawQuery: String): AssistantReply {
+        val pc = playerConnection
+        // "X dari Y" / "X oleh Y": pisah di kemunculan terakhir supaya judul
+        // yang mengandung kata "dari" tidak terpotong di tengah.
+        var titlePart = rawQuery.trim()
+        var artistPart: String? = null
+        for (sep in listOf(" dari ", " oleh ")) {
+            val idx = titlePart.lastIndexOf(sep)
+            if (idx > 0) {
+                val tail = titlePart.substring(idx + sep.length).trim()
+                if (tail.isNotBlank() && tail.split(" ").size <= 5) {
+                    artistPart = tail
+                    titlePart = titlePart.substring(0, idx).trim()
+                }
+                break
+            }
+        }
+        val query = listOfNotNull(titlePart, artistPart).joinToString(" ").trim()
+
+        if (pc == null) {
+            return AssistantReply(
+                message = msg(
+                    title = "Pemutar belum siap",
+                    text = "Aku belum bisa memutar \"$query\" sekarang. Coba cari manual dulu ya.",
+                    actions = listOf(
+                        AssistantAction("Cari manual", "__search:$query", primary = true),
+                        AssistantAction("Bantuan", "bantuan"),
+                    ),
+                ),
+            )
+        }
+
+        val attempts = listOf(query, titlePart).distinct().filter { it.isNotBlank() }
+        var items: List<SongItem> = emptyList()
+        var searchFailed = false
+        for (attempt in attempts) {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    YouTube.search(attempt, YouTube.SearchFilter.FILTER_SONG)
+                }.getOrNull()
+            }
+            if (result == null || result.isFailure) {
+                searchFailed = true
+                continue
+            }
+            items = result.getOrNull()?.items?.filterIsInstance<SongItem>().orEmpty()
+            if (items.isNotEmpty()) break
+        }
+
+        val best = items
+            .mapIndexed { index, item -> item to scoreSongMatch(item, titlePart, artistPart, index) }
+            .maxByOrNull { it.second }
+            ?.takeIf { it.second > 0 }
+
+        if (best == null) {
+            return AssistantReply(
+                message = msg(
+                    title = if (searchFailed && items.isEmpty()) {
+                        "Pencarian katalog gagal"
+                    } else {
+                        "Tidak ketemu"
+                    },
+                    text = if (searchFailed && items.isEmpty()) {
+                        "Katalog lagu tidak bisa dihubungi sekarang (jaringan?), jadi \"$query\" belum bisa kuputar. Coba lagi sebentar, atau cari manual."
+                    } else {
+                        "Aku tidak menemukan lagu yang cocok dengan \"$query\" di katalog. Coba sebut judul + artisnya, atau cari manual."
+                    },
+                    actions = listOf(
+                        AssistantAction("Coba lagi", "__play:$rawQuery", primary = true),
+                        AssistantAction("Cari manual", "__search:$query"),
+                        AssistantAction("Bantuan", "bantuan"),
+                    ),
+                ),
+            )
+        }
+
+        val item = best.first
+        val artists = item.artists.joinToString(", ") { it.name }.ifBlank { "Artis tidak diketahui" }
+        val alreadyCurrent = currentMetadata()?.id == item.id
+        val played = runCatching {
+            if (alreadyCurrent) {
+                pc.play()
+            } else {
+                // Sama persis dengan ketuk hasil di halaman Pencarian.
+                pc.playQueue(
+                    YouTubeQueue(
+                        WatchEndpoint(videoId = item.id),
+                        item.toMediaMetadata(),
+                    ),
+                )
+            }
+        }.isSuccess
+        if (!played) {
+            return AssistantReply(
+                message = msg(
+                    title = "Gagal memutar",
+                    text = "Ketemu \"${item.title}\" — $artists, tapi pemutar menolak memutarnya sekarang. Coba cari manual ya.",
+                    actions = listOf(
+                        AssistantAction("Cari manual", "__search:$query", primary = true),
+                        AssistantAction("Coba lagi", "__play:$rawQuery"),
+                    ),
+                ),
+            )
+        }
+        return AssistantReply(
+            message = msg(
+                title = "Memutar",
+                text = buildString {
+                    append("\"${item.title}\" — $artists")
+                    item.album?.name?.takeIf { it.isNotBlank() }?.let { append("\nAlbum: $it") }
+                    if (alreadyCurrent) append("\nLagu ini sudah di pemutar, kulanjutkan.")
+                },
+                actions = listOf(
+                    AssistantAction("Jeda", "jeda"),
+                    AssistantAction("Ke reff", "ke reff"),
+                    AssistantAction("Lirik terlalu cepat", "lirik terlalu cepat"),
+                ),
+            ),
+        )
+    }
+
+    /**
+     * Skor kecocokan hasil katalog. <= 0 berarti tidak ada tumpang tindih
+     * judul/artis yang masuk akal (dianggap tidak ketemu, jangan asal putar).
+     * Versi karaoke/cover/live/remix dsb. diturunkan kecuali memang diminta.
+     */
+    private fun scoreSongMatch(
+        item: SongItem,
+        titlePart: String,
+        artistPart: String?,
+        index: Int,
+    ): Int {
+        val stop = setOf("di", "ke", "dan", "yang", "the", "a", "an", "feat", "ft")
+        fun tokens(s: String) = normalize(s).split(" ")
+            .filter { it.length >= 2 && it !in stop }
+            .toSet()
+        val qTitle = normalize(titlePart)
+        val qTitleTokens = tokens(titlePart)
+        val candTitle = normalize(item.title)
+        val candTitleTokens = tokens(item.title)
+        val candArtists = item.artists.joinToString(" ") { it.name }
+        val candArtistTokens = tokens(candArtists)
+
+        val titleOverlap = qTitleTokens.intersect(candTitleTokens).size
+        val artistOverlap = artistPart?.let { tokens(it).intersect(candArtistTokens).size } ?: 0
+        val phraseInTitle = qTitle.isNotBlank() && qTitle in candTitle
+        if (!phraseInTitle && titleOverlap == 0 && artistOverlap == 0) return 0
+        // Judul satu kata yang hanya cocok di artis (bukan judul) terlalu lemah.
+        if (!phraseInTitle && titleOverlap == 0 && qTitleTokens.size <= 1) return 0
+
+        var score = (10 - index).coerceAtLeast(0)
+        if (phraseInTitle) score += 60
+        if (candTitle.isNotBlank() && candTitle in qTitle) score += 30
+        if (qTitleTokens.isNotEmpty()) {
+            score += (titleOverlap * 40) / qTitleTokens.size
+        }
+        if (artistPart != null) {
+            val qArtist = normalize(artistPart)
+            if (qArtist.isNotBlank() && qArtist in normalize(candArtists)) score += 35
+            val qArtistTokens = tokens(artistPart)
+            if (qArtistTokens.isNotEmpty()) {
+                score += (artistOverlap * 20) / qArtistTokens.size
+            }
+        }
+        val unwanted = listOf(
+            "karaoke", "cover", "live", "remix", "instrumental", "nightcore",
+            "sped up", "speed up", "slowed", "8d audio", "tribute", "lirik",
+        )
+        val queryAll = normalize("$titlePart ${artistPart.orEmpty()}")
+        unwanted.forEach { word ->
+            if (word in candTitle && word !in queryAll) score -= 25
+        }
+        return score
     }
 
     private fun playbackUndoJson(wasPlaying: Boolean) = JSONObject()
@@ -1065,22 +1288,55 @@ class AssistantEngine(
     }
 
     private fun greetingCommand(t: String): AssistantReply? {
-        return when {
-            t in setOf("halo", "hai", "hei", "hello", "hi", "p", "assalamualaikum", "selamat pagi",
-                "selamat siang", "selamat sore", "selamat malam") -> AssistantReply(
+        // Sapaan murni (boleh + nama asisten / kata pengisi): jawab natural
+        // dan singkat, bukan menu generik. Daftar kemampuan hanya keluar
+        // bila memang diminta ("bantuan"/"kamu bisa apa").
+        val greeting = Regex(
+            """^(halo|hai|hei|hey|hello|hi|p|permisi|assalamualaikum|assalamu alaikum|""" +
+                """waalaikumsalam|selamat (pagi|siang|sore|petang|malam)|pagi|siang|sore|malam)""" +
+                """(\s+(antidop|kak|bang|min|bro|sis|ya|dong|semua|guys))*$""",
+        ).find(t)
+        if (greeting != null) {
+            val head = greeting.groupValues[1]
+            val reply = when {
+                head.startsWith("assalamu") -> "Waalaikumsalam! Senang bisa bantu."
+                head.startsWith("waalaikum") -> "Halo juga! Senang bisa bantu."
+                head.startsWith("selamat ") ->
+                    head.replaceFirstChar { it.uppercase() } + " juga!"
+                head in setOf("pagi", "siang", "sore", "malam") ->
+                    "Selamat $head juga!"
+                head == "permisi" -> "Silakan, ada yang bisa aku bantu?"
+                else -> "Halo juga!"
+            }
+            val song = currentMetadata()
+            val playing = playerConnection?.isEffectivelyPlaying?.value == true
+            val offer = if (song != null) {
+                (if (playing) {
+                    "Lagi memutar \"${song.title}\" nih. Mau lompat ke reff, "
+                } else {
+                    "\"${song.title}\" lagi dijeda nih. Mau kulanjutkan, lompat ke reff, "
+                }) + "geser liriknya, atau putar lagu lain? Sebut saja, contoh: \"putar lagu sesi potret\"."
+            } else {
+                "Mau putar lagu apa? Sebut judulnya saja, contoh: \"putar lagu sesi potret\". " +
+                    "Atau suruh aku buka halaman, atur timer tidur, dan lain-lain."
+            }
+            return AssistantReply(
                 message = msg(
-                    text = "Halo! Aku bisa langsung menjalankan perintah di aplikasi ini, contohnya geser lirik, lompat ke reff, timer tidur, atau membuka halaman/mode. Mau coba yang mana?",
+                    text = "$reply $offer",
                     actions = suggestionChips(),
                 ),
             )
+        }
+        return when {
             t in setOf("bantuan", "help", "bisa apa", "kamu bisa apa", "fitur apa saja", "menu") ||
-                "kamu bisa apa" in t || "bisa bantu apa" in t -> AssistantReply(
+                t.startsWith("kamu bisa apa") || t.startsWith("bisa bantu apa") -> AssistantReply(
                 message = msg(
                     title = "Yang bisa aku lakukan langsung",
-                    text = "• Lirik: \"lirik terlalu cepat\", \"lirik lebih lambat\", \"kembalikan\", \"sinkronkan lirik\", \"ke reff\"\n" +
-                        "• Pemutar: \"jeda\", \"putar\", \"lagu berikutnya\", \"volume naik\", \"volume 50%\"\n" +
+                    text = "• Putar lagu: \"putar lagu sesi potret\", \"putar X dari Y\" (langsung kuputar dari katalog)\n" +
+                        "• Lirik: \"lirik terlalu cepat\", \"lirik lebih lambat\", \"kembalikan\", \"sinkronkan lirik\", \"ke reff\"\n" +
+                        "• Pemutar: \"jeda\", \"putar\", \"lagu berikutnya\", \"volume naik\", \"volume 50%\", \"lagu apa ini\"\n" +
                         "• Timer: \"timer tidur 30 menit\", \"matikan timer tidur\"\n" +
-                        "• Data kamu: \"lagu teratas bulan ini\", \"bandingkan\", \"levelku\", \"ukuran cache\", \"lagu apa ini\"\n" +
+                        "• Data kamu: \"lagu teratas bulan ini\", \"bandingkan\", \"levelku\", \"ukuran cache\"\n" +
                         "• Buka halaman/mode/tool: \"buka statistik\", \"buka mode anime\", \"buka tool cek resi\"\n" +
                         "• Cara pakai: \"cara bikin poster\", \"cara kompres hd\", \"cara ganti border\"\n" +
                         "• \"urungkan\" untuk membatalkan aksi terakhir\n" +
@@ -1088,20 +1344,27 @@ class AssistantEngine(
                     actions = suggestionChips(),
                 ),
             )
-            "siapa kamu" in t || "kamu siapa" in t || "namamu" in t -> AssistantReply(
+            // Dianchorkan: judul lagu bisa mengandung kata "namamu".
+            t in setOf("siapa kamu", "kamu siapa", "namamu siapa", "nama kamu siapa") ||
+                t.startsWith("siapa kamu ") || t.startsWith("kamu siapa ") -> AssistantReply(
                 message = msg(
-                    text = "Aku Tanya Antidop, asisten di dalam aplikasi Antidop. Perintah lokal (lirik, pemutar, timer, navigasi, statistik) kujalankan langsung tanpa internet. Pertanyaan umum kujawab lewat AI yang kamu hubungkan sendiri di Pengaturan AI.",
+                    text = "Aku Tanya Antidop, asisten di dalam aplikasi Antidop. Perintah lokal (putar lagu, lirik, pemutar, timer, navigasi, statistik) kujalankan langsung. Pertanyaan umum kujawab lewat AI yang kamu hubungkan sendiri di Pengaturan AI.",
                     actions = suggestionChips(),
                 ),
             )
-            t in setOf("makasih", "terima kasih", "thanks", "ok", "oke", "sip", "mantap") -> AssistantReply(
-                message = msg(text = "Sama-sama! Kalau butuh apa-apa lagi, suruh saja."),
+            Regex("""^(makasih|terima kasih|thanks|thank you|ok|oke|sip|mantap|siap)(\s+(banyak|ya|banget|kak|bang|min))*$""")
+                .matches(t) -> AssistantReply(
+                message = msg(
+                    text = "Sama-sama! Kalau butuh apa-apa lagi, suruh saja.",
+                    actions = suggestionChips(),
+                ),
             )
             else -> null
         }
     }
 
     fun suggestionChips() = listOf(
+        AssistantAction("Lagu apa ini", "lagu apa ini"),
         AssistantAction("Lirik terlalu cepat", "lirik terlalu cepat"),
         AssistantAction("Ke reff", "ke reff"),
         AssistantAction("Timer tidur 30 menit", "timer tidur 30 menit"),
@@ -1163,7 +1426,7 @@ class AssistantEngine(
                 }
             }
             "seek" -> {
-                if (pc == null || pc.mediaMetadata.value?.id != o.optString("songId")) {
+                if (pc == null || currentMetadata()?.id != o.optString("songId")) {
                     null
                 } else {
                     val prevPos = o.optLong("prevPos", 0L)
@@ -1196,7 +1459,7 @@ class AssistantEngine(
     // ----------------------------------------------------------------------------------
 
     fun currentSongLine(): String? {
-        val meta = playerConnection?.mediaMetadata?.value ?: return null
+        val meta = currentMetadata() ?: return null
         val artists = meta.artists.joinToString(", ") { it.name }
         return "\"${meta.title}\"${if (artists.isNotBlank()) " — $artists" else ""}" +
             (meta.album?.title?.takeIf { it.isNotBlank() }?.let { " (album $it)" } ?: "")
@@ -1222,6 +1485,73 @@ class AssistantEngine(
     // ----------------------------------------------------------------------------------
     // Helper
     // ----------------------------------------------------------------------------------
+
+    /**
+     * Sumber kebenaran lagu yang diputar — sama dengan yang menggerakkan
+     * miniplayer (PlayerConnection.mediaMetadata), TAPI tidak berhenti di flow
+     * itu saja: flow hanya diperbarui di onMediaItemTransition, yang ditekan
+     * saat injeksi sumber video dan bisa tertinggal setelah restore antrean /
+     * ganti instance player (crossfade). Akibatnya flow bisa null/stale padahal
+     * miniplayer/player jelas memutar lagu. Jadi: bila item aktif di player
+     * berbeda dari flow, item player yang menang, lalu flow disinkronkan balik
+     * supaya miniplayer dan asisten kembali konsisten. Saat casting, metadata
+     * flow yang dipakai (item lokal bukan yang terdengar).
+     */
+    private fun currentMetadata(): MediaMetadata? {
+        val pc = playerConnection ?: return null
+        val flowMeta = pc.mediaMetadata.value
+        val casting = runCatching {
+            pc.service.castConnectionHandler?.isCasting?.value == true
+        }.getOrDefault(false)
+        if (casting) return flowMeta
+
+        val playerMeta = runCatching { pc.player.currentMetadata }.getOrNull()
+        val meta = when {
+            playerMeta != null && playerMeta.id != flowMeta?.id -> playerMeta
+            else -> flowMeta ?: playerMeta
+        } ?: runCatching { pc.player.currentMediaItem }.getOrNull()?.let { item ->
+            // Tag MediaMetadata hilang (mis. item hasil injeksi video): rakit
+            // dari metadata Media3 yang juga ditampilkan sistem/miniplayer.
+            val mm = item.mediaMetadata
+            val title = mm.title?.toString()?.takeIf { it.isNotBlank() }
+                ?: mm.displayTitle?.toString()?.takeIf { it.isNotBlank() }
+                ?: return@let null
+            val durationMs = runCatching { pc.player.duration }.getOrDefault(0L)
+            MediaMetadata(
+                id = item.mediaId,
+                title = title,
+                artists = listOfNotNull(
+                    (mm.artist ?: mm.subtitle)?.toString()?.takeIf { it.isNotBlank() }
+                        ?.let { MediaMetadata.Artist(id = null, name = it) },
+                ),
+                duration = if (durationMs > 0) (durationMs / 1000).toInt() else -1,
+                thumbnailUrl = mm.artworkUri?.toString(),
+                album = mm.albumTitle?.toString()?.takeIf { it.isNotBlank() }
+                    ?.let { MediaMetadata.Album(id = "", title = it) },
+            )
+        }
+        if (meta != null && pc.mediaMetadata.value?.id != meta.id) {
+            pc.mediaMetadata.value = meta
+        }
+        return meta
+    }
+
+    private fun isNowPlayingQuery(t: String): Boolean {
+        if (t in setOf(
+                "lagu apa ini", "lagu apa yang diputar", "lagu yang diputar", "info lagu",
+                "judul lagu ini", "ini lagu apa", "lagu apa", "sedang memutar apa",
+                "lagi putar apa", "lagi muter apa", "yang diputar apa", "now playing",
+                "lagu apa yang lagi diputar", "lagu apa yang sedang diputar",
+            )
+        ) return true
+        // "lagu apa yang sedang/lagi diputar", "apa yang sedang diputar", dst.
+        // Dibatasi akhiran diputar/dimainkan supaya "lagu apa yang bagus"
+        // (rekomendasi) tetap diteruskan ke AI, bukan dijawab lagu saat ini.
+        return Regex(
+            """^(ini\s+)?(lagu\s+apa|apa)\s+yang\s+(sedang\s+|lagi\s+)?(diputar|dimainkan|berbunyi)(\s+sekarang)?$""",
+        ).matches(t) ||
+            Regex("""^(sedang|lagi)\s+(memutar|muter|putar|mainin|memainkan)\s+lagu\s+apa$""").matches(t)
+    }
 
     private fun noSongReply(text: String) = AssistantReply(
         message = msg(
