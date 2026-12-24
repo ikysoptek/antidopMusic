@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -246,7 +247,9 @@ fun AmbientModeOverlay(
                     // rapat, sisa ruang terbagi rata atas/bawah (tidak ada
                     // lahan kosong raksasa di bawah seperti build #61).
                     Spacer(Modifier.weight(0.85f))
-                    Text(timeStr, color = Color.White, fontSize = 80.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-2).sp)
+                    // Jam besar: font sistem eksplisit agar ExtraBold benar-benar tebal
+                    // (satu berkas Outfit untuk semua weight membuat jam terlihat tipis).
+                    Text(timeStr, color = Color.White, fontFamily = FontFamily.Default, fontSize = 80.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-2).sp)
                     Text(dateStr, color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(20.dp))
                     AmbientGlassCard(Modifier.fillMaxWidth()) {
@@ -294,7 +297,7 @@ fun AmbientModeOverlay(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                timeStr, color = Color.White, fontSize = 54.sp,
+                                timeStr, color = Color.White, fontFamily = FontFamily.Default, fontSize = 54.sp,
                                 fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp, maxLines = 1,
                                 textAlign = TextAlign.Center,
                             )
