@@ -54,6 +54,13 @@ android {
         val googleFontsKey = localProperties.getProperty("GOOGLE_FONTS_API_KEY") ?: System.getenv("GOOGLE_FONTS_API_KEY") ?: ""
         buildConfigField("String", "GOOGLE_FONTS_API_KEY", "\"$googleFontsKey\"")
 
+        // Cuki apikey bawaan Antidop AI dari GitHub Secrets (env CUKI_API_KEY)
+        // atau gradle property cukiApiKey. Kosong = build tetap jalan; chat
+        // memakai apikey manual dari Pengaturan AI bila diisi (override).
+        // Nilai key tidak pernah ditulis di repo.
+        val cukiKey = System.getenv("CUKI_API_KEY") ?: (project.findProperty("cukiApiKey") as? String) ?: ""
+        buildConfigField("String", "CUKI_API_KEY", "\"$cukiKey\"")
+
         // Discord application ID used for OAuth2 login and Rich Presence
         buildConfigField("Long", "DISCORD_APP_ID", "1450052823617372160L")
     }

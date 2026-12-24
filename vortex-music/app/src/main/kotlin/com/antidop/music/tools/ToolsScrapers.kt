@@ -553,6 +553,17 @@ object EditImageScraper {
 
     private fun headers(serial: String) = mapOf("Origin" to SITE, "Referer" to "$SITE/", "Product-Serial" to serial, "Product-Code" to "067003")
 
+    /**
+     * Edit satu foto, kembalikan URL hasil pertama. Dipakai bersama oleh
+     * Tools AI Edit Foto (lewat [run]) dan edit foto di chat Antidop AI,
+     * supaya backend/endpoint-nya satu sumber, tidak diduplikasi.
+     */
+    suspend fun editPhoto(file: PickedFile, prompt: String): String {
+        val result = run(listOf(file), "nano_banana", prompt.take(1000), "match_input_image")
+        return result.blocks.filterIsInstance<Block.Img>().firstOrNull()?.url
+            ?: throw ToolException("Edit selesai tapi URL hasil tidak ditemukan. Coba lagi.")
+    }
+
     suspend fun run(files: List<PickedFile>, modelId: String, prompt: String, ratio: String): ToolResult {
         val model = models[modelId] ?: throw ToolException("Model tidak dikenal.")
         if (files.size > 1 && !model.fusion) throw ToolException("$modelId hanya mendukung 1 gambar. Pakai nano_banana untuk 2+ gambar.")
@@ -574,7 +585,9 @@ object EditImageScraper {
                 if (pc == 100000 && outs != null && outs.length() > 0) {
                     val blocks = ArrayList<Block>()
                     blocks += Block.Heading("Edit selesai")
-                    for (i in 0 until outs.length()) { blocks += Block.Img(outs.getString(i)); blocks += Block.Link("Unduh hasil ${i + 1}", outs.getString(i)) }
+                    // Tombol Download/Simpan/Bagikan dirender BlockView di
+                    // bawah gambar; blok Link unduh terpisah tidak perlu lagi.
+                    for (i in 0 until outs.length()) { blocks += Block.Img(outs.getString(i)) }
                     return ToolResult(blocks)
                 }
                 if (pc in setOf(300008, 400201, 400202)) throw ToolException(pj.optString("message").ifBlank { "Job gagal (kode $pc)." })

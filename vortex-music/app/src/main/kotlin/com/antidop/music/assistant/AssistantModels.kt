@@ -36,6 +36,13 @@ data class AssistantMessage(
     val status: String? = null,
     val actions: List<AssistantAction> = emptyList(),
     val songs: List<AssistantSongRow> = emptyList(),
+    /** Foto lokal di bubble (lampiran pengguna / salinan hasil edit), path file internal. */
+    val imagePath: String? = null,
+    /** URL hasil edit foto AI (untuk unduh/simpan galeri). */
+    val imageUrl: String? = null,
+    /** Sumber + perintah edit, disimpan di pesan gagal supaya bisa dicoba lagi. */
+    val editSourcePath: String? = null,
+    val editPrompt: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
 )
 
@@ -89,6 +96,10 @@ object AssistantChatStore {
                             )
                         }
                     } ?: emptyList(),
+                    imagePath = o.optString("imagePath").ifBlank { null },
+                    imageUrl = o.optString("imageUrl").ifBlank { null },
+                    editSourcePath = o.optString("editSourcePath").ifBlank { null },
+                    editPrompt = o.optString("editPrompt").ifBlank { null },
                     timestamp = o.optLong("ts"),
                 )
             }
@@ -105,6 +116,10 @@ object AssistantChatStore {
                     put("text", m.text)
                     m.title?.let { put("title", it) }
                     m.status?.let { put("status", it) }
+                    m.imagePath?.let { put("imagePath", it) }
+                    m.imageUrl?.let { put("imageUrl", it) }
+                    m.editSourcePath?.let { put("editSourcePath", it) }
+                    m.editPrompt?.let { put("editPrompt", it) }
                     put("ts", m.timestamp)
                     put(
                         "actions",

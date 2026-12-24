@@ -28,12 +28,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
@@ -43,7 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.R
+import com.antidop.music.BuildConfig
+import com.antidop.music.assistant.AssistantLlm
 import com.antidop.music.constants.AiProviderKey
+import com.antidop.music.constants.CukiApiKey
 import com.antidop.music.constants.AutoTranslateLyricsKey
 import com.antidop.music.constants.AutoTranslateLyricsMismatchKey
 import com.antidop.music.constants.LanguageCodeToName
@@ -67,6 +73,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextDecoration
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,7 +81,21 @@ fun AiSettings(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
-    var aiProvider by rememberPreference(AiProviderKey, "OpenRouter")
+    // Default baru: preset Cuki Gemini untuk chat Antidop AI. Pilihan lama
+    // yang sudah tersimpan tetap dipakai sampai pengguna menggantinya.
+    var aiProvider by rememberPreference(AiProviderKey, AssistantLlm.PROVIDER_CUKI)
+    var cukiApiKey by rememberPreference(CukiApiKey, "")
+    val isCuki = aiProvider == AssistantLlm.PROVIDER_CUKI
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // Migrasi satu kali ke preset default Cuki (lihat AssistantLlm).
+    LaunchedEffect(Unit) { AssistantLlm.migrateToCukiDefault(context) }
+    // Key bawaan dari BuildConfig (GitHub Secret saat build); apikey manual
+    // di bawah adalah override yang menang bila diisi.
+    val hasBuiltInCukiKey = BuildConfig.CUKI_API_KEY.isNotBlank()
+    val effectiveCukiKey = cukiApiKey.ifBlank { BuildConfig.CUKI_API_KEY }
+    var cukiTesting by remember { mutableStateOf(false) }
+    var cukiTestResult by remember { mutableStateOf<String?>(null) }
     var openRouterApiKey by rememberPreference(OpenRouterApiKey, "")
     var openRouterBaseUrl by rememberPreference(OpenRouterBaseUrlKey, "https://openrouter.ai/api/v1/chat/completions")
     var openRouterModel by rememberPreference(OpenRouterModelKey, "mistralai/mistral-small-3.1-24b-instruct:free")
@@ -93,6 +114,8 @@ fun AiSettings(
     )
 
     val aiProviders = mapOf(
+        // Preset default Antidop AI: endpoint tetap, cukup tempel apikey Cuki.
+        AssistantLlm.PROVIDER_CUKI to AssistantLlm.CUKI_ENDPOINT,
         "OpenRouter" to "https://openrouter.ai/api/v1/chat/completions",
         "OpenAI" to "https://api.openai.com/v1/chat/completions",
         "Perplexity" to "https://api.perplexity.ai/chat/completions",
@@ -103,6 +126,8 @@ fun AiSettings(
     )
 
     val modelsByProvider = mapOf(
+        // Model Cuki diatur server; tidak ada pilihan model di UI.
+        AssistantLlm.PROVIDER_CUKI to listOf(),
         "OpenRouter" to listOf(
             "google/gemini-3-flash-preview",
             "x-ai/grok-4.1-fast",
@@ -196,17 +221,23 @@ fun AiSettings(
             onDismiss = { showProviderDialog = false },
             onSelect = {
                 aiProvider = it
-                if (it != "Custom") {
-                    openRouterBaseUrl = aiProviders[it] ?: ""
+                if (it == AssistantLlm.PROVIDER_CUKI) {
+                    // Endpoint Cuki tetap dan key-nya terpisah; base URL/model
+                    // preset lama jangan ditimpa supaya bisa kembali kapan saja.
+                    cukiTestResult = null
                 } else {
-                    openRouterBaseUrl = ""
-                }
-                // Set model to first available model for the selected provider
-                val modelsForProvider = modelsByProvider[it] ?: listOf()
-                openRouterModel = if (modelsForProvider.isNotEmpty()) {
-                    modelsForProvider[0]
-                } else {
-                    ""
+                    if (it != "Custom") {
+                        openRouterBaseUrl = aiProviders[it] ?: ""
+                    } else {
+                        openRouterBaseUrl = ""
+                    }
+                    // Set model to first available model for the selected provider
+                    val modelsForProvider = modelsByProvider[it] ?: listOf()
+                    openRouterModel = if (modelsForProvider.isNotEmpty()) {
+                        modelsForProvider[0]
+                    } else {
+                        ""
+                    }
                 }
                 showProviderDialog = false
             },
@@ -219,6 +250,10 @@ fun AiSettings(
                     "Gemini" -> com.antidop.music.utils.AppLocaleManager.localized(
                         "Gemini (free, Google AI Studio)",
                         "Gemini (gratis, Google AI Studio)"
+                    )
+                    AssistantLlm.PROVIDER_CUKI -> com.antidop.music.utils.AppLocaleManager.localized(
+                        "Cuki Gemini (Antidop AI default)",
+                        "Cuki Gemini (default Antidop AI)"
                     )
                     else -> it
                 }
@@ -262,11 +297,24 @@ fun AiSettings(
 
     if (showApiKeyDialog) {
         TextFieldDialog(
-            title = { Text(stringResource(R.string.ai_api_key)) },
+            title = {
+                Text(
+                    if (isCuki) {
+                        com.antidop.music.utils.AppLocaleManager.localized("Cuki apikey", "Apikey Cuki")
+                    } else {
+                        stringResource(R.string.ai_api_key)
+                    }
+                )
+            },
             icon = { Icon(painterResource(R.drawable.key), null) },
-            initialTextFieldValue = TextFieldValue(text = openRouterApiKey),
+            initialTextFieldValue = TextFieldValue(text = if (isCuki) cukiApiKey else openRouterApiKey),
             onDone = {
-                openRouterApiKey = it
+                if (isCuki) {
+                    cukiApiKey = it.trim()
+                    cukiTestResult = null
+                } else {
+                    openRouterApiKey = it
+                }
                 showApiKeyDialog = false
             },
             onDismiss = { showApiKeyDialog = false }
@@ -383,6 +431,10 @@ fun AiSettings(
                                         "Gemini (free, Google AI Studio)",
                                         "Gemini (gratis, Google AI Studio)"
                                     )
+                                    AssistantLlm.PROVIDER_CUKI -> com.antidop.music.utils.AppLocaleManager.localized(
+                                        "Cuki Gemini (Antidop AI default) • api.cuki.biz.id",
+                                        "Cuki Gemini (default Antidop AI) • api.cuki.biz.id"
+                                    )
                                     else -> aiProvider
                                 }
                             )
@@ -411,15 +463,40 @@ fun AiSettings(
                         icon = painterResource(R.drawable.key),
                         title = {
                             Text(
-                                com.antidop.music.utils.AppLocaleManager.localized(
-                                    "API Mode & AI API Key (Optional)",
-                                    "Mode API & API Key AI (Opsional)"
-                                )
+                                if (isCuki) {
+                                    com.antidop.music.utils.AppLocaleManager.localized(
+                                        "Cuki apikey (for Antidop AI chat)",
+                                        "Apikey Cuki (untuk chat Antidop AI)"
+                                    )
+                                } else {
+                                    com.antidop.music.utils.AppLocaleManager.localized(
+                                        "API Mode & AI API Key (Optional)",
+                                        "Mode API & API Key AI (Opsional)"
+                                    )
+                                }
                             )
                         },
-                        description = { 
+                        description = {
                             Text(
-                                if (openRouterApiKey.isNotEmpty()) 
+                                if (isCuki) {
+                                    when {
+                                        cukiApiKey.isNotEmpty() ->
+                                            com.antidop.music.utils.AppLocaleManager.localized(
+                                                "Your manual Cuki apikey is active (${"•".repeat(minOf(cukiApiKey.length, 8))}), overriding the built-in key. Endpoint is fixed: api.cuki.biz.id. Tap to change.",
+                                                "Apikey Cuki manual kamu aktif (${"•".repeat(minOf(cukiApiKey.length, 8))}), meng-override key bawaan. Endpoint tetap: api.cuki.biz.id. Ketuk untuk mengganti."
+                                            )
+                                        hasBuiltInCukiKey ->
+                                            com.antidop.music.utils.AppLocaleManager.localized(
+                                                "Built-in Cuki key is active, Antidop AI works right away. Paste your own apikey here only if you want to override it.",
+                                                "Key Cuki bawaan aktif, Antidop AI langsung bisa dipakai. Tempel apikey kamu sendiri di sini hanya bila ingin meng-override-nya."
+                                            )
+                                        else ->
+                                            com.antidop.music.utils.AppLocaleManager.localized(
+                                                "No built-in key in this build. Paste your own Cuki apikey here once; stored only on this phone. Local commands work without it.",
+                                                "Build ini tidak membawa key bawaan. Tempel apikey Cuki kamu sendiri di sini sekali saja; tersimpan hanya di HP ini. Perintah lokal tetap jalan tanpanya."
+                                            )
+                                    }
+                                } else if (openRouterApiKey.isNotEmpty())
                                     com.antidop.music.utils.AppLocaleManager.localized(
                                         "Custom AI API Key Active (${"•".repeat(minOf(openRouterApiKey.length, 8))})",
                                         "API Key AI Kustom Aktif (${"•".repeat(minOf(openRouterApiKey.length, 8))})"
@@ -433,7 +510,7 @@ fun AiSettings(
                         },
                         onClick = { showApiKeyDialog = true }
                     ),
-                    Material3SettingsItem(
+                    if (!isCuki) Material3SettingsItem(
                         icon = painterResource(R.drawable.explore_outlined),
                         title = {
                             Text(
@@ -462,35 +539,104 @@ fun AiSettings(
                                 uriHandler.openUri("https://aistudio.google.com/apikey")
                             }
                         }
-                    ),
-                    if (openRouterApiKey.isNotEmpty()) {
+                    ) else null,
+                    if (isCuki) {
                         Material3SettingsItem(
                             icon = painterResource(R.drawable.cached),
                             title = {
                                 Text(
                                     com.antidop.music.utils.AppLocaleManager.localized(
-                                        "Reset to Default Translation API",
-                                        "Kembalikan ke API Terjemahan Default"
+                                        "Test Cuki connection",
+                                        "Uji koneksi Cuki"
+                                    )
+                                )
+                            },
+                            description = {
+                                Text(
+                                    when {
+                                        cukiTesting -> com.antidop.music.utils.AppLocaleManager.localized(
+                                            "Contacting Cuki…",
+                                            "Menghubungi Cuki…"
+                                        )
+                                        cukiTestResult != null -> cukiTestResult.orEmpty()
+                                        effectiveCukiKey.isBlank() -> com.antidop.music.utils.AppLocaleManager.localized(
+                                            "No key yet: fill in your Cuki apikey above first, then tap to test.",
+                                            "Belum ada key: isi apikey Cuki di atas dulu, lalu ketuk untuk menguji."
+                                        )
+                                        else -> com.antidop.music.utils.AppLocaleManager.localized(
+                                            if (cukiApiKey.isNotBlank()) {
+                                                "Send a short prompt to Cuki to check your manual apikey."
+                                            } else {
+                                                "Send a short prompt to Cuki to check the built-in key."
+                                            },
+                                            if (cukiApiKey.isNotBlank()) {
+                                                "Kirim prompt pendek ke Cuki untuk mengecek apikey manual kamu."
+                                            } else {
+                                                "Kirim prompt pendek ke Cuki untuk mengecek key bawaan."
+                                            }
+                                        )
+                                    }
+                                )
+                            },
+                            onClick = {
+                                if (!cukiTesting) {
+                                    cukiTesting = true
+                                    cukiTestResult = null
+                                    scope.launch {
+                                        cukiTestResult = try {
+                                            val reply = AssistantLlm.testCuki(effectiveCukiKey)
+                                            com.antidop.music.utils.AppLocaleManager.localized(
+                                                "Connected. Cuki replied: $reply",
+                                                "Terhubung. Cuki menjawab: $reply"
+                                            )
+                                        } catch (e: Exception) {
+                                            com.antidop.music.utils.AppLocaleManager.localized(
+                                                "Failed: ${e.message ?: "unknown error"}",
+                                                "Gagal: ${e.message ?: "kesalahan tidak dikenal"}"
+                                            )
+                                        } finally {
+                                            cukiTesting = false
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    } else null,
+                    if (if (isCuki) cukiApiKey.isNotEmpty() else openRouterApiKey.isNotEmpty()) {
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.cached),
+                            title = {
+                                Text(
+                                    com.antidop.music.utils.AppLocaleManager.localized(
+                                        if (isCuki) "Remove Cuki apikey" else "Reset to Default Translation API",
+                                        if (isCuki) "Hapus apikey Cuki" else "Kembalikan ke API Terjemahan Default"
                                     )
                                 )
                             },
                             description = {
                                 Text(
                                     com.antidop.music.utils.AppLocaleManager.localized(
-                                        "Remove custom API key and use the built-in automatic translation API",
-                                        "Hapus API Key kustom dan gunakan API terjemahan bawaan otomatis"
+                                        if (isCuki) "Delete the Cuki apikey stored on this phone" else "Remove custom API key and use the built-in automatic translation API",
+                                        if (isCuki) "Hapus apikey Cuki yang tersimpan di HP ini" else "Hapus API Key kustom dan gunakan API terjemahan bawaan otomatis"
                                     )
                                 )
                             },
-                            onClick = { openRouterApiKey = "" }
+                            onClick = {
+                                if (isCuki) {
+                                    cukiApiKey = ""
+                                    cukiTestResult = null
+                                } else {
+                                    openRouterApiKey = ""
+                                }
+                            }
                         )
                     } else null,
-                    Material3SettingsItem(
+                    if (!isCuki) Material3SettingsItem(
                         icon = painterResource(R.drawable.discover_tune),
                         title = { Text(stringResource(R.string.ai_model)) },
                         description = { Text(openRouterModel.ifBlank { stringResource(R.string.not_set) }) },
                         onClick = { showModelDialog = true }
-                    )
+                    ) else null
                 )
             )
 

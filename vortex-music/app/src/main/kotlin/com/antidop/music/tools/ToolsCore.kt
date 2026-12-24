@@ -219,6 +219,11 @@ object Uploader {
         }
         val maxBytes = maxBytesFor(ctx)
         if (size > maxBytes) throw ToolException("File terlalu besar (maks ${maxBytes / (1024 * 1024)} MB).")
+        // URI file lokal (mis. foto sumber edit ulang dari chat) tidak punya
+        // DISPLAY_NAME; pakai nama file dari path supaya ekstensi/mime benar.
+        if (name == "file") {
+            uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.contains('.') }?.let { name = it }
+        }
         val mime = cr.getType(uri)
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
             ?: "application/octet-stream"

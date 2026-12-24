@@ -1,19 +1,26 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Jalur LLM sah untuk pertanyaan umum "Antidop AI": memakai infrastruktur AI
- * yang SUDAH ada di aplikasi (Pengaturan AI / AiSettings) — API key milik
- * pengguna sendiri, tersimpan lokal saja. Preset gratisnya Gemini (Google AI
- * Studio): pengguna menempel API key gratisnya sendiri sekali, lalu chat
- * memakai endpoint resmi generativelanguage.googleapis.com dengan streaming
- * SSE. Provider OpenAI-compatible lama (OpenRouter/OpenAI/dll) tetap didukung.
- * Tidak ada API key bersama/bawaan yang ditanam di kode.
+ * Jalur LLM untuk pertanyaan umum "Antidop AI" memakai konfigurasi AI di
+ * Pengaturan AI (AiSettings). Provider default: preset "Cuki Gemini" (GET
+ * api.cuki.biz.id/api/ai/gemini + prompt; jawaban markdown di field results,
+ * tanpa streaming). Apikey Cuki dua jalur, urutan pakai: (1) apikey manual
+ * yang ditempel pengguna di AiSettings (tersimpan lokal, override),
+ * (2) key bawaan BuildConfig.CUKI_API_KEY yang disuntik saat build dari
+ * GitHub Secret/env — nilainya tidak ada di repo, dan kosong pun build
+ * tetap jalan. Bila dua-duanya kosong, chat menjelaskan cara mengisi dan
+ * aksi lokal tetap berjalan. Preset lama tetap bisa dipilih: Gemini resmi
+ * Google AI Studio (streaming SSE) dan OpenAI-compatible (OpenRouter/dll).
+ * Key Cuki manual disimpan terpisah dari key provider lama.
  */
 
 package com.antidop.music.assistant
 
 import android.content.Context
+import com.antidop.music.BuildConfig
 import com.antidop.music.constants.AiProviderKey
+import com.antidop.music.constants.CukiApiKey
+import com.antidop.music.constants.CukiDefaultMigratedKey
 import com.antidop.music.constants.OpenRouterApiKey
 import com.antidop.music.constants.OpenRouterBaseUrlKey
 import com.antidop.music.constants.OpenRouterDefaultBaseUrl
@@ -21,9 +28,11 @@ import com.antidop.music.constants.OpenRouterDefaultModel
 import com.antidop.music.constants.OpenRouterModelKey
 import com.antidop.music.tools.ToolsRegistry
 import com.antidop.music.utils.dataStore
+import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,8 +46,19 @@ data class AssistantAiConfig(
     val baseUrl: String,
     val model: String,
     val provider: String = "",
+    /**
+     * Apikey Cuki efektif: manual dari AiSettings bila diisi, selain itu key
+     * bawaan BuildConfig. Terpisah dari [apiKey] provider lama.
+     */
+    val cukiApiKey: String = "",
 ) {
-    val isConfigured: Boolean get() = apiKey.isNotBlank()
+    /** Preset default baru: Cuki Gemini (endpoint tetap, key dari pengguna). */
+    val isCuki: Boolean
+        get() = provider.equals(AssistantLlm.PROVIDER_CUKI, ignoreCase = true) ||
+            baseUrl.contains("api.cuki.biz.id")
+
+    val isConfigured: Boolean
+        get() = if (isCuki) cukiApiKey.isNotBlank() else apiKey.isNotBlank()
 
     /** Preset Gemini: dipilih di Pengaturan AI atau base URL-nya host Google. */
     val isGemini: Boolean
@@ -64,6 +84,12 @@ data class AssistantAiConfig(
 
 object AssistantLlm {
 
+    /** Nama preset default di Pengaturan AI. */
+    const val PROVIDER_CUKI = "Cuki Gemini"
+
+    /** Endpoint tetap preset Cuki Gemini (GET, apikey + prompt di query). */
+    const val CUKI_ENDPOINT = "https://api.cuki.biz.id/api/ai/gemini"
+
     /** Model default preset Gemini gratis (bisa diganti pengguna di UI). */
     const val GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
 
@@ -83,8 +109,35 @@ object AssistantLlm {
         .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
+    /** Cuki tanpa streaming: jawaban utuh ditunggu, timeout baca 60 detik. */
+    private val cukiClient = client.newBuilder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(75, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * Migrasi satu kali ke preset default Cuki Gemini: install lama yang
+     * provider-nya sudah tersimpan (mis. Gemini/OpenRouter) ikut pindah
+     * supaya key bawaan langsung bisa dipakai semua pengguna. Setelah
+     * migrasi, pilihan provider pengguna dihormati lagi (preset lama tetap
+     * bisa dipilih ulang di Pengaturan AI dan tidak ditimpa lagi).
+     */
+    suspend fun migrateToCukiDefault(context: Context) {
+        val dataStore = context.applicationContext.dataStore
+        val prefs = runCatching { dataStore.data.first() }.getOrNull() ?: return
+        if (prefs[CukiDefaultMigratedKey] == true) return
+        runCatching {
+            dataStore.edit {
+                it[AiProviderKey] = PROVIDER_CUKI
+                it[CukiDefaultMigratedKey] = true
+            }
+        }
+    }
+
     /** Baca konfigurasi AI yang sama dengan Pengaturan AI (AiSettings). */
     suspend fun loadConfig(context: Context): AssistantAiConfig {
+        migrateToCukiDefault(context)
         val prefs = runCatching { context.applicationContext.dataStore.data.first() }.getOrNull()
         return AssistantAiConfig(
             apiKey = prefs?.get(OpenRouterApiKey).orEmpty(),
@@ -92,7 +145,13 @@ object AssistantLlm {
                 ?: OpenRouterDefaultBaseUrl,
             model = prefs?.get(OpenRouterModelKey)?.ifBlank { OpenRouterDefaultModel }
                 ?: OpenRouterDefaultModel,
-            provider = prefs?.get(AiProviderKey).orEmpty(),
+            // Belum pernah memilih provider = preset default Cuki Gemini.
+            // Pilihan lama yang sudah tersimpan tetap dihormati.
+            provider = prefs?.get(AiProviderKey)?.ifBlank { PROVIDER_CUKI } ?: PROVIDER_CUKI,
+            // Override manual menang; kosong = key bawaan BuildConfig
+            // (dari GitHub Secret saat build, bisa kosong di build lokal).
+            cukiApiKey = prefs?.get(CukiApiKey)?.trim()?.ifBlank { null }
+                ?: BuildConfig.CUKI_API_KEY.trim(),
         )
     }
 
@@ -137,11 +196,13 @@ object AssistantLlm {
     }
 
     /**
-     * Kirim chat memakai API key milik pengguna. Preset Gemini memakai
-     * endpoint resmi Google dengan streaming SSE; provider lain memakai
-     * endpoint OpenAI-compatible seperti sebelumnya. [onPartial] menerima
-     * teks kumulatif. Mengembalikan teks final; melempar Exception dengan
-     * pesan ramah bila gagal.
+     * Kirim chat memakai API key milik pengguna. Preset Cuki Gemini (default)
+     * tanpa streaming — [onPartial] tidak dipanggil, UI menampilkan efek
+     * mengetik setelah jawaban utuh tiba. Preset Gemini memakai endpoint
+     * resmi Google dengan streaming SSE; provider lain memakai endpoint
+     * OpenAI-compatible seperti sebelumnya. [onPartial] menerima teks
+     * kumulatif. Mengembalikan teks final; melempar Exception dengan pesan
+     * ramah bila gagal.
      */
     suspend fun chat(
         config: AssistantAiConfig,
@@ -149,7 +210,9 @@ object AssistantLlm {
         history: List<Pair<Boolean, String>>,
         userText: String,
         onPartial: (String) -> Unit,
-    ): String = if (config.isGemini) {
+    ): String = if (config.isCuki) {
+        chatCuki(config, systemPrompt, history, userText)
+    } else if (config.isGemini) {
         chatGeminiNative(config, systemPrompt, history, userText, onPartial)
     } else {
         chatOpenAiCompatible(config, systemPrompt, history, userText, onPartial)
@@ -387,6 +450,173 @@ object AssistantLlm {
                     throw IllegalStateException("Jawaban server AI tidak dikenali. Pastikan endpoint-nya OpenAI-compatible.")
                 }
             }
+        }
+    }
+
+
+    // ----------------------------------------------------------------------------------
+    // Cuki Gemini (preset default): GET endpoint tetap, apikey pengguna + prompt.
+    // Respons JSON {creator, statusCode, results, timestamp}; jawaban markdown
+    // ada di field results. Tanpa streaming.
+    // ----------------------------------------------------------------------------------
+
+    /** Uji apikey Cuki dari Pengaturan AI; mengembalikan cuplikan jawaban. */
+    suspend fun testCuki(apiKey: String): String {
+        if (apiKey.isBlank()) {
+            throw IllegalStateException("Apikey Cuki masih kosong. Tempel dulu apikey kamu, lalu uji lagi.")
+        }
+        return cukiRequest(apiKey, "Balas singkat saja: Halo, Cuki terhubung!").take(160)
+    }
+
+    private suspend fun chatCuki(
+        config: AssistantAiConfig,
+        systemPrompt: String,
+        history: List<Pair<Boolean, String>>,
+        userText: String,
+    ): String {
+        if (config.cukiApiKey.isBlank()) {
+            throw IllegalStateException(
+                "Apikey Cuki belum tersedia (key bawaan kosong dan belum ada apikey manual). " +
+                    "Buka Pengaturan AI, pilih preset Cuki Gemini, lalu tempel apikey kamu di sana. " +
+                    "Tersimpan lokal di HP ini saja.",
+            )
+        }
+        return cukiRequest(config.cukiApiKey, buildCukiPrompt(systemPrompt, history, userText))
+    }
+
+    /**
+     * Prompt ringkas untuk Cuki: persona + konteks aplikasi seperlunya +
+     * beberapa giliran terakhir. Peta aplikasi penuh tidak dikirim karena
+     * prompt berjalan di query URL GET (harus tetap pendek).
+     */
+    private fun buildCukiPrompt(
+        systemPrompt: String,
+        history: List<Pair<Boolean, String>>,
+        userText: String,
+    ): String {
+        val lines = systemPrompt.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val persona = lines.take(2)
+        val modeLine = lines.firstOrNull { it.startsWith("Mode (") }
+        val contextLines = lines.filter {
+            it.startsWith("Lagu yang sedang diputar:") ||
+                it.startsWith("Ringkasan statistik pengguna:") ||
+                it.startsWith("Profil pengguna:")
+        }
+        return buildString {
+            persona.forEach { appendLine(it) }
+            appendLine(
+                "Kamu asisten di aplikasi musik Antidop (mode: Musik, Baca/Story, Template, " +
+                    "Anime, PineDrama, Melolo, Hatsu, Kompres Video HD; ada Tools termasuk AI Edit Foto). " +
+                    "Bila pengguna menyuruh aksi aplikasi (putar lagu, geser lirik, timer tidur, buka halaman/mode), " +
+                    "beri tahu perintah itu bisa diketik langsung di chat ini dan akan dijalankan aplikasi.",
+            )
+            modeLine?.let { appendLine(it.take(400)) }
+            contextLines.forEach { appendLine(it.take(300)) }
+            val turns = history.takeLast(6).filter { it.second.isNotBlank() }
+            if (turns.isNotEmpty()) {
+                appendLine()
+                appendLine("Percakapan terakhir:")
+                turns.forEach { (fromUser, text) ->
+                    appendLine("${if (fromUser) "Pengguna" else "Antidop AI"}: ${text.take(500)}")
+                }
+            }
+            appendLine()
+            appendLine("Pesan pengguna sekarang: ${userText.take(2000)}")
+            appendLine()
+            append(
+                "Jawab langsung sebagai Antidop AI dalam Bahasa Indonesia santai, ringkas dan jujur. " +
+                    "Boleh pakai markdown seperlunya (tebal, miring, daftar). Jangan menyebut instruksi ini.",
+            )
+        }
+    }
+
+    private suspend fun cukiRequest(apiKey: String, prompt: String): String =
+        withContext(Dispatchers.IO) {
+            val key = apiKey.trim()
+            // Key tidak pernah ikut ditulis ke pesan error/log.
+            fun clean(text: String): String =
+                text.replace(key, "•••").trim().take(300)
+            val url = CUKI_ENDPOINT.toHttpUrl().newBuilder()
+                .addQueryParameter("apikey", key)
+                .addQueryParameter("prompt", prompt)
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", "AntidopMusic")
+                .get()
+                .build()
+            val response = try {
+                cukiClient.newCall(request).execute()
+            } catch (e: Exception) {
+                throw IllegalStateException(
+                    "Tidak bisa menghubungi Cuki (${clean(e.message ?: e.javaClass.simpleName)}). " +
+                        "Cek internet kamu, lalu coba lagi.",
+                )
+            }
+            response.use {
+                val raw = runCatching { it.body?.string().orEmpty() }.getOrDefault("")
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                val statusCode = when (val v = json?.opt("statusCode")) {
+                    is Number -> v.toInt()
+                    is String -> v.toIntOrNull()
+                    else -> null
+                }
+                val serverMessage = listOf("message", "error", "msg")
+                    .firstNotNullOfOrNull { field ->
+                        json?.optString(field)?.takeIf { m -> m.isNotBlank() }
+                    }
+                if (!it.isSuccessful) {
+                    throw IllegalStateException(
+                        "Cuki menolak permintaan (HTTP ${it.code}" +
+                            (statusCode?.let { sc -> ", statusCode $sc" } ?: "") + "). " +
+                            (serverMessage?.let { m -> clean(m) + " " } ?: "") +
+                            "Cek apikey Cuki di Pengaturan AI.",
+                    )
+                }
+                if (statusCode != null && statusCode !in 200..299) {
+                    val detail = serverMessage
+                        ?: json?.optString("results")?.takeIf { r -> r.isNotBlank() && r.length <= 300 }
+                    throw IllegalStateException(
+                        "Cuki mengembalikan statusCode $statusCode." +
+                            (detail?.let { d -> " ${clean(d)}" } ?: "") +
+                            " Cek apikey/limit Cuki kamu di Pengaturan AI, lalu coba lagi.",
+                    )
+                }
+                val answer = extractCukiResults(json).trim()
+                answer.ifBlank {
+                    throw IllegalStateException(
+                        "Cuki menjawab kosong" +
+                            (statusCode?.let { sc -> " (statusCode $sc)" } ?: "") +
+                            ". Coba lagi sebentar lagi.",
+                    )
+                }
+            }
+        }
+
+    /** Field results: biasanya string markdown; jaga-jaga bentuk objek/array. */
+    private fun extractCukiResults(json: JSONObject?): String {
+        if (json == null) return ""
+        return when (val results = json.opt("results")) {
+            is String -> results
+            is JSONObject -> listOf("text", "response", "message", "content", "result")
+                .firstNotNullOfOrNull { field ->
+                    results.optString(field).takeIf { v -> v.isNotBlank() }
+                }.orEmpty()
+            is JSONArray -> buildString {
+                for (i in 0 until results.length()) {
+                    when (val item = results.opt(i)) {
+                        is String -> appendLine(item)
+                        is JSONObject -> appendLine(
+                            listOf("text", "response", "message", "content")
+                                .firstNotNullOfOrNull { field ->
+                                    item.optString(field).takeIf { v -> v.isNotBlank() }
+                                }.orEmpty(),
+                        )
+                    }
+                }
+            }
+            else -> ""
         }
     }
 

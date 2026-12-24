@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -334,18 +335,28 @@ internal fun ToolImagePickZone(picked: PickedFile?, onClick: () -> Unit) {
             }.getOrNull()
         }
     }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(196.dp)
-            .clip(shape)
-            .background(tileBg)
-            .border(0.8.dp, hairline, shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        if (bmp != null) {
-            Image(bitmap = bmp, contentDescription = picked?.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    if (bmp != null) {
+        // Foto terpilih tampil utuh dengan rasio aslinya (Fit, tanpa crop):
+        // tinggi mengikuti aspectRatio bitmap, dibatasi 520dp untuk foto
+        // sangat tinggi supaya form tidak terdorong terlalu jauh.
+        val ratio = if (bmp.height > 0) bmp.width.toFloat() / bmp.height.toFloat() else 1f
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(tileBg)
+                .border(0.8.dp, hairline, shape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                bitmap = bmp,
+                contentDescription = picked?.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .aspectRatio(ratio.coerceIn(0.2f, 5f), matchHeightConstraintsFirst = true)
+            )
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -359,7 +370,20 @@ internal fun ToolImagePickZone(picked: PickedFile?, onClick: () -> Unit) {
                     color = Color.White, fontFamily = SoftSansFont, fontWeight = FontWeight.SemiBold, fontSize = 12.sp
                 )
             }
-        } else {
+        }
+        return
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(196.dp)
+            .clip(shape)
+            .background(tileBg)
+            .border(0.8.dp, hairline, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        run {
             val plusColor = vxFg().copy(alpha = 0.85f)
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(

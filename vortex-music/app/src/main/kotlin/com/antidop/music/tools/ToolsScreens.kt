@@ -530,13 +530,19 @@ fun ToolDetailScreen(navController: NavController, toolId: String) {
             if (loading || (blocks.isEmpty() && error == null)) {
                 item {
                     ToolResultPlaceholder(
-                        loading, stringResource(R.string.processing), tool.group,
+                        loading,
+                        if (tool.id == "editimg") {
+                            "Mengedit foto… biasanya 30 detik–3 menit. Jangan tutup halaman ini."
+                        } else {
+                            stringResource(R.string.processing)
+                        },
+                        tool.group,
                         Modifier.fillParentMaxHeight(resultFraction)
                     )
                 }
             }
             val allowSave = tool.group in setOf(ToolGroup.DOWNLOADER, ToolGroup.AI, ToolGroup.MAKER, ToolGroup.MEME)
-            if (blocks.size in 1..4) {
+            if (blocks.size in 1..4 && blocks.none { it is Block.Img }) {
                 // Hasil sedikit (kuis, kutipan, 1-4 blok): panel kaca mengisi
                 // ruang layar, isi di atasnya. Hasil banyak tetap daftar biasa.
                 item {
@@ -592,6 +598,74 @@ private fun VxField(value: String, hint: String, multiline: Boolean, number: Boo
     }
 }
 
+
+/**
+ * Gambar hasil tool (mis. AI Edit Foto): tampil utuh dengan rasio asli dari
+ * ukuran intrinsik gambar (Fit + aspectRatio, tanpa crop), plus tombol
+ * Download / Simpan ke Galeri / Bagikan bila grup tool mengizinkan simpan.
+ */
+@Composable
+internal fun ToolResultImage(b: Block.Img, allowSave: Boolean) {
+    val fg = vxFg()
+    val sub = vxSub()
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ratio by remember(b.url) { mutableStateOf<Float?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            AsyncImage(
+                model = b.url,
+                contentDescription = b.caption,
+                contentScale = ContentScale.Fit,
+                onSuccess = { state ->
+                    val size = state.painter.intrinsicSize
+                    if (size.width > 0f && size.height > 0f &&
+                        size.width.isFinite() && size.height.isFinite()
+                    ) {
+                        ratio = size.width / size.height
+                    }
+                },
+                modifier = Modifier
+                    .heightIn(max = 640.dp)
+                    .then(
+                        ratio?.let {
+                            Modifier.aspectRatio(it.coerceIn(0.2f, 5f), matchHeightConstraintsFirst = true)
+                        } ?: Modifier.fillMaxWidth().heightIn(min = 220.dp)
+                    )
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(fg.copy(alpha = 0.06f)),
+            )
+        }
+        b.caption?.takeIf { it.isNotBlank() }?.let {
+            Text(it, color = sub, fontFamily = SoftSansFont, fontSize = 11.sp)
+        }
+        if (allowSave && !b.url.startsWith("file://")) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VxChip("Download", true) {
+                    enqueueDownload(ctx, b.url, guessFileName("edit-foto", b.url))
+                }
+                VxChip(stringResource(R.string.tools_save_to_gallery), false) {
+                    scope.launch { saveImageToGallery(ctx, b.url) }
+                }
+                VxChip("Bagikan", false) { shareImageLink(ctx, b.url) }
+            }
+        }
+    }
+}
+
+/** Bagikan tautan gambar hasil lewat share sheet Android. */
+internal fun shareImageLink(ctx: Context, url: String) {
+    runCatching {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, url)
+        }
+        ctx.startActivity(android.content.Intent.createChooser(send, "Bagikan hasil"))
+    }.onFailure {
+        Toast.makeText(ctx, "Tidak bisa membuka menu bagikan.", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
 internal fun BlockView(b: Block, allowSave: Boolean = false) {
     val fg = vxFg()
@@ -605,18 +679,7 @@ internal fun BlockView(b: Block, allowSave: Boolean = false) {
         is Block.Heading -> Text(b.text, color = fg, fontFamily = SoftSansFont, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, lineHeight = 23.sp, letterSpacing = (-0.2).sp, modifier = Modifier.padding(top = 4.dp))
         is Block.Para -> Text(b.text, color = fg.copy(alpha = 0.94f), fontFamily = SoftSansFont, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 21.sp)
         is Block.Mono -> VxCard(Modifier.fillMaxWidth()) { Text(b.text, color = fg, fontFamily = SoftMonoFont, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(14.dp)) }
-        is Block.Img -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AsyncImage(model = b.url, contentDescription = b.caption, contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(fg.copy(alpha = 0.06f)))
-            b.caption?.let { Text(it, color = sub, fontFamily = SoftSansFont, fontSize = 11.sp) }
-            if (allowSave) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VxChip(stringResource(R.string.tools_save_to_gallery), true) {
-                        scope.launch { saveImageToGallery(ctx, b.url) }
-                    }
-                }
-            }
-        }
+        is Block.Img -> ToolResultImage(b, allowSave)
         is Block.Link -> if (allowSave && b.label.startsWith("Unduh") && !b.url.startsWith("file://")) {
             DownloadButton(b.label, b.url, guessFileName(b.label, b.url))
         } else VxCard(Modifier.fillMaxWidth()) {
@@ -1057,7 +1120,7 @@ private fun QuranAudioCard(b: Block.QuranAudio, fg: androidx.compose.ui.graphics
     }
 }
 
-private suspend fun saveImageToGallery(ctx: Context, url: String) {
+internal suspend fun saveImageToGallery(ctx: Context, url: String) {
     withContext(Dispatchers.Main) {
         Toast.makeText(ctx, ctx.getString(R.string.tools_saving_image), Toast.LENGTH_SHORT).show()
     }
@@ -1072,12 +1135,21 @@ private suspend fun saveImageToGallery(ctx: Context, url: String) {
                 conn.readTimeout = 20000
                 conn.getInputStream().use { it.readBytes() }
             }
-            val name = "AntidopMusic_${System.currentTimeMillis()}.jpg"
+            // Ekstensi/mime mengikuti isi file sebenarnya (PNG/WebP/JPEG),
+            // bukan selalu .jpg, supaya Galeri membacanya dengan benar.
+            val (ext, mime) = when {
+                bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() ->
+                    "png" to "image/png"
+                bytes.size >= 12 && bytes.decodeToString(0, 4) == "RIFF" &&
+                    bytes.decodeToString(8, 12) == "WEBP" -> "webp" to "image/webp"
+                else -> "jpg" to "image/jpeg"
+            }
+            val name = "AntidopMusic_${System.currentTimeMillis()}.$ext"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AntidopMusic")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Antidop")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
             }
