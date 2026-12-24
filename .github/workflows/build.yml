@@ -54,9 +54,11 @@ jobs:
       working-directory: vortex-music
       run: chmod +x gradlew
 
-    # 4. Build pakai perintah Release dari README
+        # 4. Build pakai perintah Release dari README
     - name: Build with Gradle (Release)
       working-directory: vortex-music
+      env:
+        CUKI_API_KEY: ${{ secrets.CUKI_API_KEY }}
       run: ./gradlew assembleFossMobileArm64Release
 
     # 5. Ambil APK asli dari outputs/apk lalu pindahkan sebagai AntidopMusik-Release.apk
