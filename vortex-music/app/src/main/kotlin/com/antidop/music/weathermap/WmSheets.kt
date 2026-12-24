@@ -99,6 +99,20 @@ internal fun fmtHour(timeSec: Long): String =
 internal fun fmtDay(timeSec: Long): String =
     SimpleDateFormat("EEE, d MMM", localeId).format(Date(timeSec * 1000L))
 
+/** Arah mata angin 16 arah gaya label Angin asli, mis. "NW". */
+internal fun compass16Name(deg: Double): String {
+    val dirs = listOf(
+        "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+        "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
+    )
+    val idx = (((deg % 360.0) + 360.0 + 11.25) / 22.5).toInt() % 16
+    return dirs[idx]
+}
+
+/** Stempel waktu titik lintasan topan, mis. "12/25 1:00" (waktu lokal). */
+internal fun fmtTrackTime(timeSec: Long): String =
+    SimpleDateFormat("M/d H:mm", localeId).format(Date(timeSec * 1000L))
+
 internal fun compassName(deg: Double): String {
     val dirs = listOf(
         "Utara", "Timur Laut", "Timur", "Tenggara",
@@ -473,7 +487,10 @@ internal fun TyphoonSheet(
  * Tile gagal dimuat = latar teal + cincin saja (tidak mengarang peta).
  */
 @Composable
-private fun TyphoonThumb(storm: TyphoonPoint, modifier: Modifier = Modifier) {
+internal fun TyphoonThumb(
+    storm: TyphoonPoint,
+    modifier: Modifier = Modifier.size(88.dp),
+) {
     val zoom = 5
     val n = (1 shl zoom).toDouble()
     val fracTileX = (storm.lon + 180.0) / 360.0 * n
@@ -518,7 +535,6 @@ private fun TyphoonThumb(storm: TyphoonPoint, modifier: Modifier = Modifier) {
     val ringColor = parseHexColor(storm.colorHex) ?: Color(0xFFFA940F)
     Canvas(
         modifier = modifier
-            .size(88.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Basemap.background),
     ) {

@@ -51,6 +51,15 @@ data class QuakePoint(
     val colorHex: String?,
 )
 
+/** Satu titik lintasan topan dari geojson detail (PAST/ANLSIS/FCAS). */
+data class TyphoonTrackPoint(
+    val lat: Double,
+    val lon: Double,
+    val timeSec: Long,
+    val isForecast: Boolean,
+    val isCurrent: Boolean,
+)
+
 data class TyphoonPoint(
     val name: String,
     val category: String,
@@ -62,6 +71,10 @@ data class TyphoonPoint(
     val speedKmh: Double?,
     val timeSec: Long,
     val colorHex: String?,
+    // Lintasan + poligon angin kencang (kuadran hijau) dari url detail
+    // geojson yang disertakan daftar topan; kosong bila detail gagal.
+    val track: List<TyphoonTrackPoint> = emptyList(),
+    val windPolygon: List<Pair<Double, Double>> = emptyList(),
 )
 
 data class PinHour(val timeSec: Long, val tempC: Double?, val precipMm: Double?, val windMs: Double?)
@@ -249,6 +262,65 @@ object WmClient {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optBoolean("is_final", false)) continue
+            // Detail geojson (url dari daftar yang sama): titik lintasan
+            // PAST/ANLSIS/FCAS berstempel waktu + poligon ANLSIS_SGWIND.
+            // Gagal ambil detail = topan tetap tampil sebagai titik saja.
+            var track = emptyList<TyphoonTrackPoint>()
+            var windPolygon = emptyList<Pair<Double, Double>>()
+            val detailUrl = o.optString("url")
+            if (detailUrl.startsWith("https://") && out.size < 10) {
+                runCatching {
+                    val features = JSONObject(getText(detailUrl))
+                        .optJSONArray("features") ?: JSONArray()
+                    val points = ArrayList<TyphoonTrackPoint>()
+                    var polygon = emptyList<Pair<Double, Double>>()
+                    for (j in 0 until features.length()) {
+                        val feature = features.optJSONObject(j) ?: continue
+                        val props = feature.optJSONObject("properties") ?: JSONObject()
+                        val geometry = feature.optJSONObject("geometry") ?: continue
+                        val type = props.optString("TYPE")
+                        when (geometry.optString("type")) {
+                            "Point" -> {
+                                if (type != "PAST" && type != "ANLSIS" &&
+                                    type != "FCAS"
+                                ) {
+                                    continue
+                                }
+                                val coords = geometry.optJSONArray("coordinates")
+                                    ?: continue
+                                if (coords.length() < 2) continue
+                                points.add(
+                                    TyphoonTrackPoint(
+                                        lat = coords.optDouble(1, 0.0),
+                                        lon = coords.optDouble(0, 0.0),
+                                        timeSec = props.optLong("UNIXTIME", 0L),
+                                        isForecast = type == "FCAS",
+                                        isCurrent = type == "ANLSIS",
+                                    )
+                                )
+                            }
+                            "Polygon" -> {
+                                if (type != "ANLSIS_SGWIND") continue
+                                val ring = geometry.optJSONArray("coordinates")
+                                    ?.optJSONArray(0) ?: continue
+                                val ringPoints =
+                                    ArrayList<Pair<Double, Double>>(ring.length())
+                                for (k in 0 until ring.length()) {
+                                    val pair = ring.optJSONArray(k) ?: continue
+                                    if (pair.length() < 2) continue
+                                    ringPoints.add(
+                                        pair.optDouble(1, 0.0) to
+                                            pair.optDouble(0, 0.0)
+                                    )
+                                }
+                                if (ringPoints.size >= 3) polygon = ringPoints
+                            }
+                        }
+                    }
+                    track = points.sortedBy { it.timeSec }
+                    windPolygon = polygon
+                }
+            }
             out.add(
                 TyphoonPoint(
                     name = o.optString("name").ifBlank { "Tanpa nama" },
@@ -261,6 +333,8 @@ object WmClient {
                     speedKmh = o.optDouble("spd_kmh", Double.NaN).takeIf { !it.isNaN() },
                     timeSec = o.optLong("time", 0L),
                     colorHex = o.optString("color").ifBlank { null },
+                    track = track,
+                    windPolygon = windPolygon,
                 )
             )
         }

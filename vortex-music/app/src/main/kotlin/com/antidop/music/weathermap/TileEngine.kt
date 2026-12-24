@@ -194,6 +194,48 @@ object Basemap {
     /** Versi native [labelFilter] untuk menggambar tile ke RectF persis. */
     val labelNativeFilter: android.graphics.ColorMatrixColorFilter =
         android.graphics.ColorMatrixColorFilter(labelMatrix)
+
+    // Alfa = 6*(B-R): laut/sungai OSM (170,211,223) -> pekat, darat krem
+    // (242,239,233) dan darat lain B<=R -> hilang. Dipakai sebagai masker
+    // laut di atas medan Cuaca (biru hanya di darat, tepi mengikuti garis
+    // pantai persis seperti aslinya) dan, versi hitamnya, sebagai outline
+    // garis pantai di atas medan Angin yang opak.
+    private val seaAlphaRow = floatArrayOf(-6f, 0f, 6f, 0f, 0f)
+
+    private val seaMaskMatrix = floatArrayOf(
+        0f, 0f, 0f, 0f, 44f,
+        0f, 0f, 0f, 0f, 100f,
+        0f, 0f, 0f, 0f, 101f,
+        seaAlphaRow[0], seaAlphaRow[1], seaAlphaRow[2], seaAlphaRow[3], seaAlphaRow[4],
+    )
+
+    /** Laut teal pekat, darat transparan (masker pantai layer Cuaca). */
+    val seaMaskNativeFilter: android.graphics.ColorMatrixColorFilter =
+        android.graphics.ColorMatrixColorFilter(seaMaskMatrix)
+
+    private val seaBlackMatrix = floatArrayOf(
+        0f, 0f, 0f, 0f, 8f,
+        0f, 0f, 0f, 0f, 18f,
+        0f, 0f, 0f, 0f, 16f,
+        seaAlphaRow[0], seaAlphaRow[1], seaAlphaRow[2], seaAlphaRow[3], seaAlphaRow[4],
+    )
+
+    /** Bentuk laut hitam pekat; digeser beberapa px lalu interiornya
+     * dilubangi masker laut, menyisakan outline hitam garis pantai. */
+    val seaBlackNativeFilter: android.graphics.ColorMatrixColorFilter =
+        android.graphics.ColorMatrixColorFilter(seaBlackMatrix)
+
+    // Label gelap untuk Satelit: awan abu-putih opak, label putih hilang
+    // di atasnya; aslinya label + garis pantai abu gelap di atas awan.
+    private val darkLabelMatrix = floatArrayOf(
+        0f, 0f, 0f, 0f, 38f,
+        0f, 0f, 0f, 0f, 42f,
+        0f, 0f, 0f, 0f, 46f,
+        -0.70f, -0.70f, -0.70f, 0f, 330f,
+    )
+
+    val darkLabelNativeFilter: android.graphics.ColorMatrixColorFilter =
+        android.graphics.ColorMatrixColorFilter(darkLabelMatrix)
 }
 
 /**

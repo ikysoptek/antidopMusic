@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -85,10 +87,25 @@ internal fun LayerChips(
     onSelect: (WmLayer) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    // Chip aktif selalu terlihat: saat layer jauh (Petir/Topan) dipilih,
+    // baris chip ikut bergeser seperti aslinya, bukan pill-nya hilang
+    // di luar layar kanan.
+    LaunchedEffect(selected) {
+        val idx = layerMetas.indexOfFirst { it.layer == selected }
+        if (idx > 0) {
+            scrollState.animateScrollTo(
+                with(density) { (idx * 54).dp.toPx() }.toInt()
+            )
+        } else {
+            scrollState.animateScrollTo(0)
+        }
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
+            .horizontalScroll(scrollState)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -193,6 +210,7 @@ internal fun TimelineScrubber(
     dotColor: Color = Color(0xFFFFB74D),
     showJumpButtons: Boolean = false,
     barTicks: Boolean = false,
+    barbTicks: Boolean = false,
 ) {
     var widthPx by remember { mutableIntStateOf(0) }
     fun selectFromX(x: Float) {
@@ -261,6 +279,23 @@ internal fun TimelineScrubber(
                             radius = 2.8f,
                             center = Offset(x, midY),
                         )
+                        if (barbTicks) {
+                            // Barb angin kecil di atas titik timeline,
+                            // seperti strip Angin aslinya.
+                            val top = midY - 8.dp.toPx()
+                            drawLine(
+                                color = dotColor.copy(alpha = 0.9f),
+                                start = Offset(x, midY - 2.dp.toPx()),
+                                end = Offset(x, top),
+                                strokeWidth = 1.6f,
+                            )
+                            drawLine(
+                                color = dotColor.copy(alpha = 0.9f),
+                                start = Offset(x, top),
+                                end = Offset(x + 4.dp.toPx(), top + 2.5.dp.toPx()),
+                                strokeWidth = 1.6f,
+                            )
+                        }
                     }
                     i += step
                 }
@@ -341,9 +376,9 @@ internal fun LayerLegend(layer: WmLayer, modifier: Modifier = Modifier) {
         WmLayer.ANGIN -> GradientLegend(
             unit = "km/h",
             colors = listOf(
-                Color(0xFF29B6C8), Color(0xFF35C48D), Color(0xFF43C465),
-                Color(0xFF8ED94F), Color(0xFFF2D13D), Color(0xFFF28C28),
-                Color(0xFFE64B35), Color(0xFFB03A8C),
+                Color(0xFF29B6C8), Color(0xFF2FBF71), Color(0xFF7ED321),
+                Color(0xFFF2D13D), Color(0xFFF28C28), Color(0xFFE64B35),
+                Color(0xFFD6339E), Color(0xFF7B1FA2),
             ),
             labels = listOf("4", "30", "60", "90"),
             modifier = modifier,
@@ -361,7 +396,7 @@ internal fun LayerLegend(layer: WmLayer, modifier: Modifier = Modifier) {
                 "Cerah",
             )
             LegendGroup(
-                listOf(Color(0xFFBDBDBD), Color(0xFF9E9E9E)),
+                listOf(Color(0xFFFFCE3A), Color(0xFFD8B25C)),
                 "Berawan",
             )
             LegendGroup(
