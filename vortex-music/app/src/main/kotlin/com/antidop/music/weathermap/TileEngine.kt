@@ -125,9 +125,13 @@ object Slippy {
             for (tx in xStart..xEnd) {
                 val left = (widthPx / 2.0 + (tx - centerTileX) * tileSizePx).toFloat()
                 val top = (heightPx / 2.0 + (ty - centerTileY) * tileSizePx).toFloat()
-                // +2px tumpang tindih agar seam antar tile hilang total
-                // (tile berikutnya menimpa tepi tile sebelumnya).
-                out.add(PlacedTile(tileZoom, tx, ty, left, top, tileSizePx + 2f))
+                // Ukuran persis tanpa tumpang tindih: overlay
+                // semi-transparan yang tumpang tindih menggambar alfa
+                // ganda di tepi tile = garis kotak seam yang terlihat.
+                // Tile dasar opak diperluas 0,6px saat digambar untuk
+                // menutup celah subpiksel; titik/poligon vektor memakai
+                // sizePx ini sebagai skala persis tile-nya.
+                out.add(PlacedTile(tileZoom, tx, ty, left, top, tileSizePx))
             }
         }
         return out
@@ -154,16 +158,18 @@ object Basemap {
      * (44,100,101) = warna [background], hutan menjadi sage lebih gelap.
      * Bukan hijau terang: saturasi diturunkan lewat koefisien silang.
      */
-    val tintFilter: ColorFilter = ColorFilter.colorMatrix(
-        ColorMatrix(
-            floatArrayOf(
-                0.78f, 0f, -0.38f, 0f, -4f,
-                0.02f, 0.16f, 0.20f, 0f, 18f,
-                -0.20f, 0.05f, 0.50f, 0f, 12f,
-                0f, 0f, 0f, 1f, 0f,
-            )
-        )
+    private val tintMatrix = floatArrayOf(
+        0.78f, 0f, -0.38f, 0f, -4f,
+        0.02f, 0.16f, 0.20f, 0f, 18f,
+        -0.20f, 0.05f, 0.50f, 0f, 12f,
+        0f, 0f, 0f, 1f, 0f,
     )
+
+    val tintFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix(tintMatrix))
+
+    /** Versi native [tintFilter] untuk menggambar tile ke RectF persis. */
+    val tintNativeFilter: android.graphics.ColorMatrixColorFilter =
+        android.graphics.ColorMatrixColorFilter(tintMatrix)
 
     /**
      * Pass kedua di atas overlay: hanya piksel gelap (label kota, batas
@@ -173,16 +179,21 @@ object Basemap {
      * radar/satelit. Darat/laut hasil tint cukup terang sehingga
      * alfanya negatif (tidak ikut tergambar).
      */
-    val labelFilter: ColorFilter = ColorFilter.colorMatrix(
-        ColorMatrix(
-            floatArrayOf(
-                0f, 0f, 0f, 0f, 242f,
-                0f, 0f, 0f, 0f, 246f,
-                0f, 0f, 0f, 0f, 248f,
-                -0.85f, -0.85f, -0.85f, 0f, 320f,
-            )
-        )
+    // Alfa = 330 - 0,70*(r+g+b): darat krem/laut teal sumber tetap
+    // negatif (tidak tergambar), inti label gelap pekat, tepi anti-alias
+    // label abu ikut terbaca tipis di atas overlay.
+    private val labelMatrix = floatArrayOf(
+        0f, 0f, 0f, 0f, 242f,
+        0f, 0f, 0f, 0f, 246f,
+        0f, 0f, 0f, 0f, 248f,
+        -0.70f, -0.70f, -0.70f, 0f, 330f,
     )
+
+    val labelFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix(labelMatrix))
+
+    /** Versi native [labelFilter] untuk menggambar tile ke RectF persis. */
+    val labelNativeFilter: android.graphics.ColorMatrixColorFilter =
+        android.graphics.ColorMatrixColorFilter(labelMatrix)
 }
 
 /**

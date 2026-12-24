@@ -443,7 +443,7 @@ object WmClient {
     }
 
     /**
-     * Sampling grid Open-Meteo: satu request multi-koordinat untuk seluruh sel.
+     * Sampling grid Open-Meteo: request multi-koordinat per chunk sel.
      * Batas yang diberikan adalah tepi wilayah; titik sampel = pusat tiap sel.
      */
     suspend fun loadGrid(
@@ -472,15 +472,21 @@ object WmClient {
         }
         fun fmt(values: List<Double>): String =
             values.joinToString(",") { String.format(Locale.US, "%.4f", it) }
+
         // forecast_days=4 cukup untuk timeline Sekarang..+72 jam dan
-        // variabel dibatasi per layer agar grid rapat (16x12) tetap ringan.
-        val url = "https://api.open-meteo.com/v1/forecast" +
-            "?latitude=${fmt(lats)}&longitude=${fmt(lons)}" +
-            "&hourly=$hourlyVars" +
-            "&forecast_days=4&timezone=UTC"
-        val body = getText(url).trim()
-        val locations: JSONArray = if (body.startsWith("[")) JSONArray(body)
-        else JSONArray().put(JSONObject(body))
+        // variabel dibatasi per layer agar grid rapat tetap ringan.
+        // Request dipecah per chunk 32 titik: satu request raksasa
+        // (80-130 lokasi x 96 jam) gampang timeout/429 di jaringan HP
+        // dan dulu menggagalkan SELURUH layer (banner "Gagal memuat
+        // data grid angin" tanpa partikel sama sekali di build #79).
+        // Chunk yang gagal dicoba sekali lagi; chunk yang tetap gagal
+        // diisi NaN dan medan warna menginterpolasi melewatinya,
+        // jadi keberhasilan sebagian tetap tampil menempel geografis.
+        val timeFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        var timesSec: List<Long> = emptyList()
+        val merged = arrayOfNulls<GridPointData>(lats.size)
 
         fun floatArray(hourly: JSONObject, key: String, size: Int): FloatArray {
             val arr = hourly.optJSONArray(key)
@@ -490,25 +496,31 @@ object WmClient {
             }
         }
 
-        var timesSec: List<Long> = emptyList()
-        val points = ArrayList<GridPointData>()
-        val timeFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        for (i in 0 until locations.length()) {
-            val loc = locations.optJSONObject(i) ?: continue
-            val hourly = loc.optJSONObject("hourly") ?: JSONObject()
-            val timeArr = hourly.optJSONArray("time") ?: JSONArray()
-            if (timesSec.isEmpty()) {
-                timesSec = (0 until timeArr.length()).map { idx ->
-                    runCatching { (timeFmt.parse(timeArr.optString(idx))?.time ?: 0L) / 1000L }
-                        .getOrDefault(0L)
+        fun fetchChunk(from: Int, until: Int) {
+            val url = "https://api.open-meteo.com/v1/forecast" +
+                "?latitude=${fmt(lats.subList(from, until))}" +
+                "&longitude=${fmt(lons.subList(from, until))}" +
+                "&hourly=$hourlyVars" +
+                "&forecast_days=4&timezone=UTC"
+            val body = getText(url).trim()
+            val locations: JSONArray = if (body.startsWith("[")) JSONArray(body)
+            else JSONArray().put(JSONObject(body))
+            for (i in 0 until locations.length()) {
+                if (from + i >= until) break
+                val loc = locations.optJSONObject(i) ?: continue
+                val hourly = loc.optJSONObject("hourly") ?: JSONObject()
+                val timeArr = hourly.optJSONArray("time") ?: JSONArray()
+                if (timesSec.isEmpty() && timeArr.length() > 0) {
+                    timesSec = (0 until timeArr.length()).map { idx ->
+                        runCatching {
+                            (timeFmt.parse(timeArr.optString(idx))?.time ?: 0L) / 1000L
+                        }.getOrDefault(0L)
+                    }
                 }
-            }
-            val size = timeArr.length()
-            val codeArr = hourly.optJSONArray("weather_code")
-            points.add(
-                GridPointData(
+                val size = timeArr.length()
+                if (size == 0) continue
+                val codeArr = hourly.optJSONArray("weather_code")
+                merged[from + i] = GridPointData(
                     tempC = floatArray(hourly, "temperature_2m", size),
                     weatherCode = IntArray(size) { idx -> codeArr?.optInt(idx, -1) ?: -1 },
                     precipProbPct = floatArray(hourly, "precipitation_probability", size),
@@ -516,9 +528,40 @@ object WmClient {
                     windSpeedKmh = floatArray(hourly, "wind_speed_10m", size),
                     windDirDeg = floatArray(hourly, "wind_direction_10m", size),
                 )
+            }
+        }
+
+        var from = 0
+        while (from < lats.size) {
+            val until = minOf(from + 32, lats.size)
+            try {
+                fetchChunk(from, until)
+            } catch (first: Exception) {
+                if (first is kotlinx.coroutines.CancellationException) throw first
+                kotlinx.coroutines.delay(700)
+                try {
+                    fetchChunk(from, until)
+                } catch (second: Exception) {
+                    if (second is kotlinx.coroutines.CancellationException) throw second
+                    // Chunk ini tetap kosong (NaN); chunk lain tetap tampil.
+                }
+            }
+            from = until
+        }
+        if (timesSec.isEmpty() || merged.all { it == null }) {
+            throw IllegalStateException("Data grid kosong")
+        }
+        val size = timesSec.size
+        val points = merged.map { point ->
+            point ?: GridPointData(
+                tempC = FloatArray(size) { Float.NaN },
+                weatherCode = IntArray(size) { -1 },
+                precipProbPct = FloatArray(size) { Float.NaN },
+                precipMm = FloatArray(size) { Float.NaN },
+                windSpeedKmh = FloatArray(size) { Float.NaN },
+                windDirDeg = FloatArray(size) { Float.NaN },
             )
         }
-        if (points.isEmpty() || timesSec.isEmpty()) throw IllegalStateException("Data grid kosong")
         GridData(
             cols = cols,
             rows = rows,

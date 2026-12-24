@@ -46,7 +46,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,6 +54,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -70,7 +70,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -151,6 +153,181 @@ enum class LyricVideoDuration(val seconds: Int, val label: String, val desc: Str
     THIRTY(30, "30 Detik", "Reels / Status Panjang"),
     SIXTY(60, "60 Detik", "TikTok / Video Pendek"),
     FULL(-1, "Lagu Penuh", "Seluruh Durasi Lagu")
+}
+
+
+// ---------------------------------------------------------------------------
+// Identitas visual Studio Video Lirik Antidop: navy kartu pengaturan aplikasi
+// (#0C0F16 / #171C26) + aksen merah-hitam, menggantikan tema cyan bawaan.
+// Hanya chrome UI studio; pratinjau dan mesin render tidak disentuh.
+// ---------------------------------------------------------------------------
+private object AntidopStudio {
+    val Accent = Color(0xFFFF2438)
+    val AccentDeep = Color(0xFFB30D24)
+    val AccentDark = Color(0xFF5C0714)
+    val Success = Color(0xFF1E9E52)
+    val Gradient = Brush.horizontalGradient(listOf(Accent, AccentDeep, AccentDark))
+    val BarGradient = Brush.verticalGradient(listOf(Accent, AccentDark))
+}
+
+@Composable
+private fun studioIsDark(): Boolean =
+    MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+@Composable
+private fun studioBg(): Color =
+    if (studioIsDark()) Color(0xFF0C0F16) else Color(0xFFF4F6F9)
+
+@Composable
+private fun studioCard(): Color =
+    if (studioIsDark()) Color(0xFF171C26) else Color.White
+
+@Composable
+private fun studioCardAlt(): Color =
+    if (studioIsDark()) Color(0xFF1F2634) else Color(0xFFE9EEF5)
+
+@Composable
+private fun studioStroke(): Color =
+    if (studioIsDark()) Color.White.copy(alpha = 0.09f) else Color(0xFF0C0F16).copy(alpha = 0.10f)
+
+@Composable
+private fun studioText(): Color =
+    if (studioIsDark()) Color.White else Color(0xFF141A26)
+
+@Composable
+private fun studioMuted(): Color =
+    if (studioIsDark()) Color(0xFF9AA6B8) else Color(0xFF5B6B82)
+
+@Composable
+private fun studioAccentSoft(): Color =
+    if (studioIsDark()) Color(0xFF3D0E18) else Color(0xFFFFE1E5)
+
+@Composable
+private fun studioOnAccentSoft(): Color =
+    if (studioIsDark()) Color(0xFFFFC2C9) else Color(0xFFB30D24)
+
+@Composable
+private fun antidopSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = AntidopStudio.Accent,
+    checkedBorderColor = AntidopStudio.Accent,
+    uncheckedThumbColor = studioMuted(),
+    uncheckedTrackColor = studioCardAlt(),
+    uncheckedBorderColor = studioStroke()
+)
+
+@Composable
+private fun antidopSliderColors() = SliderDefaults.colors(
+    thumbColor = AntidopStudio.Accent,
+    activeTrackColor = AntidopStudio.Accent,
+    inactiveTrackColor = studioStroke()
+)
+
+// Kepala seksi bernomor: pill gradasi merah + judul + garis penutup.
+@Composable
+private fun AntidopSectionHeader(
+    number: String,
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(AntidopStudio.Gradient)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = number,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = studioText(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(studioStroke())
+        )
+    }
+}
+
+// Sub-kepala panel: batang merah vertikal + judul.
+@Composable
+private fun AntidopSubHeader(title: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(AntidopStudio.BarGradient)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = studioText()
+        )
+    }
+}
+
+@Composable
+private fun AntidopGroupLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = studioMuted()
+    )
+}
+
+// Tanda pilih radio/check Antidop: lingkaran gradasi merah + centang putih.
+@Composable
+private fun AntidopSelectMark(selected: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .then(
+                if (selected) {
+                    Modifier.background(AntidopStudio.Gradient)
+                } else {
+                    Modifier.background(studioCardAlt())
+                }
+            )
+            .border(
+                1.dp,
+                if (selected) AntidopStudio.Accent else studioStroke(),
+                CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                painter = painterResource(R.drawable.check),
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -506,37 +683,108 @@ fun LyricVideoCreationDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 14.dp, vertical = 18.dp),
-            contentAlignment = Alignment.Center
+                .background(Color.Black.copy(alpha = 0.78f))
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            contentAlignment = Alignment.BottomCenter
         ) {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 500.dp)
-                    .heightIn(max = 760.dp)
-                    .clip(RoundedCornerShape(28.dp)),
-                shape = RoundedCornerShape(28.dp),
+                    .widthIn(max = 560.dp)
+                    .heightIn(max = 820.dp)
+                    .clip(RoundedCornerShape(30.dp)),
+                shape = RoundedCornerShape(30.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    containerColor = studioBg()
                 ),
+                border = BorderStroke(1.dp, studioStroke()),
                 elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // --- STICKY HEADER ---
+                    // Garis aksen merah-hitam + drag handle sheet Antidop.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(AntidopStudio.Gradient)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(studioStroke())
+                        )
+                    }
+
+                    // --- HEADER STUDIO ANTIDOP ---
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 12.dp),
+                            .padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(5.dp)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(AntidopStudio.BarGradient)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = com.antidop.music.utils.AppLocaleManager.localized("Lyric Video Studio", "Studio Video Lirik"),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = studioText(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isGenerating) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(studioCardAlt())
+                                    .border(1.dp, studioStroke(), CircleShape)
+                                    .clickable { onDismiss() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.close),
+                                    contentDescription = com.antidop.music.utils.AppLocaleManager.localized("Close", "Tutup"),
+                                    tint = studioText(),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Strip lagu: sampul + judul/artis + gaya audio & EQ aktif.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(studioCard())
+                            .border(1.dp, studioStroke(), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .background(studioAccentSoft()),
                             contentAlignment = Alignment.Center
                         ) {
                             if (!mediaMetadata.thumbnailUrl.isNullOrBlank()) {
@@ -550,89 +798,73 @@ fun LyricVideoCreationDialog(
                                 Icon(
                                     painter = painterResource(R.drawable.movie),
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    tint = AntidopStudio.Accent,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
-
                         Spacer(Modifier.width(12.dp))
-
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = com.antidop.music.utils.AppLocaleManager.localized("Create Lyric Video", "Buat Video Lirik"),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (activeAudioStyle != AudioStyleMode.NORMAL) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    }
-                                ) {
-                                    Text(
-                                        text = activeAudioStyle.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (activeAudioStyle != AudioStyleMode.NORMAL) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                                if (!activeEqSummary.isNullOrBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.secondaryContainer
-                                    ) {
-                                        Text(
-                                            text = activeEqSummary,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
                             Text(
-                                text = "${mediaMetadata.title} • $artistNames",
+                                text = mediaMetadata.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = studioText(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = artistNames,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = studioMuted(),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        if (!isGenerating) {
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.size(48.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (activeAudioStyle != AudioStyleMode.NORMAL) {
+                                    studioAccentSoft()
+                                } else {
+                                    studioCardAlt()
+                                }
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.close),
-                                    contentDescription = com.antidop.music.utils.AppLocaleManager.localized("Close", "Tutup"),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                Text(
+                                    text = activeAudioStyle.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (activeAudioStyle != AudioStyleMode.NORMAL) {
+                                        studioOnAccentSoft()
+                                    } else {
+                                        studioMuted()
+                                    },
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
+                            }
+                            if (!activeEqSummary.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = studioCardAlt()
+                                ) {
+                                    Text(
+                                        text = activeEqSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = studioMuted(),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
-
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    )
 
                     if (generatedVideoFile != null) {
                         // --- STATE 3: COMPLETED ---
@@ -647,13 +879,13 @@ fun LyricVideoCreationDialog(
                                 modifier = Modifier
                                     .size(60.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                    .background(studioAccentSoft()),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.check),
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = AntidopStudio.Accent,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
@@ -673,7 +905,7 @@ fun LyricVideoCreationDialog(
                                     "Resolusi 720p HD • ${(effectiveClipDurationMs / 1000f).roundToInt().coerceAtLeast(1)} detik"
                                 ),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = studioMuted(),
                                 textAlign = TextAlign.Center
                             )
 
@@ -741,13 +973,13 @@ fun LyricVideoCreationDialog(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isSavedToGallery) {
-                                            MaterialTheme.colorScheme.secondary
+                                            AntidopStudio.Success
                                         } else {
-                                            MaterialTheme.colorScheme.primary
+                                            AntidopStudio.Accent
                                         }
                                     )
                                 ) {
@@ -803,18 +1035,18 @@ fun LyricVideoCreationDialog(
                                         .weight(1f)
                                         .height(48.dp)
                                         .testTag("copy_temp_link_button"),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isTempLinkCopied) {
-                                            MaterialTheme.colorScheme.secondary
+                                            AntidopStudio.Success
                                         } else {
-                                            MaterialTheme.colorScheme.secondaryContainer
+                                            studioCardAlt()
                                         },
                                         contentColor = if (isTempLinkCopied) {
-                                            MaterialTheme.colorScheme.onSecondary
+                                            Color.White
                                         } else {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                            studioText()
                                         }
                                     )
                                 ) {
@@ -845,8 +1077,8 @@ fun LyricVideoCreationDialog(
                                     .fillMaxWidth()
                                     .testTag("temp_link_barcode_card"),
                                 shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                color = studioCard(),
+                                border = BorderStroke(1.dp, studioStroke())
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -862,7 +1094,7 @@ fun LyricVideoCreationDialog(
                                         Icon(
                                             painter = painterResource(R.drawable.link),
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = AntidopStudio.Accent,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
@@ -870,7 +1102,7 @@ fun LyricVideoCreationDialog(
                                             text = "Barcode & Link Video (filebin.net)",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = studioText()
                                         )
                                     }
 
@@ -880,12 +1112,14 @@ fun LyricVideoCreationDialog(
                                                 modifier = Modifier
                                                     .fillMaxWidth(0.75f)
                                                     .height(6.dp)
-                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .clip(RoundedCornerShape(3.dp)),
+                                                color = AntidopStudio.Accent,
+                                                trackColor = studioCardAlt()
                                             )
                                             Text(
                                                 text = "Mengunggah video ke filebin.net untuk membuat link & barcode...",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = studioMuted(),
                                                 textAlign = TextAlign.Center
                                             )
                                         }
@@ -899,7 +1133,7 @@ fun LyricVideoCreationDialog(
                                             }
 
                                             Surface(
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(18.dp),
                                                 color = Color.White,
                                                 border = BorderStroke(1.dp, Color.Black.copy(alpha = 0.1f))
                                             ) {
@@ -927,10 +1161,10 @@ fun LyricVideoCreationDialog(
                                             Surface(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(RoundedCornerShape(12.dp))
                                                     .clickable { copyTempUrlToClipboard(activeUrl) },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = MaterialTheme.colorScheme.surface
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = studioCardAlt()
                                             ) {
                                                 Row(
                                                     modifier = Modifier
@@ -943,7 +1177,7 @@ fun LyricVideoCreationDialog(
                                                         text = activeUrl,
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Medium,
-                                                        color = MaterialTheme.colorScheme.primary,
+                                                        color = AntidopStudio.Accent,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f)
@@ -953,7 +1187,7 @@ fun LyricVideoCreationDialog(
                                                         text = if (isTempLinkCopied) "Tersalin" else "Salin",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.onSurface
+                                                        color = studioText()
                                                     )
                                                 }
                                             }
@@ -962,7 +1196,7 @@ fun LyricVideoCreationDialog(
                                             Text(
                                                 text = tempUploadError ?: "Ketuk tombol Salin Link di atas untuk mengunggah & membuat barcode.",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = studioMuted(),
                                                 textAlign = TextAlign.Center
                                             )
                                         }
@@ -978,28 +1212,28 @@ fun LyricVideoCreationDialog(
                             ) {
                                 HorizontalDivider(
                                     modifier = Modifier.weight(1f),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    color = studioStroke()
                                 )
                                 Text(
                                     text = "  Bagikan Langsung  ",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = studioMuted()
                                 )
                                 HorizontalDivider(
                                     modifier = Modifier.weight(1f),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    color = studioStroke()
                                 )
                             }
 
                             Spacer(Modifier.height(14.dp))
 
                             val platforms = listOf(
-                                SharePlatformItem(ShareUtils.SharePlatform.WHATSAPP, R.drawable.whatsapp, MaterialTheme.colorScheme.onSurface),
-                                SharePlatformItem(ShareUtils.SharePlatform.INSTAGRAM, R.drawable.instagram, MaterialTheme.colorScheme.onSurface),
-                                SharePlatformItem(ShareUtils.SharePlatform.TIKTOK, R.drawable.tiktok, MaterialTheme.colorScheme.onSurface),
-                                SharePlatformItem(ShareUtils.SharePlatform.X, R.drawable.x_logo, MaterialTheme.colorScheme.onSurface),
-                                SharePlatformItem(ShareUtils.SharePlatform.TELEGRAM, R.drawable.telegram, MaterialTheme.colorScheme.onSurface),
-                                SharePlatformItem(ShareUtils.SharePlatform.GENERIC, R.drawable.share, MaterialTheme.colorScheme.primary)
+                                SharePlatformItem(ShareUtils.SharePlatform.WHATSAPP, R.drawable.whatsapp, studioText()),
+                                SharePlatformItem(ShareUtils.SharePlatform.INSTAGRAM, R.drawable.instagram, studioText()),
+                                SharePlatformItem(ShareUtils.SharePlatform.TIKTOK, R.drawable.tiktok, studioText()),
+                                SharePlatformItem(ShareUtils.SharePlatform.X, R.drawable.x_logo, studioText()),
+                                SharePlatformItem(ShareUtils.SharePlatform.TELEGRAM, R.drawable.telegram, studioText()),
+                                SharePlatformItem(ShareUtils.SharePlatform.GENERIC, R.drawable.share, AntidopStudio.Accent)
                             )
 
                             Column(
@@ -1043,8 +1277,12 @@ fun LyricVideoCreationDialog(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp),
-                                    shape = RoundedCornerShape(14.dp)
+                                        .height(52.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(1.dp, studioStroke()),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = studioMuted()
+                                    )
                                 ) {
                                     Text(com.antidop.music.utils.AppLocaleManager.localized("Edit Again", "Edit Ulang"))
                                 }
@@ -1052,8 +1290,12 @@ fun LyricVideoCreationDialog(
                                     onClick = onDismiss,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp),
-                                    shape = RoundedCornerShape(14.dp)
+                                        .height(52.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AntidopStudio.Accent,
+                                        contentColor = Color.White
+                                    )
                                 ) {
                                     Text(
                                         com.antidop.music.utils.AppLocaleManager.localized("Done", "Selesai"),
@@ -1075,12 +1317,12 @@ fun LyricVideoCreationDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .background(Color(0xFF0B0E17))
                                     .border(
                                         width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                        shape = RoundedCornerShape(16.dp)
+                                        color = AntidopStudio.Accent.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(20.dp)
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1106,8 +1348,8 @@ fun LyricVideoCreationDialog(
                                     Box(
                                         modifier = Modifier
                                             .size(64.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(studioAccentSoft()),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (!mediaMetadata.thumbnailUrl.isNullOrBlank()) {
@@ -1121,7 +1363,7 @@ fun LyricVideoCreationDialog(
                                             Icon(
                                                 painter = painterResource(R.drawable.movie),
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                tint = studioOnAccentSoft(),
                                                 modifier = Modifier.size(30.dp)
                                             )
                                         }
@@ -1191,7 +1433,7 @@ fun LyricVideoCreationDialog(
                                     text = currentStage,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = studioText(),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -1199,13 +1441,13 @@ fun LyricVideoCreationDialog(
                                 Spacer(Modifier.width(8.dp))
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
+                                    color = studioAccentSoft()
                                 ) {
                                     Text(
                                         text = "${(currentProgress * 100).toInt().coerceIn(0, 100)}%",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        color = studioOnAccentSoft(),
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
@@ -1218,7 +1460,9 @@ fun LyricVideoCreationDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = AntidopStudio.Accent,
+                                trackColor = studioCardAlt()
                             )
 
                             Spacer(Modifier.height(12.dp))
@@ -1232,7 +1476,7 @@ fun LyricVideoCreationDialog(
                                     "Merender video 720p HD secara lokal di perangkat Anda. Mohon tunggu sebentar..."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = studioMuted(),
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -1243,13 +1487,15 @@ fun LyricVideoCreationDialog(
                                 .fillMaxWidth()
                                 .weight(1f, fill = false)
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            // 1. Live Interactive Canvas Preview.
-                            // LyricsCode memakai pratinjau Code Studio (MotionPainter) agar rasio,
-                            // tema, varian, judul/artis, dan rentang lirik terlihat apa adanya;
-                            // gaya lain tetap pratinjau 16:9 yang lama.
+                            // 01. Pratinjau inline. LyricsCode memakai pratinjau Code Studio
+                            // (MotionPainter); gaya lain pratinjau 16:9 yang sama.
+                            AntidopSectionHeader(
+                                "01",
+                                com.antidop.music.utils.AppLocaleManager.localized("Preview", "Pratinjau")
+                            )
                             if (cardStyle == VideoLyricsCardStyle.LYRICS_CODE) {
                                 CodeStudioInlinePreview(
                                     wideRatio = codeWideRatio,
@@ -1310,13 +1556,11 @@ fun LyricVideoCreationDialog(
                             // 2. Gaya Tampilan & Efek Animasi Video
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = com.antidop.music.utils.AppLocaleManager.localized("Display Style", "Gaya Tampilan"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                AntidopSectionHeader(
+                                    "02",
+                                    com.antidop.music.utils.AppLocaleManager.localized("Display Style", "Gaya Tampilan")
                                 )
 
                                 Row(
@@ -1360,7 +1604,7 @@ fun LyricVideoCreationDialog(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .testTag("style_lyrics_code_card")
                                         .clickable {
                                             cardStyle = VideoLyricsCardStyle.LYRICS_CODE
@@ -1370,18 +1614,18 @@ fun LyricVideoCreationDialog(
                                                 }
                                             }
                                         },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     color = if (isLyricsCodeSelected) {
-                                        Color(0xFF0A0B10)
+                                        studioAccentSoft()
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
+                                        studioCard()
                                     },
                                     border = BorderStroke(
                                         width = if (isLyricsCodeSelected) 1.6.dp else 1.dp,
                                         color = if (isLyricsCodeSelected) {
-                                            Color(0xFFFF2942)
+                                            AntidopStudio.Accent
                                         } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                            studioStroke()
                                         }
                                     )
                                 ) {
@@ -1394,12 +1638,12 @@ fun LyricVideoCreationDialog(
                                         Box(
                                             modifier = Modifier
                                                 .size(38.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .then(
                                                     if (isLyricsCodeSelected) {
-                                                        Color(0xFFFF2942)
+                                                        Modifier.background(AntidopStudio.Gradient)
                                                     } else {
-                                                        Color(0xFF151822)
+                                                        Modifier.background(studioCardAlt())
                                                     }
                                                 ),
                                             contentAlignment = Alignment.Center
@@ -1421,57 +1665,21 @@ fun LyricVideoCreationDialog(
                                                     text = "LyricsCode Style",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (isLyricsCodeSelected) {
-                                                        Color.White
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    },
+                                                    color = studioText(),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = Color(0xFFFF2942).copy(alpha = 0.22f)
-                                                ) {
-                                                    Text(
-                                                        text = "NEW",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFFFF4D63),
-                                                        fontSize = 9.sp,
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                    )
-                                                }
                                             }
                                             Text(
-                                                text = "Code Studio (JS Live Typing) • opsi tampil di sheet ini",
+                                                text = "JS Live Typing",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isLyricsCodeSelected) {
-                                                    Color(0xFF9AA3B5)
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
+                                                color = studioMuted(),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFF05060A),
-                                            border = BorderStroke(
-                                                0.8.dp,
-                                                Color(0xFFF5B041).copy(alpha = 0.35f)
-                                            )
-                                        ) {
-                                            Text(
-                                                text = "js()",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFF5B041),
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                        AntidopSelectMark(isLyricsCodeSelected)
                                     }
                                 }
 
@@ -1487,12 +1695,12 @@ fun LyricVideoCreationDialog(
                                         .coerceAtLeast(0.1f)
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = studioCard()
                                             .copy(alpha = 0.45f),
                                         border = BorderStroke(
                                             1.dp,
-                                            Color(0xFFFF2942).copy(alpha = 0.35f)
+                                            AntidopStudio.Accent.copy(alpha = 0.35f)
                                         )
                                     ) {
                                         Column(
@@ -1501,13 +1709,9 @@ fun LyricVideoCreationDialog(
                                                 .padding(14.dp),
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Text(
-                                                text = "Opsi Code Studio",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
+                                            AntidopSubHeader("Opsi Code Studio")
 
+                                            AntidopGroupLabel("Lagu")
                                             // Ganti lagu: cari di Antidop Musik (inline) atau file HP.
                                             Row(
                                                 modifier = Modifier.horizontalScroll(
@@ -1547,7 +1751,7 @@ fun LyricVideoCreationDialog(
                                                                 .weight(1f)
                                                                 .clip(RoundedCornerShape(12.dp))
                                                                 .background(
-                                                                    MaterialTheme.colorScheme.surface
+                                                                    studioCardAlt()
                                                                 )
                                                                 .border(
                                                                     1.dp,
@@ -1580,7 +1784,7 @@ fun LyricVideoCreationDialog(
                                                                     fontSize = 14.sp
                                                                 ),
                                                                 cursorBrush = SolidColor(
-                                                                    MaterialTheme.colorScheme.primary
+                                                                    AntidopStudio.Accent
                                                                 ),
                                                                 modifier = Modifier.fillMaxWidth()
                                                             )
@@ -1635,7 +1839,7 @@ fun LyricVideoCreationDialog(
                                                                 .fillMaxWidth()
                                                                 .clip(RoundedCornerShape(12.dp))
                                                                 .background(
-                                                                    MaterialTheme.colorScheme.surface
+                                                                    studioCardAlt()
                                                                         .copy(alpha = 0.8f)
                                                                 )
                                                                 .clickable {
@@ -1741,6 +1945,7 @@ fun LyricVideoCreationDialog(
                                                 }
                                             }
 
+                                            AntidopGroupLabel("Rasio, tema & suara ketik")
                                             // Rasio + tema + suara ketik (sama seperti Code Studio lama).
                                             Row(
                                                 modifier = Modifier.horizontalScroll(
@@ -1835,12 +2040,7 @@ fun LyricVideoCreationDialog(
                                                 Column(
                                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Text(
-                                                        text = "Pilih Rentang Lirik (Mulai → Sampai)",
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
+                                                    AntidopSubHeader("Pilih Rentang Lirik (Mulai → Sampai)")
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1856,7 +2056,7 @@ fun LyricVideoCreationDialog(
                                                             text = "Mulai #${startIdx + 1}: " +
                                                                 codeLyrics[startIdx].second.take(28),
                                                             style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            color = studioText(),
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                             modifier = Modifier.weight(1f)
@@ -1931,12 +2131,7 @@ fun LyricVideoCreationDialog(
                                             Column(
                                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Text(
-                                                    text = "Kualitas render",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
+                                                AntidopSubHeader("Kualitas render")
                                                 Row(
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
@@ -1956,7 +2151,7 @@ fun LyricVideoCreationDialog(
                                                             "Jangan tutup aplikasi saat merender."
                                                     },
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = studioMuted()
                                                 )
                                             }
 
@@ -1964,14 +2159,14 @@ fun LyricVideoCreationDialog(
                                                 Text(
                                                     text = statusText,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = studioMuted()
                                                 )
                                             }
                                             if (codeAudioUri == null && codeMediaId == null) {
                                                 Text(
                                                     text = "Tanpa lagu: video dibuat bisu.",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = studioMuted()
                                                 )
                                             }
                                         }
@@ -1983,7 +2178,7 @@ fun LyricVideoCreationDialog(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .testTag("style_cyber_orbit_card")
                                         .clickable {
                                             cardStyle = VideoLyricsCardStyle.CYBER_ORBIT
@@ -1993,18 +2188,18 @@ fun LyricVideoCreationDialog(
                                                 }
                                             }
                                         },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     color = if (isCyberOrbitSelected) {
-                                        Color(0xFF070C18)
+                                        studioAccentSoft()
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
+                                        studioCard()
                                     },
                                     border = BorderStroke(
                                         width = if (isCyberOrbitSelected) 1.6.dp else 1.dp,
                                         color = if (isCyberOrbitSelected) {
-                                            Color(0xFF33D9FF)
+                                            AntidopStudio.Accent
                                         } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                            studioStroke()
                                         }
                                     )
                                 ) {
@@ -2017,12 +2212,12 @@ fun LyricVideoCreationDialog(
                                         Box(
                                             modifier = Modifier
                                                 .size(38.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .then(
                                                     if (isCyberOrbitSelected) {
-                                                        Color(0xFF0E7490)
+                                                        Modifier.background(AntidopStudio.Gradient)
                                                     } else {
-                                                        Color(0xFF151822)
+                                                        Modifier.background(studioCardAlt())
                                                     }
                                                 ),
                                             contentAlignment = Alignment.Center
@@ -2044,62 +2239,26 @@ fun LyricVideoCreationDialog(
                                                     text = "Cyber Orbit HUD",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (isCyberOrbitSelected) {
-                                                        Color.White
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    },
+                                                    color = studioText(),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = Color(0xFF33D9FF).copy(alpha = 0.22f)
-                                                ) {
-                                                    Text(
-                                                        text = "NEW",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFF47E1FF),
-                                                        fontSize = 9.sp,
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                    )
-                                                }
                                             }
                                             Text(
-                                                text = "3D Grid • Orbit Player Card • RGB Glitch & Cyan Neon",
+                                                text = "Orbit Player Card 3D",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isCyberOrbitSelected) {
-                                                    Color(0xFF9EC5E8)
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
+                                                color = studioMuted(),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFF040710),
-                                            border = BorderStroke(
-                                                0.8.dp,
-                                                Color(0xFF33D9FF).copy(alpha = 0.45f)
-                                            )
-                                        ) {
-                                            Text(
-                                                text = "HUD",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF47E1FF),
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                        AntidopSelectMark(isCyberOrbitSelected)
                                     }
                                 }
 
                                 val styleRows = listOf(
-                                    Triple(VideoLyricsCardStyle.GOOGLE_LYRICS, "Google Lyrics Style" to "Kartu Ungu \u2022 Chip Tab \u2022 Lirik Bergulir & Tilt 3D", "G"),
+                                    Triple(VideoLyricsCardStyle.GOOGLE_LYRICS, "Google Lyrics Style" to "Kartu ungu • lirik bergulir", "G"),
                                 )
                                 styleRows.forEach { (styleValue, texts, badge) ->
                                     StudioLaunchRow(
@@ -2139,7 +2298,7 @@ fun LyricVideoCreationDialog(
                                 }
                                 StudioLaunchRow(
                                     title = "Poster Bergerak",
-                                    subtitle = "Poster kaca & sinema \u2022 pratinjau dan ekspor lengkap",
+                                    subtitle = "Pratinjau & ekspor lengkap",
                                     badge = "MOTION",
                                     onClick = { openPosterEditor() }
                                 )
@@ -2148,18 +2307,41 @@ fun LyricVideoCreationDialog(
 
                                 if (cardStyle == VideoLyricsCardStyle.RAIN_LYRICS) {
                                     var rainOn by remember { mutableStateOf(com.antidop.music.lyricvideo.RainEffect.enabled) }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth()
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable {
+                                                rainOn = !rainOn
+                                                com.antidop.music.lyricvideo.RainEffect.enabled = rainOn
+                                            },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = studioCard(),
+                                        border = BorderStroke(1.dp, studioStroke())
                                     ) {
-                                        Text("Efek hujan", color = Color.White, modifier = Modifier.weight(1f))
-                                        androidx.compose.material3.Switch(
-                                            checked = rainOn,
-                                            onCheckedChange = {
-                                                rainOn = it
-                                                com.antidop.music.lyricvideo.RainEffect.enabled = it
-                                            }
-                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Efek hujan",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = studioText(),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Switch(
+                                                checked = rainOn,
+                                                onCheckedChange = {
+                                                    rainOn = it
+                                                    com.antidop.music.lyricvideo.RainEffect.enabled = it
+                                                },
+                                                colors = antidopSwitchColors()
+                                            )
+                                        }
                                     }
                                 }
 
@@ -2171,28 +2353,23 @@ fun LyricVideoCreationDialog(
                                     cardStyle != VideoLyricsCardStyle.POSTER_MOTION &&
                                     cardStyle != VideoLyricsCardStyle.KINETIC
                                 ) {
-                                    Text(
-                                        text = "Efek Gerak & Animasi Lirik",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    AntidopSubHeader("Efek Gerak & Animasi Lirik")
 
                                     val effectOptions = listOf(
                                         Triple(
                                             VideoLyricsEffectStyle.KINETIC_SHAKE,
                                             "Kinetic Shake & Blur",
-                                            "Ayunan gelombang 3D jelas + teks pop-in dengan motion blur vertikal & glow putih"
+                                            "Ayunan 3D + teks pop-in"
                                         ),
                                         Triple(
                                             VideoLyricsEffectStyle.SMOOTH_FLOAT,
                                             "3D Smooth Float",
-                                            "Efek 3D perspektif nyata dengan 8 gaya animasi melayang sinematik, bokeh & kilau kaca"
+                                            "8 animasi melayang 3D"
                                         ),
                                         Triple(
                                             VideoLyricsEffectStyle.STATIC_CLASSIC,
                                             "Klasik Statis",
-                                            "Kamera diam dengan lirik gulir standar"
+                                            "Kamera diam, lirik bergulir"
                                         )
                                     )
 
@@ -2216,13 +2393,13 @@ fun LyricVideoCreationDialog(
                                                     },
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (isSelected) {
-                                                    MaterialTheme.colorScheme.primary
+                                                    AntidopStudio.Accent
                                                 } else {
-                                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)
+                                                    studioCard()
                                                 },
                                                 border = if (isSelected) null else BorderStroke(
                                                     1.dp,
-                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                    studioStroke()
                                                 )
                                             ) {
                                                 Box(
@@ -2234,9 +2411,9 @@ fun LyricVideoCreationDialog(
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                         color = if (isSelected) {
-                                                            MaterialTheme.colorScheme.onPrimary
+                                                            Color.White
                                                         } else {
-                                                            MaterialTheme.colorScheme.onSurface
+                                                            studioText()
                                                         },
                                                         textAlign = TextAlign.Center,
                                                         maxLines = 1,
@@ -2251,7 +2428,7 @@ fun LyricVideoCreationDialog(
                                     Text(
                                         text = activeEffectDesc,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = studioMuted(),
                                         modifier = Modifier.padding(horizontal = 4.dp)
                                     )
 
@@ -2296,10 +2473,10 @@ fun LyricVideoCreationDialog(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .clickable { jedagJedugEnabled = !jedagJedugEnabled },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = studioCard()
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -2313,16 +2490,16 @@ fun LyricVideoCreationDialog(
                                                 text = "Getar Bass (Jedag-Jedug)",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                color = studioText()
                                             )
                                             Text(
                                                 text = if (jedagJedugEnabled) {
-                                                    "Aktif • Getaran bas jedag-jedug + ayunan gelombang aktif"
+                                                    "Getaran bas aktif"
                                                 } else {
-                                                    "Nonaktif • Hanya ayunan gelombang (tanpa getaran bas)"
+                                                    "Tanpa getaran bas"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = studioMuted(),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -2330,6 +2507,7 @@ fun LyricVideoCreationDialog(
                                         Switch(
                                             checked = jedagJedugEnabled,
                                             onCheckedChange = { jedagJedugEnabled = it },
+                                            colors = antidopSwitchColors(),
                                             modifier = Modifier.testTag("jedag_jedug_switch")
                                         )
                                     }
@@ -2339,10 +2517,10 @@ fun LyricVideoCreationDialog(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .clickable { snowEnabled = !snowEnabled },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = studioCard()
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -2356,16 +2534,16 @@ fun LyricVideoCreationDialog(
                                                 text = "Efek Salju",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                color = studioText()
                                             )
                                             Text(
                                                 text = if (snowEnabled) {
-                                                    "Dengan Salju • Partikel salju melayang di latar belakang"
+                                                    "Partikel salju di latar"
                                                 } else {
-                                                    "Tanpa Salju • Latar hitam bersih seperti di video"
+                                                    "Latar bersih"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = studioMuted(),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -2373,6 +2551,7 @@ fun LyricVideoCreationDialog(
                                         Switch(
                                             checked = snowEnabled,
                                             onCheckedChange = { snowEnabled = it },
+                                            colors = antidopSwitchColors(),
                                             modifier = Modifier.testTag("snow_effect_switch")
                                         )
                                     }
@@ -2391,10 +2570,10 @@ fun LyricVideoCreationDialog(
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(18.dp))
                                             .clickable { hideInactiveLyrics = !hideInactiveLyrics },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = studioCard()
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -2408,23 +2587,24 @@ fun LyricVideoCreationDialog(
                                                     text = "Fokus 1 Baris Lirik",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface
+                                                    color = studioText()
                                                 )
                                                 Text(
                                                     text = if (hideInactiveLyrics) {
-                                                        "Hanya menampilkan baris lirik yang sedang dinyanyikan"
+                                                        "Hanya baris yang dinyanyikan"
                                                     } else {
-                                                        "Menampilkan baris aktif beserta lirik sebelum & berikutnya"
+                                                        "Baris aktif + sekitarnya"
                                                     },
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = studioMuted(),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                             Switch(
                                                 checked = hideInactiveLyrics,
-                                                onCheckedChange = { hideInactiveLyrics = it }
+                                                onCheckedChange = { hideInactiveLyrics = it },
+                                                colors = antidopSwitchColors()
                                             )
                                         }
                                     }
@@ -2439,8 +2619,8 @@ fun LyricVideoCreationDialog(
                             val selDurationSec = (endTimeSec - startTimeSec).toInt().coerceAtLeast(1)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
+                                shape = RoundedCornerShape(20.dp),
+                                color = studioCard()
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -2453,21 +2633,16 @@ fun LyricVideoCreationDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "Durasi & Rentang Klip",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        AntidopSectionHeader("03", "Durasi & Rentang Klip", Modifier.weight(1f))
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer
+                                            color = studioAccentSoft()
                                         ) {
                                             Text(
                                                 text = "${formatTime(startTimeSec)} – ${formatTime(endTimeSec)} • ${selDurationSec}d",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                color = studioOnAccentSoft(),
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
@@ -2493,7 +2668,7 @@ fun LyricVideoCreationDialog(
                                             Surface(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(RoundedCornerShape(12.dp))
                                                     .clickable {
                                                         if (dur == -1) {
                                                             startTimeSec = 0f
@@ -2508,15 +2683,15 @@ fun LyricVideoCreationDialog(
                                                             }
                                                         }
                                                     },
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = RoundedCornerShape(12.dp),
                                                 color = if (isSelected) {
-                                                    MaterialTheme.colorScheme.primary
+                                                    AntidopStudio.Accent
                                                 } else {
-                                                    MaterialTheme.colorScheme.surface
+                                                    studioCardAlt()
                                                 },
                                                 border = if (isSelected) null else BorderStroke(
                                                     1.dp,
-                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                    studioStroke()
                                                 )
                                             ) {
                                                 Box(
@@ -2528,9 +2703,9 @@ fun LyricVideoCreationDialog(
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                         color = if (isSelected) {
-                                                            MaterialTheme.colorScheme.onPrimary
+                                                            Color.White
                                                         } else {
-                                                            MaterialTheme.colorScheme.onSurface
+                                                            studioText()
                                                         },
                                                         maxLines = 1
                                                     )
@@ -2549,10 +2724,7 @@ fun LyricVideoCreationDialog(
                                             }
                                         },
                                         valueRange = 0f..songDurationSec.toFloat(),
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = MaterialTheme.colorScheme.primary,
-                                            activeTrackColor = MaterialTheme.colorScheme.primary
-                                        ),
+                                        colors = antidopSliderColors(),
                                         modifier = Modifier.fillMaxWidth()
                                     )
 
@@ -2561,14 +2733,14 @@ fun LyricVideoCreationDialog(
                                         Surface(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(12.dp))
                                                 .clickable {
                                                     val selDur = (endTimeSec - startTimeSec).coerceAtLeast(10f)
                                                     startTimeSec = curSec.coerceIn(0f, maxOf(0f, songDurationSec.toFloat() - 3f))
                                                     endTimeSec = minOf(songDurationSec.toFloat(), startTimeSec + selDur)
                                                 },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = studioCardAlt()
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -2578,7 +2750,7 @@ fun LyricVideoCreationDialog(
                                                 Icon(
                                                     painter = painterResource(R.drawable.ic_play),
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    tint = studioText(),
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Spacer(Modifier.width(6.dp))
@@ -2586,7 +2758,7 @@ fun LyricVideoCreationDialog(
                                                     text = "Gunakan posisi lagu saat ini (${formatTime(curSec)})",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                    color = studioText()
                                                 )
                                             }
                                         }
@@ -2610,23 +2782,23 @@ fun LyricVideoCreationDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
+                                            .background(studioCardAlt())
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         LyricEndpointRow(
                                             badgeText = "AWAL ${formatTime(startTimeSec)}",
-                                            badgeColor = MaterialTheme.colorScheme.primaryContainer,
-                                            badgeTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            badgeColor = studioAccentSoft(),
+                                            badgeTextColor = studioOnAccentSoft(),
                                             lyricText = startLyricText
                                         )
                                         HorizontalDivider(
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                            color = studioStroke()
                                         )
                                         LyricEndpointRow(
                                             badgeText = "AKHIR ${formatTime(endTimeSec)}",
-                                            badgeColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            badgeTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            badgeColor = studioCardAlt(),
+                                            badgeTextColor = studioText(),
                                             lyricText = endLyricText
                                         )
                                     }
@@ -2664,11 +2836,12 @@ fun LyricVideoCreationDialog(
 
                         // --- STICKY FOOTER ACTIONS ---
                         HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            color = studioStroke()
                         )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(studioCard())
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -2677,8 +2850,12 @@ fun LyricVideoCreationDialog(
                                 onClick = onDismiss,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp)
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, studioStroke()),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = studioMuted()
+                                )
                             ) {
                                 Text(
                                     com.antidop.music.utils.AppLocaleManager.localized("Cancel", "Batal"),
@@ -2893,24 +3070,44 @@ fun LyricVideoCreationDialog(
                                     }
                                 },
                                 modifier = Modifier
-                                    .weight(1.6f)
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp)
+                                    .weight(1.7f)
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(0.dp),
+                                elevation = ButtonDefaults.buttonElevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp
+                                )
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.movie),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = com.antidop.music.utils.AppLocaleManager.localized(
-                                        "Start Render (${renderDurationSec}s)",
-                                        "Mulai Render (${renderDurationSec}d)"
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(AntidopStudio.Gradient),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.movie),
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = com.antidop.music.utils.AppLocaleManager.localized(
+                                                "Start Render (${renderDurationSec}s)",
+                                                "Mulai Render (${renderDurationSec}d)"
+                                            ),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2944,12 +3141,12 @@ private fun LyricVideoLivePreview(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Color.Black)
             .border(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(16.dp)
+                color = AntidopStudio.Accent.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(20.dp)
             )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -3009,7 +3206,7 @@ private fun LyricVideoLivePreview(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(10.dp),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(50),
             color = Color.Black.copy(alpha = 0.65f),
             border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f))
         ) {
@@ -3021,7 +3218,7 @@ private fun LyricVideoLivePreview(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (isPlaying) Color(0xFF22C55E) else MaterialTheme.colorScheme.primary)
+                        .background(if (isPlaying) Color(0xFF22C55E) else AntidopStudio.Accent)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -3043,7 +3240,7 @@ private fun LyricVideoLivePreview(
                     .clickable(onClick = onTogglePlay),
                 shape = RoundedCornerShape(20.dp),
                 color = if (isPlaying) {
-                    MaterialTheme.colorScheme.primary
+                    AntidopStudio.Accent
                 } else {
                     Color.Black.copy(alpha = 0.72f)
                 },
@@ -3056,13 +3253,13 @@ private fun LyricVideoLivePreview(
                     Icon(
                         painter = painterResource(if (isPlaying) R.drawable.pause else R.drawable.ic_play),
                         contentDescription = null,
-                        tint = if (isPlaying) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        tint = if (isPlaying) Color.White else Color.White,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (isPlaying) "Hentikan" else "Coba Putar",
-                        color = if (isPlaying) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        color = if (isPlaying) Color.White else Color.White,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -3083,71 +3280,79 @@ private fun StyleOptionCard(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)
-        },
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) studioAccentSoft() else studioCard(),
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-            }
+            color = if (selected) AntidopStudio.Accent else studioStroke()
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        }
-                    ),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = null,
-                    tint = if (selected) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .then(
+                            if (selected) {
+                                Modifier.background(AntidopStudio.Gradient)
+                            } else {
+                                Modifier.background(studioCardAlt())
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = if (selected) Color.White else studioMuted(),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                AntidopSelectMark(selected)
             }
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = studioText(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = studioMuted(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            // Strip aksen mini di kaki kartu: gradasi merah saat terpilih.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .then(
+                        if (selected) {
+                            Modifier.background(AntidopStudio.Gradient)
+                        } else {
+                            Modifier.background(studioStroke())
+                        }
+                    )
+            )
         }
     }
 }
@@ -3182,7 +3387,7 @@ private fun LyricEndpointRow(
         Text(
             text = lyricText,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = studioText(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -3198,11 +3403,11 @@ private fun PlatformGridTile(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        shape = RoundedCornerShape(18.dp),
+        color = studioCard(),
+        border = BorderStroke(1.dp, studioStroke())
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -3212,7 +3417,7 @@ private fun PlatformGridTile(
                 modifier = Modifier
                     .size(40.dp)
                     .background(
-                        MaterialTheme.colorScheme.surface,
+                        studioCardAlt(),
                         CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -3229,7 +3434,7 @@ private fun PlatformGridTile(
                 text = item.platform.displayName,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = studioText(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -3250,9 +3455,9 @@ private fun FloatAnimationSelectorCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("float_animation_selector_card"),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.50f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+        shape = RoundedCornerShape(20.dp),
+        color = studioCard(),
+        border = BorderStroke(1.dp, AntidopStudio.Accent.copy(alpha = 0.28f))
     ) {
         Column(
             modifier = Modifier
@@ -3270,12 +3475,12 @@ private fun FloatAnimationSelectorCard(
                         text = "Animasi 3D Float",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = studioText()
                     )
                     Text(
                         text = selectedAnimation.description,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = studioMuted(),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -3283,13 +3488,13 @@ private fun FloatAnimationSelectorCard(
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                    color = studioAccentSoft()
                 ) {
                     Text(
                         text = "${allModes.size} Gaya",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = studioOnAccentSoft(),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -3307,18 +3512,18 @@ private fun FloatAnimationSelectorCard(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 42.dp)
-                                    .clip(RoundedCornerShape(11.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .testTag("float_anim_${mode.name.lowercase()}")
                                     .clickable { onSelect(mode) },
-                                shape = RoundedCornerShape(11.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
+                                    AntidopStudio.Accent
                                 } else {
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                    studioCardAlt()
                                 },
                                 border = if (isSelected) null else BorderStroke(
                                     1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    studioStroke()
                                 )
                             ) {
                                 Box(
@@ -3332,9 +3537,9 @@ private fun FloatAnimationSelectorCard(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary
+                                            Color.White
                                         } else {
-                                            MaterialTheme.colorScheme.onSurface
+                                            studioText()
                                         },
                                         textAlign = TextAlign.Center,
                                         maxLines = 1,
@@ -3365,16 +3570,16 @@ private fun WaveSettingsWithDummyPreviewCard(
     onSpeedChange: (Int) -> Unit,
     onReset: () -> Unit
 ) {
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryColor = AntidopStudio.Accent
     val dummyCamera = remember { android.graphics.Camera() }
     val dummyMatrix = remember { android.graphics.Matrix() }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("wave_settings_card"),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.50f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        shape = RoundedCornerShape(20.dp),
+        color = studioCard(),
+        border = BorderStroke(1.dp, studioStroke())
     ) {
         Column(
             modifier = Modifier
@@ -3392,12 +3597,7 @@ private fun WaveSettingsWithDummyPreviewCard(
                         text = "Pengaturan Ayunan Gelombang",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Atur kekuatan & kecepatan gelombang beserta dummy ilustrasi",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = studioText()
                     )
                 }
 
@@ -3407,13 +3607,13 @@ private fun WaveSettingsWithDummyPreviewCard(
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onReset),
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
+                        color = studioCardAlt()
                     ) {
                         Text(
                             text = "Reset 100%",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = studioText(),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -3458,7 +3658,7 @@ private fun WaveSettingsWithDummyPreviewCard(
 
                         // Center baseline & upper/lower envelope guides
                         val guidePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.argb(40, 200, 215, 255)
+                            color = android.graphics.Color.argb(40, 255, 180, 190)
                             strokeWidth = 1.5f
                             style = android.graphics.Paint.Style.STROKE
                         }
@@ -3491,7 +3691,7 @@ private fun WaveSettingsWithDummyPreviewCard(
 
                         // Glow pass on wave curve
                         val waveGlowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.argb(95, 255, 255, 255)
+                            color = android.graphics.Color.argb(95, 255, 36, 56)
                             style = android.graphics.Paint.Style.STROKE
                             strokeWidth = 7f
                             strokeCap = android.graphics.Paint.Cap.ROUND
@@ -3501,7 +3701,7 @@ private fun WaveSettingsWithDummyPreviewCard(
 
                         // Core pass on wave curve
                         val waveCorePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.WHITE
+                            color = android.graphics.Color.rgb(255, 77, 94)
                             style = android.graphics.Paint.Style.STROKE
                             strokeWidth = 3.2f
                             strokeCap = android.graphics.Paint.Cap.ROUND
@@ -3511,9 +3711,9 @@ private fun WaveSettingsWithDummyPreviewCard(
 
                         // Glowing tracking dot at the live wave head
                         val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.WHITE
+                            color = android.graphics.Color.rgb(255, 77, 94)
                             style = android.graphics.Paint.Style.FILL
-                            setShadowLayer(10f, 0f, 0f, android.graphics.Color.WHITE)
+                            setShadowLayer(10f, 0f, 0f, android.graphics.Color.rgb(255, 36, 56))
                         }
                         native.drawCircle(headX, headY, 5.5f, dotPaint)
 
@@ -3599,7 +3799,7 @@ private fun WaveSettingsWithDummyPreviewCard(
                         }
                         native.drawCircle(caseCx, caseCy, discR, discPaint)
                         val hubPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.parseColor("#F59E0B")
+                            color = android.graphics.Color.parseColor("#FF2438")
                             style = android.graphics.Paint.Style.FILL
                         }
                         native.drawCircle(caseCx, caseCy, discR * 0.32f, hubPaint)
@@ -3648,20 +3848,20 @@ private fun WaveSettingsWithDummyPreviewCard(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 onAmplitudeChange(presetAmp)
                                 onSpeedChange(presetSpd)
                             },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (isSelected) {
                             primaryColor
                         } else {
-                            MaterialTheme.colorScheme.surface
+                            studioCardAlt()
                         },
                         border = if (isSelected) null else BorderStroke(
                             1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            studioStroke()
                         )
                     ) {
                         Box(
@@ -3673,9 +3873,9 @@ private fun WaveSettingsWithDummyPreviewCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimary
+                                    Color.White
                                 } else {
-                                    MaterialTheme.colorScheme.onSurface
+                                    studioText()
                                 }
                             )
                         }
@@ -3694,7 +3894,7 @@ private fun WaveSettingsWithDummyPreviewCard(
                         text = "Kekuatan / Lebar Ayunan Gelombang",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = studioText()
                     )
                     Text(
                         text = "${waveAmplitudePercent}%",
@@ -3709,7 +3909,8 @@ private fun WaveSettingsWithDummyPreviewCard(
                     valueRange = 20f..250f,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("wave_amplitude_slider")
+                        .testTag("wave_amplitude_slider"),
+                    colors = antidopSliderColors()
                 )
             }
 
@@ -3724,7 +3925,7 @@ private fun WaveSettingsWithDummyPreviewCard(
                         text = "Kecepatan Ayunan Gelombang",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = studioText()
                     )
                     Text(
                         text = "${waveSpeedPercent}%",
@@ -3739,7 +3940,8 @@ private fun WaveSettingsWithDummyPreviewCard(
                     valueRange = 30f..250f,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("wave_speed_slider")
+                        .testTag("wave_speed_slider"),
+                    colors = antidopSliderColors()
                 )
             }
         }
@@ -3758,11 +3960,14 @@ private fun StudioLaunchRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
-        border = if (selected) BorderStroke(2.dp, Color(0xFFB388FF)) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) studioAccentSoft() else studioCard(),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) AntidopStudio.Accent else studioStroke()
+        )
     ) {
         Row(
             modifier = Modifier
@@ -3773,14 +3978,20 @@ private fun StudioLaunchRow(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF151822)),
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(
+                        if (selected) {
+                            Modifier.background(AntidopStudio.Gradient)
+                        } else {
+                            Modifier.background(studioCardAlt())
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painter = painterResource(R.drawable.movie),
                     contentDescription = title,
-                    tint = Color.White,
+                    tint = if (selected) Color.White else studioMuted(),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -3790,14 +4001,14 @@ private fun StudioLaunchRow(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = studioText(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = studioMuted(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3805,16 +4016,20 @@ private fun StudioLaunchRow(
             Spacer(Modifier.width(8.dp))
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF040710),
-                border = BorderStroke(0.8.dp, Color(0xFFFFB020).copy(alpha = 0.55f))
+                color = studioBg(),
+                border = BorderStroke(0.8.dp, AntidopStudio.Accent.copy(alpha = 0.55f))
             ) {
                 Text(
                     text = badge,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFFFFB020),
+                    color = AntidopStudio.Accent,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                 )
+            }
+            if (selected) {
+                Spacer(Modifier.width(8.dp))
+                AntidopSelectMark(true)
             }
         }
     }
@@ -3849,12 +4064,12 @@ private fun CodeStudioInlinePreview(
                 .widthIn(max = if (wideRatio) 500.dp else 240.dp)
                 .fillMaxWidth()
                 .aspectRatio(if (wideRatio) 16f / 9f else 9f / 16f)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(Color.Black)
                 .border(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                    shape = RoundedCornerShape(16.dp)
+                    color = studioStroke(),
+                    shape = RoundedCornerShape(20.dp)
                 )
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -3891,7 +4106,7 @@ private fun CodeStudioInlinePreview(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(50),
                 color = Color.Black.copy(alpha = 0.65f),
                 border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f))
             ) {
@@ -3913,37 +4128,38 @@ private fun CodeOptionChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    // Chip kotak membulat Antidop (bukan pill cyan bawaan): merah solid + titik putih
+    // saat terpilih, kartu navy + garis tipis saat tidak.
     Surface(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(50),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = if (selected) {
-            null
-        } else {
-            BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) AntidopStudio.Accent else studioCardAlt(),
+        border = BorderStroke(
+            1.dp,
+            if (selected) AntidopStudio.Accent else studioStroke()
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Color.White else AntidopStudio.Accent.copy(alpha = 0.55f))
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) Color.White else studioText(),
+                maxLines = 1
             )
         }
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
     }
 }
 
@@ -3953,34 +4169,33 @@ private fun CodeOptionField(
     value: String,
     onChange: (String) -> Unit
 ) {
-    val foreground = MaterialTheme.colorScheme.onSurface
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = foreground
-        )
-        Box(
+        AntidopGroupLabel(label)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    RoundedCornerShape(12.dp)
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .background(studioCardAlt())
+                .border(1.dp, studioStroke(), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(AntidopStudio.BarGradient)
+            )
+            Spacer(Modifier.width(10.dp))
             BasicTextField(
                 value = value,
                 onValueChange = onChange,
                 singleLine = true,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.fillMaxWidth(),
+                cursorBrush = SolidColor(AntidopStudio.Accent),
+                modifier = Modifier.weight(1f),
                 textStyle = TextStyle(
-                    color = foreground,
+                    color = studioText(),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -3999,24 +4214,35 @@ private fun CodeOptionSlider(
     onChange: (Float) -> Unit
 ) {
     Column {
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = studioText(),
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = shown,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = studioAccentSoft()
+            ) {
+                Text(
+                    text = shown,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = studioOnAccentSoft(),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
         }
         Slider(
             value = value.coerceIn(min, max),
             onValueChange = onChange,
-            valueRange = min..max
+            valueRange = min..max,
+            colors = antidopSliderColors()
         )
     }
 }

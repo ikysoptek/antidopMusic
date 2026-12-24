@@ -57,13 +57,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -77,7 +78,6 @@ import androidx.compose.ui.unit.sp
 import com.antidop.music.ui.mode.PersistentModeAccess
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.log2
 import kotlin.math.max
@@ -137,6 +137,14 @@ fun WeatherMapScreen(onBack: () -> Unit) {
     var gridLoading by remember { mutableStateOf(false) }
     var gridError by remember { mutableStateOf<String?>(null) }
     var gridJob by remember { mutableStateOf<Job?>(null) }
+    // Cache grid per layer + zoom saat disampel: pindah layer bolak-balik
+    // atau geser di dalam wilayah sampul tidak fetch ulang (dulu bucket
+    // kamera memicu fetch beruntun sampai Open-Meteo menolak dan layer
+    // Angin tinggal banner error). Sampel ulang hanya bila viewport
+    // keluar dari sampul grid atau zoom berubah jauh (lihat efek di bawah).
+    val gridCache = remember { mutableStateMapOf<WmLayer, GridData>() }
+    val gridZoomCache = remember { mutableStateMapOf<WmLayer, Float>() }
+    var gridFetchGen by remember { mutableIntStateOf(0) }
 
     var quakes by remember { mutableStateOf<List<QuakePoint>>(emptyList()) }
     var quakeFilter by remember { mutableStateOf(quakeFilters[0]) }
@@ -175,6 +183,17 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         }
     }
 
+    // Paint native untuk menggambar tile/bitmap medan ke RectF float
+    // persis (drawImage Compose hanya IntOffset/IntSize, pembulatannya
+    // membuat tile bertumpuk 1-3px dan alfa overlay menumpuk jadi garis
+    // kotak seam di setiap tepi tile).
+    val tilePaint = remember {
+        Paint().apply { isFilterBitmap = true; isAntiAlias = false }
+    }
+    val fieldPaint = remember {
+        Paint().apply { isFilterBitmap = true; isAntiAlias = false }
+    }
+
     fun flyTo(lat: Double, lon: Double, targetZoom: Float, durationMs: Int = 750) {
         flyJob?.cancel()
         val gen = ++flyGen
@@ -208,9 +227,11 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         var lonLeft = topLeft.second
         var lonRight = bottomRight.second
         if (lonRight < lonLeft) lonRight += 360.0
-        // Angin padding besar agar medan pekat tidak pernah menampakkan
-        // tepi kotak saat digeser; Cuaca padding kecil agar sel rapat.
-        val padFactor = if (layer == WmLayer.ANGIN) 0.30 else 0.06
+        // Padding sampul di luar viewport: medan warna digambar pada
+        // koordinat geografis sampulnya sendiri, jadi saat kamera
+        // digeser medan ikut menempel peta (bukan diregangkan ke layar)
+        // dan tepi bitmap yang memudar tetap di luar layar.
+        val padFactor = if (layer == WmLayer.ANGIN) 0.28 else 0.18
         val latPad = (latTop - latBottom) * padFactor
         val lonPad = (lonRight - lonLeft) * padFactor
         latTop = min(84.0, latTop + latPad)
@@ -222,6 +243,11 @@ fun WeatherMapScreen(onBack: () -> Unit) {
             lonRight = 180.0
         }
         val forLayer = layer
+        val forZoom = zoom
+        // Generasi fetch: hasil fetch lama yang selesai belakangan
+        // (mis. retry manual + efek sampul bersamaan) tidak menimpa
+        // grid yang lebih baru.
+        val gen = ++gridFetchGen
         gridLoading = true
         try {
             // Cuaca hanya weather_code yang dirender; variabel lain
@@ -231,25 +257,30 @@ fun WeatherMapScreen(onBack: () -> Unit) {
             } else {
                 "wind_speed_10m,wind_direction_10m"
             }
-            // Grid lebih kecil (12x9 / 10x8): respons Open-Meteo jauh
-            // lebih ringan di jaringan HP; sel cuaca digambar rapat
-            // lewat sub-sel, jadi visual tetap seperti referensi.
-            // Gagal sekali -> coba lagi grid mungil 8x6 sebelum menyerah.
+            // Kerapatan titik sampel; kehalusan visual datang dari
+            // interpolasi bilinear bitmap medan, bukan dari kotak sel.
+            // loadGrid sendiri sudah memecah request per chunk dan
+            // menoleransi chunk gagal, jadi di sini cukup satu percobaan
+            // ulang grid lebih mungil bila semuanya gagal.
             val fetched = try {
                 if (forLayer == WmLayer.CUACA) {
                     WmClient.loadGrid(latTop, latBottom, lonLeft, lonRight,
-                        cols = 12, rows = 9, hourlyVars = vars)
+                        cols = 13, rows = 10, hourlyVars = vars)
                 } else {
                     WmClient.loadGrid(latTop, latBottom, lonLeft, lonRight,
-                        cols = 10, rows = 8, hourlyVars = vars)
+                        cols = 11, rows = 9, hourlyVars = vars)
                 }
             } catch (first: Exception) {
                 if (first is kotlinx.coroutines.CancellationException) throw first
+                delay(1200)
                 WmClient.loadGrid(latTop, latBottom, lonLeft, lonRight,
                     cols = 8, rows = 6, hourlyVars = vars)
             }
             // Fetch basi (layer sudah pindah) tidak boleh menimpa
             // grid/error layer aktif — akar banner sisa di foto.
+            if (gen != gridFetchGen) return
+            gridCache[forLayer] = fetched
+            gridZoomCache[forLayer] = forZoom
             if (layer == forLayer) {
                 grid = fetched
                 gridLayer = forLayer
@@ -259,13 +290,14 @@ fun WeatherMapScreen(onBack: () -> Unit) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // Data terakhir tetap ditampilkan; banner error hanya bila
             // benar-benar belum ada data untuk layer ini.
+            if (gen != gridFetchGen) return
             gridError = if (layer == forLayer && (grid == null || gridLayer != forLayer)) {
                 "Gagal memuat data grid ${forLayer.title.lowercase()}. Periksa koneksi internetmu."
             } else {
                 null
             }
         } finally {
-            gridLoading = false
+            if (gen == gridFetchGen) gridLoading = false
         }
     }
 
@@ -273,7 +305,7 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         if (loadingMap[target] == true) return
         when (target) {
             WmLayer.CUACA, WmLayer.ANGIN -> {
-                // Satu sumber fetch: LaunchedEffect(layer, cameraBucket).
+                // Satu sumber fetch: efek sampul grid di bawah.
                 // Dulu loadLayer + efek itu fetch ganda konkuren dan yang
                 // gagal belakangan memasang banner di atas grid tampil.
                 // Retry manual tetap memanggil fetchGrid langsung.
@@ -353,16 +385,50 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         if (layer == WmLayer.TOPAN) sheet = WmSheet.TYPHOON
     }
 
-    // Grid cuaca/angin mengikuti wilayah terlihat (debounce + bucket kamera).
-    val bucketScale = 1.5 * (1 shl (zoom.roundToInt() - 7).coerceIn(0, 7))
-    val cameraBucket = Triple(
-        (centerLat * bucketScale).roundToInt(),
-        (centerLon * bucketScale).roundToInt(),
-        zoom.roundToInt(),
-    )
-    LaunchedEffect(layer, cameraBucket) {
-        if (layer == WmLayer.CUACA || layer == WmLayer.ANGIN) {
-            delay(550)
+    // Grid cuaca/angin mengikuti wilayah terlihat: sampel ulang hanya
+    // bila viewport sudah keluar dari sampul geografis grid yang ada
+    // (atau zoom berubah >= 0,9 dari zoom sampling, agar detail medan
+    // mengikuti zoom), sesudah kamera berhenti 600 ms. Selama viewport
+    // masih di dalam sampul, grid lama tetap digambar pada koordinat
+    // sampulnya sendiri — menempel peta saat pan/zoom, tanpa fetch
+    // beruntun yang dulu membuat Open-Meteo menolak layer Angin.
+    LaunchedEffect(layer, centerLat, centerLon, zoom, mapSize) {
+        if (layer != WmLayer.CUACA && layer != WmLayer.ANGIN) return@LaunchedEffect
+        if (mapSize.width <= 0 || mapSize.height <= 0) return@LaunchedEffect
+        // Pulihkan cache layer ini seketika selagi menunggu debounce.
+        if (gridLayer != layer) {
+            gridCache[layer]?.let { cached ->
+                grid = cached
+                gridLayer = layer
+                gridError = null
+            }
+        }
+        delay(600)
+        val w = mapSize.width.toFloat()
+        val h = mapSize.height.toFloat()
+        val g = grid
+        val covered = if (g != null && gridLayer == layer) {
+            val topLeft = Slippy.unproject(0f, 0f, centerLat, centerLon, zoom, w, h)
+            val bottomRight = Slippy.unproject(w, h, centerLat, centerLon, zoom, w, h)
+            var vpLonLeft = topLeft.second
+            var vpLonRight = bottomRight.second
+            if (vpLonRight < vpLonLeft) vpLonRight += 360.0
+            // Samakan rentang lon viewport dengan rentang sampul grid.
+            while (vpLonLeft < g.lonLeft - 180.0) { vpLonLeft += 360.0; vpLonRight += 360.0 }
+            while (vpLonLeft > g.lonRight + 180.0) { vpLonLeft -= 360.0; vpLonRight -= 360.0 }
+            val fetchZoom = gridZoomCache[layer] ?: zoom
+            topLeft.first <= g.latTop && bottomRight.first >= g.latBottom &&
+                vpLonLeft >= g.lonLeft && vpLonRight <= g.lonRight &&
+                abs(zoom - fetchZoom) < 0.9f
+        } else {
+            false
+        }
+        if (covered) return@LaunchedEffect
+        fetchGrid()
+        // Sekali coba lagi otomatis sesudah jeda bila belum ada data
+        // sama sekali, sebelum pengguna harus menekan "Coba lagi".
+        if (gridError != null && gridLayer != layer) {
+            delay(5000)
             fetchGrid()
         }
     }
@@ -434,10 +500,14 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         } else {
             val u = FloatArray(g.points.size)
             val v = FloatArray(g.points.size)
+            u.fill(Float.NaN)
+            v.fill(Float.NaN)
             g.points.forEachIndexed { idx, point ->
                 val spd = point.windSpeedKmh.getOrElse(gridHourIdx) { Float.NaN }
                 val dir = point.windDirDeg.getOrElse(gridHourIdx) { Float.NaN }
                 if (!spd.isNaN() && !dir.isNaN()) {
+                    // Arah meteorologi = dari mana angin datang.
+                    // u = komponen ke timur, v = komponen ke selatan.
                     val rad = Math.toRadians(dir.toDouble())
                     u[idx] = (-sin(rad) * spd).toFloat()
                     v[idx] = (cos(rad) * spd).toFloat()
@@ -489,7 +559,7 @@ fun WeatherMapScreen(onBack: () -> Unit) {
     val overlayTiles = if (isTileLayer && currentFrame != null && mapSize.width > 0) {
         Slippy.placedTiles(
             centerLat, centerLon, zoom,
-            mapSize.width.toFloat(), mapSize.height.toFloat(), overlayTileZoom, margin = 0,
+            mapSize.width.toFloat(), mapSize.height.toFloat(), overlayTileZoom, margin = 1,
         )
     } else {
         emptyList()
@@ -567,12 +637,15 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         }
     }
 
-    // Medan warna halus khusus Angin (bitmap interpolasi + blur).
-    // Cuaca digambar sebagai sel persegi rapat, bukan medan halus.
-    val gridField = remember(grid, gridHourIdx, layer) {
+    // Medan warna halus Cuaca + Angin: bitmap interpolasi bilinear
+    // antar pusat sampel (tanpa sel kotak/tepi sub-grid), dibangun
+    // dalam ruang Mercator agar sejajar persis tile basemap.
+    val gridField = remember(grid, gridHourIdx, layer, gridLayer) {
         val g = grid
-        if (g != null && layer == WmLayer.ANGIN && gridLayer == WmLayer.ANGIN) {
-            buildGridFieldBitmap(g, gridHourIdx)
+        if (g != null && gridLayer == layer &&
+            (layer == WmLayer.CUACA || layer == WmLayer.ANGIN)
+        ) {
+            buildGridFieldBitmap(g, gridHourIdx, layer)
         } else {
             null
         }
@@ -689,18 +762,27 @@ fun WeatherMapScreen(onBack: () -> Unit) {
             particleTick
             val w = size.width
             val h = size.height
-            drawRect(color = Basemap.background)
+            // Satelit: latar gelap + basemap diredupkan agar awan putih
+            // tile satelit benar-benar terlihat (di build #79 satelit
+            // tampil seperti basemap biasa, awannya tenggelam di teal).
+            drawRect(
+                color = if (layer == WmLayer.SATELIT) Color(0xFF0B1D26)
+                else Basemap.background
+            )
             for (tile in baseTiles) {
                 val bmp = tileStore.peek(Basemap.tileUrl(tile.z, tile.urlX, tile.y)) ?: continue
-                drawImage(
-                    image = bmp,
-                    dstOffset = IntOffset(floor(tile.leftPx).toInt(), floor(tile.topPx).toInt()),
-                    dstSize = IntSize(ceil(tile.sizePx).toInt() + 1, ceil(tile.sizePx).toInt() + 1),
-                    // Angin: basemap nyaris penuh di bawah medan warna
-                    // transparan — garis pantai + label tetap terbaca.
-                    alpha = if (layer == WmLayer.ANGIN) 0.92f else 1f,
-                    colorFilter = Basemap.tintFilter,
-                    filterQuality = FilterQuality.Medium,
+                // Tile dasar opak: perluas 0,6px menutup celah subpiksel
+                // antar tile tanpa seam; alfa penuh jadi tumpukan tepi
+                // tidak mengubah warna.
+                drawTileExact(
+                    bmp, tile, tilePaint,
+                    alpha = when (layer) {
+                        WmLayer.SATELIT -> 0.55f
+                        WmLayer.ANGIN -> 0.92f
+                        else -> 1f
+                    },
+                    nativeFilter = Basemap.tintNativeFilter,
+                    expandPx = 0.6f,
                 )
             }
             when {
@@ -727,48 +809,43 @@ fun WeatherMapScreen(onBack: () -> Unit) {
                         val bmp = tileStore.peek(
                             currentFrame.tileUrl(tile.z, tile.urlX, tile.y)
                         ) ?: continue
-                        // Overzoom: tile native diperbesar mulus melewati zoom aslinya.
-                        drawImage(
-                            image = bmp,
-                            dstOffset = IntOffset(floor(tile.leftPx).toInt(), floor(tile.topPx).toInt()),
-                            dstSize = IntSize(ceil(tile.sizePx).toInt() + 1, ceil(tile.sizePx).toInt() + 1),
-                            // Satelit semi-transparan: awan putih di atas,
-                            // basemap + label tetap kelihatan di bawahnya.
-                            alpha = if (layer == WmLayer.SATELIT) {
-                                overlayOpacity * 0.88f
-                            } else {
-                                overlayOpacity
-                            },
-                            filterQuality = FilterQuality.Medium,
+                        // Overzoom: tile native diperbesar mulus melewati
+                        // zoom aslinya, digambar persis sebesar wilayah
+                        // geografisnya tanpa tumpang tindih tepi (alfa
+                        // ganda di tepi = garis kotak seam).
+                        drawTileExact(
+                            bmp, tile, tilePaint,
+                            alpha = overlayOpacity,
+                            nativeFilter = null,
+                            expandPx = 0f,
                         )
                     }
                 }
                 isGridLayer && grid != null && gridLayer == layer -> {
-                    if (layer == WmLayer.CUACA) {
-                        drawCuacaCells(
+                    // Cuaca dan Angin sama-sama medan warna halus
+                    // terinterpolasi pada sampul geografis grid-nya,
+                    // transparan agar basemap + label tetap terbaca.
+                    val field = gridField
+                    if (field != null) {
+                        drawGridField(
+                            field = field,
                             grid = grid!!,
-                            hourIdx = gridHourIdx,
-                            opacity = overlayOpacity,
+                            paint = fieldPaint,
+                            opacity = if (layer == WmLayer.CUACA) {
+                                overlayOpacity.coerceIn(0.35f, 0.90f)
+                            } else {
+                                overlayOpacity.coerceIn(0.35f, 0.72f)
+                            },
                             centerLat = centerLat,
                             centerLon = centerLon,
                             zoom = zoom,
                         )
-                    } else {
-                        val field = gridField
-                        if (field != null) {
-                            drawGridField(
-                                field = field,
-                                grid = grid!!,
-                                // Medan angin transparan: basemap, garis
-                                // pantai, dan label tetap terbaca di bawahnya.
-                                opacity = overlayOpacity.coerceIn(0.35f, 0.72f),
-                                centerLat = centerLat,
-                                centerLon = centerLon,
-                                zoom = zoom,
-                            )
-                        }
+                    }
+                    if (layer == WmLayer.ANGIN) {
                         if (particlesOn) {
-                            drawParticles(particles)
+                            drawParticles(
+                                particles, centerLat, centerLon, zoom,
+                            )
                         }
                         // Crosshair tengah halus seperti referensi.
                         val cx = size.width / 2f
@@ -825,13 +902,11 @@ fun WeatherMapScreen(onBack: () -> Unit) {
             // membuat medan hijau terlihat polos tanpa label).
             for (tile in baseTiles) {
                 val bmp = tileStore.peek(Basemap.tileUrl(tile.z, tile.urlX, tile.y)) ?: continue
-                drawImage(
-                    image = bmp,
-                    dstOffset = IntOffset(floor(tile.leftPx).toInt(), floor(tile.topPx).toInt()),
-                    dstSize = IntSize(ceil(tile.sizePx).toInt() + 1, ceil(tile.sizePx).toInt() + 1),
+                drawTileExact(
+                    bmp, tile, tilePaint,
                     alpha = 1f,
-                    colorFilter = Basemap.labelFilter,
-                    filterQuality = FilterQuality.Medium,
+                    nativeFilter = Basemap.labelNativeFilter,
+                    expandPx = 0f,
                 )
             }
             // Penanda titik tengah halus tidak digambar; pin adalah composable di atas.
@@ -1488,27 +1563,111 @@ private fun windSpeedColor(speedKmh: Float): Color {
 }
 
 /**
- * Medan warna halus khusus layer Angin: bitmap hasil interpolasi
- * bilinear antar pusat sel grid Open-Meteo lalu blur lembut, pekat
- * (alfa hampir penuh) dan TANPA pudar tepi, sehingga menutupi layar
- * penuh tanpa kotak/seam dan basemap di bawahnya tinggal samar.
- * Wilayah grid diberi padding 12% di luar layar oleh fetchGrid.
+ * Gambar tile bitmap persis sebesar wilayah geografisnya (RectF float,
+ * tanpa pembulatan IntOffset/IntSize dan tanpa tumpang tindih tepi).
+ * [expandPx] hanya untuk tile dasar opak penutup celah subpiksel;
+ * overlay semi-transparan harus 0 agar alfanya tidak menumpuk menjadi
+ * garis kotak seam di tepi tile.
  */
-private fun buildGridFieldBitmap(grid: GridData, hourIdx: Int): ImageBitmap {
-    val scale = 18
+private fun DrawScope.drawTileExact(
+    image: ImageBitmap,
+    tile: Slippy.PlacedTile,
+    paint: Paint,
+    alpha: Float,
+    nativeFilter: android.graphics.ColorFilter?,
+    expandPx: Float,
+) {
+    if (tile.leftPx + tile.sizePx < -expandPx || tile.topPx + tile.sizePx < -expandPx ||
+        tile.leftPx > size.width + expandPx || tile.topPx > size.height + expandPx
+    ) {
+        return
+    }
+    paint.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
+    paint.colorFilter = nativeFilter
+    drawContext.canvas.nativeCanvas.drawBitmap(
+        image.asAndroidBitmap(),
+        null,
+        android.graphics.RectF(
+            tile.leftPx - expandPx,
+            tile.topPx - expandPx,
+            tile.leftPx + tile.sizePx + expandPx,
+            tile.topPx + tile.sizePx + expandPx,
+        ),
+        paint,
+    )
+}
+
+private fun smoothstep01(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
+}
+
+/**
+ * Medan warna halus Cuaca/Angin: bitmap interpolasi bilinear antar
+ * pusat sampel grid, dibangun dalam ruang Web Mercator yang sama
+ * persis dengan tile basemap. Baris bitmap dipetakan lewat fraksi Y
+ * Mercator -> lat -> posisi antar pusat sampel; memetakan baris
+ * secara linear-lat lalu meregangkannya di ruang Mercator (cara lama)
+ * menggeser medan dari wilayah geografisnya makin jauh dari khatulistiwa.
+ *
+ * Cuaca: warna kategori diinterpolasi RGB dengan bobot smoothstep,
+ * jadi interior wilayah tetap warna kategorinya (cerah kuning, hujan
+ * biru, mendung abu) dan transisi antar wilayah memudar halus tanpa
+ * tepi kotak/sub-grid. Angin: kecepatan diinterpolasi dulu baru
+ * diwarnai gradien, jadi medan kecepatan kontinu.
+ * Titik tanpa data (chunk fetch gagal) dilewati dan bobot
+ * dinormalisasi ulang; alfa memudar di tepi sampul bitmap agar
+ * batas wilayah sampel tidak pernah tampil sebagai kotak keras.
+ */
+private fun buildGridFieldBitmap(grid: GridData, hourIdx: Int, layer: WmLayer): ImageBitmap {
+    val scale = 20
     val w = grid.cols * scale
     val h = grid.rows * scale
     val pixels = IntArray(w * h)
+    val mercTop = Slippy.mercYFraction(grid.latTop)
+    val mercBottom = Slippy.mercYFraction(grid.latBottom)
+    val latSpan = grid.latTop - grid.latBottom
+    val baseAlpha = if (layer == WmLayer.CUACA) 0.55f else 0.78f
+    // Nilai tiap pusat sampel dihitung sekali (bukan per piksel):
+    // scrub timeline membangun ulang bitmap ini tiap langkah jam.
+    val cornerValid = BooleanArray(grid.points.size)
+    val cornerRed = FloatArray(grid.points.size)
+    val cornerGreen = FloatArray(grid.points.size)
+    val cornerBlue = FloatArray(grid.points.size)
+    val cornerSpeed = FloatArray(grid.points.size)
+    grid.points.forEachIndexed { i, point ->
+        if (layer == WmLayer.CUACA) {
+            val code = point.weatherCode.getOrElse(hourIdx) { -1 }
+            if (code >= 0) {
+                val color = cuacaCellColor(code)
+                cornerValid[i] = true
+                cornerRed[i] = color.red
+                cornerGreen[i] = color.green
+                cornerBlue[i] = color.blue
+            }
+        } else {
+            val spd = point.windSpeedKmh.getOrElse(hourIdx) { Float.NaN }
+            if (!spd.isNaN()) {
+                cornerValid[i] = true
+                cornerSpeed[i] = spd
+            }
+        }
+    }
     for (py in 0 until h) {
-        val fy = ((py + 0.5f) / scale - 0.5f).coerceIn(0f, (grid.rows - 1).toFloat())
+        val mercFrac = mercTop + (py + 0.5) / h * (mercBottom - mercTop)
+        val lat = Slippy.latFromMercYFraction(mercFrac)
+        val fy = ((grid.latTop - lat) / latSpan * grid.rows - 0.5)
+            .toFloat().coerceIn(0f, (grid.rows - 1).toFloat())
         val y0 = floor(fy).toInt()
         val y1 = min(y0 + 1, grid.rows - 1)
-        val ty = fy - y0
+        val tyRaw = fy - y0
+        val ty = if (layer == WmLayer.CUACA) smoothstep01(tyRaw) else tyRaw
         for (px in 0 until w) {
             val fx = ((px + 0.5f) / scale - 0.5f).coerceIn(0f, (grid.cols - 1).toFloat())
             val x0 = floor(fx).toInt()
             val x1 = min(x0 + 1, grid.cols - 1)
-            val tx = fx - x0
+            val txRaw = fx - x0
+            val tx = if (layer == WmLayer.CUACA) smoothstep01(txRaw) else txRaw
             val idx = intArrayOf(
                 y0 * grid.cols + x0, y0 * grid.cols + x1,
                 y1 * grid.cols + x0, y1 * grid.cols + x1,
@@ -1517,30 +1676,67 @@ private fun buildGridFieldBitmap(grid: GridData, hourIdx: Int): ImageBitmap {
                 (1f - tx) * (1f - ty), tx * (1f - ty),
                 (1f - tx) * ty, tx * ty,
             )
-            var speedSum = 0f
             var weightSum = 0f
+            var redSum = 0f
+            var greenSum = 0f
+            var blueSum = 0f
+            var speedSum = 0f
             for (k in 0 until 4) {
-                val point = grid.points.getOrNull(idx[k]) ?: continue
-                val spd = point.windSpeedKmh.getOrElse(hourIdx) { Float.NaN }
-                if (!spd.isNaN()) {
-                    speedSum += spd * wgt[k]
-                    weightSum += wgt[k]
+                val corner = idx[k]
+                if (wgt[k] <= 0f || corner !in cornerValid.indices ||
+                    !cornerValid[corner]
+                ) {
+                    continue
                 }
+                redSum += cornerRed[corner] * wgt[k]
+                greenSum += cornerGreen[corner] * wgt[k]
+                blueSum += cornerBlue[corner] * wgt[k]
+                speedSum += cornerSpeed[corner] * wgt[k]
+                weightSum += wgt[k]
             }
             pixels[py * w + px] = if (weightSum > 0f) {
-                val color = windSpeedColor(speedSum / weightSum)
-                packArgb(0.78f, color.red, color.green, color.blue)
+                // Alfa ikut memudar bila sebagian sudut tanpa data,
+                // supaya lubang data bertransisi halus, bukan kotak.
+                val alpha = baseAlpha * (0.35f + 0.65f * weightSum.coerceAtMost(1f))
+                if (layer == WmLayer.CUACA) {
+                    packArgb(
+                        alpha,
+                        redSum / weightSum,
+                        greenSum / weightSum,
+                        blueSum / weightSum,
+                    )
+                } else {
+                    val color = windSpeedColor(speedSum / weightSum)
+                    packArgb(alpha, color.red, color.green, color.blue)
+                }
             } else {
-                // Tanpa data angin: transparan, basemap terlihat —
-                // bukan hijau karangan yang menutup peta.
                 packArgb(0f, 0f, 0f, 0f)
             }
         }
     }
     var blurred = pixels
-    repeat(2) {
-        blurred = boxBlurArgb(blurred, w, h, radius = 4, horizontal = true)
-        blurred = boxBlurArgb(blurred, w, h, radius = 4, horizontal = false)
+    if (layer == WmLayer.CUACA) {
+        blurred = boxBlurArgb(blurred, w, h, radius = 2, horizontal = true)
+        blurred = boxBlurArgb(blurred, w, h, radius = 2, horizontal = false)
+    } else {
+        repeat(2) {
+            blurred = boxBlurArgb(blurred, w, h, radius = 4, horizontal = true)
+            blurred = boxBlurArgb(blurred, w, h, radius = 4, horizontal = false)
+        }
+    }
+    // Pudar tepi sampul: saat kamera digeser melewati wilayah sampel
+    // sebelum data baru datang, medan memudar ke basemap, bukan
+    // berhenti sebagai tepi kotak lurus.
+    val fadeDist = (min(w, h) * 0.07f).coerceAtLeast(1f)
+    for (py in 0 until h) {
+        for (px in 0 until w) {
+            val edge = min(min(px, w - 1 - px), min(py, h - 1 - py)).toFloat()
+            if (edge >= fadeDist) continue
+            val i = py * w + px
+            val argb = blurred[i]
+            val a = ((argb ushr 24) and 0xFF) * smoothstep01(edge / fadeDist)
+            blurred[i] = (a.roundToInt() shl 24) or (argb and 0x00FFFFFF)
+        }
     }
     return Bitmap.createBitmap(blurred, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
@@ -1553,7 +1749,11 @@ private fun packArgb(alpha: Float, red: Float, green: Float, blue: Float): Int {
     return (a shl 24) or (r shl 16) or (g shl 8) or b
 }
 
-/** Blur kotak satu arah (tepi dijepit) untuk melembutkan medan warna grid. */
+/**
+ * Blur kotak satu arah sadar premultiply (tepi dijepit): RGB dirata-rata
+ * berbobot alfa, jadi piksel transparan tanpa data tidak menggelapkan
+ * medan di sekitarnya menjadi noda hitam.
+ */
 private fun boxBlurArgb(src: IntArray, w: Int, h: Int, radius: Int, horizontal: Boolean): IntArray {
     val out = IntArray(src.size)
     val count = radius * 2 + 1
@@ -1567,22 +1767,32 @@ private fun boxBlurArgb(src: IntArray, w: Int, h: Int, radius: Int, horizontal: 
                 val sx = if (horizontal) (x + d).coerceIn(0, w - 1) else x
                 val sy = if (horizontal) y else (y + d).coerceIn(0, h - 1)
                 val argb = src[sy * w + sx]
-                a += (argb ushr 24) and 0xFF
-                r += (argb ushr 16) and 0xFF
-                g += (argb ushr 8) and 0xFF
-                b += argb and 0xFF
+                val pa = (argb ushr 24) and 0xFF
+                a += pa
+                r += ((argb ushr 16) and 0xFF) * pa
+                g += ((argb ushr 8) and 0xFF) * pa
+                b += (argb and 0xFF) * pa
             }
-            out[y * w + x] = ((a / count) shl 24) or ((r / count) shl 16) or
-                ((g / count) shl 8) or (b / count)
+            out[y * w + x] = if (a > 0) {
+                ((a / count) shl 24) or ((r / a) shl 16) or ((g / a) shl 8) or (b / a)
+            } else {
+                0
+            }
         }
     }
     return out
 }
 
-/** Gambar bitmap medan grid tepat menutupi batas lat/lon wilayah grid. */
+/**
+ * Gambar bitmap medan tepat menutupi sampul lat/lon wilayah grid-nya
+ * sendiri (bukan diregangkan mengikuti layar): saat kamera pan/zoom
+ * sebelum sampel baru datang, medan bergerak bersama geografi peta.
+ * Tepi dihitung dari proyeksi Mercator yang sama dengan tile basemap.
+ */
 private fun DrawScope.drawGridField(
     field: ImageBitmap,
     grid: GridData,
+    paint: Paint,
     opacity: Float,
     centerLat: Double,
     centerLon: Double,
@@ -1598,78 +1808,26 @@ private fun DrawScope.drawGridField(
     val widthPx = (grid.lonRight - grid.lonLeft) / 360.0 * world
     val heightPx = (mercBottom - mercTop) * world
     if (widthPx <= 0.0 || heightPx <= 0.0) return
-    drawImage(
-        image = field,
-        dstOffset = IntOffset(floor(cx - widthPx / 2.0).toInt(), floor(cy - heightPx / 2.0).toInt()),
-        dstSize = IntSize(ceil(widthPx).toInt() + 1, ceil(heightPx).toInt() + 1),
-        alpha = opacity,
-        filterQuality = FilterQuality.Medium,
-    )
-}
-
-/**
- * Sel grid Cuaca rapat gaya referensi: tiap sel data dibagi sub-sel
- * 3x3 berbatas tipis, warna kategori cuaca semi-transparan sehingga
- * peta + label basemap di bawahnya tetap terbaca (bukan blok opak).
- * Tepi sel dihitung dari proyeksi lat/lon sebenarnya, jadi menempel
- * tepat di peta saat digeser/di-zoom.
- */
-private fun DrawScope.drawCuacaCells(
-    grid: GridData,
-    hourIdx: Int,
-    opacity: Float,
-    centerLat: Double,
-    centerLon: Double,
-    zoom: Float,
-) {
-    val dLat = (grid.latTop - grid.latBottom) / grid.rows
-    val dLon = (grid.lonRight - grid.lonLeft) / grid.cols
-    val border = Color.White.copy(alpha = 0.16f * opacity)
-    for (r in 0 until grid.rows) {
-        val latTop = grid.latTop - r * dLat
-        val latBottom = latTop - dLat
-        for (c in 0 until grid.cols) {
-            val point = grid.points.getOrNull(r * grid.cols + c) ?: continue
-            val lonLeft = grid.lonLeft + c * dLon
-            val topLeft = Slippy.project(
-                latTop, lonLeft, centerLat, centerLon, zoom, size.width, size.height,
-            )
-            val bottomRight = Slippy.project(
-                latBottom, lonLeft + dLon, centerLat, centerLon, zoom,
-                size.width, size.height,
-            )
-            if (bottomRight.x < 0f || bottomRight.y < 0f ||
-                topLeft.x > size.width || topLeft.y > size.height
-            ) {
-                continue
-            }
-            val rectSize = androidx.compose.ui.geometry.Size(
-                width = (bottomRight.x - topLeft.x).coerceAtLeast(1f),
-                height = (bottomRight.y - topLeft.y).coerceAtLeast(1f),
-            )
-            drawRect(
-                color = cuacaCellColor(point.weatherCode.getOrElse(hourIdx) { -1 })
-                    .copy(alpha = 0.46f * opacity),
-                topLeft = topLeft,
-                size = rectSize,
-            )
-            // Sub-sel rapat 3x3 di dalam tiap sel data: tampilan grid
-            // kecil seperti referensi tanpa menambah titik fetch, dan
-            // alfa rendah membuat peta+label tetap terbaca.
-            val subW = rectSize.width / 3f
-            val subH = rectSize.height / 3f
-            for (sy in 0 until 3) {
-                for (sx in 0 until 3) {
-                    drawRect(
-                        color = border,
-                        topLeft = Offset(topLeft.x + sx * subW, topLeft.y + sy * subH),
-                        size = androidx.compose.ui.geometry.Size(subW, subH),
-                        style = Stroke(width = 0.7f),
-                    )
-                }
-            }
-        }
+    val left = (cx - widthPx / 2.0).toFloat()
+    val top = (cy - heightPx / 2.0).toFloat()
+    if (left + widthPx < 0.0 || top + heightPx < 0.0 ||
+        left > size.width || top > size.height
+    ) {
+        return
     }
+    paint.alpha = (opacity.coerceIn(0f, 1f) * 255f).roundToInt()
+    paint.colorFilter = null
+    drawContext.canvas.nativeCanvas.drawBitmap(
+        field.asAndroidBitmap(),
+        null,
+        android.graphics.RectF(
+            left,
+            top,
+            (left + widthPx).toFloat(),
+            (top + heightPx).toFloat(),
+        ),
+        paint,
+    )
 }
 
 /**
@@ -1686,6 +1844,16 @@ private fun DrawScope.drawWarningTiles(
 ) {
     for (tile in tiles) {
         val polygons = store.peek(frame.tileUrl(tile.z, tile.urlX, tile.y)) ?: continue
+        // Geometri MVT menyertakan buffer di luar tile dan terduplikasi
+        // di tile tetangga; tanpa clip, isi semi-transparan tergambar
+        // ganda di pita tepi tile (kotak lebih gelap). Clip ke wilayah
+        // tile sendiri: potongan tetangga menyambung persis di tepinya.
+        clipRect(
+            left = tile.leftPx,
+            top = tile.topPx,
+            right = tile.leftPx + tile.sizePx,
+            bottom = tile.topPx + tile.sizePx,
+        ) {
         for (polygon in polygons) {
             val color = parseHexColor(polygon.colorHex) ?: Color(0xFFF9F551)
             val path = Path().apply {
@@ -1709,6 +1877,7 @@ private fun DrawScope.drawWarningTiles(
                 color = color.copy(alpha = 0.95f * opacity),
                 style = Stroke(width = 2.2f),
             )
+        }
         }
     }
 }
@@ -1739,6 +1908,13 @@ private fun DrawScope.drawThunderTiles(
         for (point in points) {
             val cx = tile.leftPx + point.x * tile.sizePx
             val cy = tile.topPx + point.y * tile.sizePx
+            // Titik buffer MVT terduplikasi di tile tetangga; gambar
+            // hanya dari tile pemiliknya agar bolt tidak dobel/lebih pekat.
+            if (cx < tile.leftPx || cx >= tile.leftPx + tile.sizePx ||
+                cy < tile.topPx || cy >= tile.topPx + tile.sizePx
+            ) {
+                continue
+            }
             if (cx < -40f || cy < -40f || cx > size.width + 40f || cy > size.height + 40f) {
                 continue
             }
@@ -1824,25 +2000,42 @@ private fun DrawScope.drawTyphoonMarkers(
         drawCircle(color = Color.White, radius = 5f, center = p)
         drawContext.canvas.nativeCanvas.drawText(
             storm.name,
-            p.x,
-            p.y - 44f,
+            p.x.coerceIn(64f, (size.width - 64f).coerceAtLeast(64f)),
+            (p.y - 44f).coerceAtLeast(28f),
             labelPaint,
         )
     }
 }
 
+/**
+ * Partikel angin berposisi GEOGRAFIS (lat/lon), bukan piksel layar:
+ * saat kamera digeser/di-zoom partikel bergerak bersama wilayahnya di
+ * peta (angin Bengkulu tetap di Bengkulu), bukan melayang diam di
+ * layar seperti cara lama. vx/vy adalah kecepatan setara piksel layar
+ * per detik hasil interpolasi vektor u/v grid di posisi partikel.
+ */
 private class WindParticle(
-    var x: Float = 0f,
-    var y: Float = 0f,
+    var lat: Double = 0.0,
+    var lon: Double = 0.0,
     var vx: Float = 0f,
     var vy: Float = 0f,
     var age: Float = 0f,
     var life: Float = 3f,
 )
 
-private fun respawnParticle(p: WindParticle, widthPx: Float, heightPx: Float) {
-    p.x = (Math.random() * widthPx).toFloat()
-    p.y = (Math.random() * heightPx).toFloat()
+private fun respawnParticle(
+    p: WindParticle,
+    widthPx: Float,
+    heightPx: Float,
+    centerLat: Double,
+    centerLon: Double,
+    zoom: Float,
+) {
+    val x = (Math.random() * widthPx).toFloat()
+    val y = (Math.random() * heightPx).toFloat()
+    val (lat, lon) = Slippy.unproject(x, y, centerLat, centerLon, zoom, widthPx, heightPx)
+    p.lat = lat
+    p.lon = lon
     p.vx = 0f
     p.vy = 0f
     p.age = 0f
@@ -1864,24 +2057,40 @@ private fun updateParticles(
     if (widthPx <= 0f || heightPx <= 0f || windU.isEmpty()) return
     while (particles.size < 330) {
         val p = WindParticle()
-        respawnParticle(p, widthPx, heightPx)
+        respawnParticle(p, widthPx, heightPx, centerLat, centerLon, zoom)
         p.age = (Math.random() * p.life).toFloat()
         particles.add(p)
     }
+    val world = Slippy.worldSizePx(zoom)
     val speedScale = 2.2f + zoom * 0.18f
+    val blend = (dt * 5f).coerceIn(0f, 0.5f)
     for (p in particles) {
         p.age += dt
-        if (p.age > p.life || p.x < -20f || p.y < -20f || p.x > widthPx + 20f || p.y > heightPx + 20f) {
-            respawnParticle(p, widthPx, heightPx)
+        val head = Slippy.project(p.lat, p.lon, centerLat, centerLon, zoom, widthPx, heightPx)
+        if (p.age > p.life || head.x < -90f || head.y < -90f ||
+            head.x > widthPx + 90f || head.y > heightPx + 90f
+        ) {
+            respawnParticle(p, widthPx, heightPx, centerLat, centerLon, zoom)
             continue
         }
-        val (lat, lon) = Slippy.unproject(p.x, p.y, centerLat, centerLon, zoom, widthPx, heightPx)
-        var lonUnwrapped = lon
+        var lonUnwrapped = p.lon
         while (lonUnwrapped < grid.lonLeft - 180.0) lonUnwrapped += 360.0
         while (lonUnwrapped > grid.lonRight + 180.0) lonUnwrapped -= 360.0
+        // Di luar sampul sampel kita tidak tahu anginnya; partikel
+        // yang sudah cukup umur dilahirkan ulang di viewport, bukan
+        // mengalir memakai angin tepi grid untuk wilayah lain.
+        val outsideGrid = p.lat > grid.latTop || p.lat < grid.latBottom ||
+            lonUnwrapped < grid.lonLeft || lonUnwrapped > grid.lonRight
+        if (outsideGrid && p.age > 1f) {
+            respawnParticle(p, widthPx, heightPx, centerLat, centerLon, zoom)
+            continue
+        }
+        // Posisi antar pusat sampel: kolom linear-lon, baris linear-lat
+        // (pusat sampel memang tersusun begitu), vektor u/v diinterpolasi
+        // bilinear dengan sudut tanpa data (NaN) dilewati.
         val fx = ((lonUnwrapped - grid.lonLeft) / (grid.lonRight - grid.lonLeft) * grid.cols - 0.5)
             .toFloat().coerceIn(0f, (grid.cols - 1).toFloat())
-        val fy = ((grid.latTop - lat) / (grid.latTop - grid.latBottom) * grid.rows - 0.5)
+        val fy = ((grid.latTop - p.lat) / (grid.latTop - grid.latBottom) * grid.rows - 0.5)
             .toFloat().coerceIn(0f, (grid.rows - 1).toFloat())
         val x0 = fx.toInt().coerceIn(0, grid.cols - 1)
         val y0 = fy.toInt().coerceIn(0, grid.rows - 1)
@@ -1889,39 +2098,78 @@ private fun updateParticles(
         val y1 = min(y0 + 1, grid.rows - 1)
         val tx = fx - x0
         val ty = fy - y0
+        val corners = intArrayOf(
+            y0 * grid.cols + x0, y0 * grid.cols + x1,
+            y1 * grid.cols + x0, y1 * grid.cols + x1,
+        )
+        val weights = floatArrayOf(
+            (1f - tx) * (1f - ty), tx * (1f - ty),
+            (1f - tx) * ty, tx * ty,
+        )
         fun bilinear(arr: FloatArray): Float {
-            val a = arr[y0 * grid.cols + x0]
-            val b = arr[y0 * grid.cols + x1]
-            val c = arr[y1 * grid.cols + x0]
-            val d = arr[y1 * grid.cols + x1]
-            return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty
+            var sum = 0f
+            var weightSum = 0f
+            for (k in 0 until 4) {
+                val value = arr.getOrElse(corners[k]) { Float.NaN }
+                if (!value.isNaN() && weights[k] > 0f) {
+                    sum += value * weights[k]
+                    weightSum += weights[k]
+                }
+            }
+            return if (weightSum > 0f) sum / weightSum else 0f
         }
         val targetVx = bilinear(windU) * speedScale
         val targetVy = bilinear(windV) * speedScale
-        p.vx += (targetVx - p.vx) * 0.08f
-        p.vy += (targetVy - p.vy) * 0.08f
-        p.x += p.vx * dt
-        p.y += p.vy * dt
+        p.vx += (targetVx - p.vx) * blend
+        p.vy += (targetVy - p.vy) * blend
+        // Gerak geografis setara vx/vy piksel layar: 360 derajat lon =
+        // selebar dunia Mercator; sumbu lat dikali cos(lat) karena
+        // piksel-per-derajat Mercator membesar sebesar sec(lat).
+        p.lon = Slippy.wrapLon(p.lon + p.vx * dt * 360.0 / world)
+        p.lat = (p.lat - p.vy * dt * 360.0 / world *
+            cos(Math.toRadians(p.lat))).coerceIn(-85.0, 85.0)
     }
 }
 
-private fun DrawScope.drawParticles(particles: List<WindParticle>) {
+private fun DrawScope.drawParticles(
+    particles: List<WindParticle>,
+    centerLat: Double,
+    centerLon: Double,
+    zoom: Float,
+) {
+    val world = Slippy.worldSizePx(zoom)
     for (p in particles) {
         val fade = sin((PI * (p.age / p.life).coerceIn(0f, 1f)).toFloat())
         if (fade <= 0.02f) continue
+        val head = Slippy.project(
+            p.lat, p.lon, centerLat, centerLon, zoom, size.width, size.height,
+        )
+        if (head.x < -60f || head.y < -60f ||
+            head.x > size.width + 60f || head.y > size.height + 60f
+        ) {
+            continue
+        }
+        // Ekor streak = posisi geografis 0,09 detik lalu menurut
+        // vektor angin partikel, diproyeksikan dengan kamera sekarang,
+        // jadi streak ikut menempel peta saat kamera bergerak.
+        val tail = Slippy.project(
+            p.lat + p.vy * 0.09 * 360.0 / world * cos(Math.toRadians(p.lat)),
+            p.lon - p.vx * 0.09 * 360.0 / world,
+            centerLat, centerLon, zoom, size.width, size.height,
+        )
         // Garis bawah gelap + streak putih: partikel tetap jelas di
         // atas basemap terang maupun medan angin transparan.
         drawLine(
             color = Color.Black.copy(alpha = 0.38f * fade),
-            start = Offset(p.x - p.vx * 0.09f, p.y - p.vy * 0.09f),
-            end = Offset(p.x, p.y),
+            start = tail,
+            end = head,
             strokeWidth = 3.8f,
             cap = StrokeCap.Round,
         )
         drawLine(
             color = Color.White.copy(alpha = 0.85f * fade),
-            start = Offset(p.x - p.vx * 0.09f, p.y - p.vy * 0.09f),
-            end = Offset(p.x, p.y),
+            start = tail,
+            end = head,
             strokeWidth = 2.4f,
             cap = StrokeCap.Round,
         )
