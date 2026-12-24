@@ -1,0 +1,408 @@
+package com.antidop.music.weathermap
+
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Layer peta cuaca yang tersedia (urutan = urutan chip di layar). */
+enum class WmLayer(val title: String) {
+    RADAR("Radar Hujan"),
+    CUACA("Cuaca"),
+    SATELIT("Satelit"),
+    ANGIN("Angin"),
+    PERINGATAN("Peringatan"),
+    GEMPA("Gempa"),
+    PETIR("Petir"),
+    TOPAN("Topan"),
+}
+
+/**
+ * Satu frame tile overlay. [template] adalah URL dasar dari katalog:
+ * - gaya biasa: mengandung placeholder z/x/y dalam kurung kurawal
+ * - gaya satelit: tanpa placeholder, tile diakses sebagai template/z_x_y.png
+ */
+data class TileFrame(
+    val template: String,
+    val timeSec: Long,
+    val isForecast: Boolean,
+    val satelliteStyle: Boolean,
+) {
+    fun tileUrl(z: Int, x: Int, y: Int): String =
+        if (satelliteStyle) "$template/${z}_${x}_$y.png"
+        else template.replace("{z}", z.toString()).replace("{x}", x.toString()).replace("{y}", y.toString())
+}
+
+data class QuakePoint(
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val magnitude: Double,
+    val depthKm: Double?,
+    val timeSec: Long,
+    val source: String,
+    val colorHex: String?,
+)
+
+data class TyphoonPoint(
+    val name: String,
+    val category: String,
+    val lat: Double,
+    val lon: Double,
+    val windKt: Double?,
+    val pressureMb: Double?,
+    val dirDeg: Double?,
+    val speedKmh: Double?,
+    val timeSec: Long,
+    val colorHex: String?,
+)
+
+data class PinHour(val timeSec: Long, val tempC: Double?, val precipMm: Double?, val windMs: Double?)
+
+data class PinDay(
+    val timeSec: Long,
+    val tempMaxC: Double?,
+    val tempMinC: Double?,
+    val rainChance: Int?,
+    val precipMm: Double?,
+)
+
+data class PinpointData(
+    val city: String,
+    val timezone: String,
+    val tempC: Double?,
+    val humidityPct: Int?,
+    val pressureHpa: Double?,
+    val precipMm: Double?,
+    val windMs: Double?,
+    val rainChanceToday: Int?,
+    val hourly: List<PinHour>,
+    val daily: List<PinDay>,
+)
+
+data class GeoResult(val name: String, val fullAddress: String, val lat: Double, val lon: Double)
+
+class GridPointData(
+    val tempC: FloatArray,
+    val weatherCode: IntArray,
+    val precipProbPct: FloatArray,
+    val precipMm: FloatArray,
+    val windSpeedKmh: FloatArray,
+    val windDirDeg: FloatArray,
+)
+
+/**
+ * Hasil sampling grid Open-Meteo untuk wilayah terlihat.
+ * Titik tersusun row-major: baris 0 = paling utara, kolom 0 = paling barat.
+ * Batas lat/lon adalah tepi luar grid (pusat sel digeser setengah sel).
+ */
+class GridData(
+    val cols: Int,
+    val rows: Int,
+    val latTop: Double,
+    val latBottom: Double,
+    val lonLeft: Double,
+    val lonRight: Double,
+    val timesSec: List<Long>,
+    val points: List<GridPointData>,
+) {
+    fun hourIndexFor(targetSec: Long): Int {
+        if (timesSec.isEmpty()) return 0
+        var best = 0
+        var bestDiff = Long.MAX_VALUE
+        for (i in timesSec.indices) {
+            val diff = kotlin.math.abs(timesSec[i] - targetSec)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                best = i
+            }
+        }
+        return best
+    }
+}
+
+/**
+ * Klien data Peta Cuaca. Semua endpoint publik tanpa API key:
+ * katalog tile/pinpoint/pencarian/gempa/topan dari Weathernews,
+ * grid cuaca-angin dari Open-Meteo. Frame premium SELALU disaring keluar.
+ */
+object WmClient {
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private fun getText(url: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "okhttp/4.12.0")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+            return resp.body?.string() ?: throw IllegalStateException("Respons kosong")
+        }
+    }
+
+    private fun catalogUrl(layer: WmLayer): String? = when (layer) {
+        WmLayer.RADAR -> "https://apltile.weathernews.jp/glbl/amagumo/app/i"
+        WmLayer.SATELIT -> "https://wxtech-tile.weathernews.jp/tile/apl/radar/global/cloud"
+        WmLayer.PETIR -> "https://apltile.weathernews.jp/glbl/thunder/app/i"
+        WmLayer.PERINGATAN -> "https://apltile.weathernews.jp/glbl/warning/app/i"
+        else -> null
+    }
+
+    /** Zoom tile overlay maksimum yang terverifikasi hidup per layer. */
+    fun overlayMaxZoom(layer: WmLayer): Int = when (layer) {
+        WmLayer.SATELIT -> 7
+        else -> 10
+    }
+
+    suspend fun loadFrames(layer: WmLayer): List<TileFrame> = withContext(Dispatchers.IO) {
+        val url = catalogUrl(layer) ?: return@withContext emptyList()
+        val root = JSONObject(getText(url))
+        val arr = root.optJSONArray("tile") ?: JSONArray()
+        val frames = ArrayList<TileFrame>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            // Frame premium tidak pernah dipakai/ditampilkan.
+            if (o.optBoolean("isPremium", false)) continue
+            val d = o.optString("d")
+            if (d.isBlank()) continue
+            frames.add(
+                TileFrame(
+                    template = d,
+                    timeSec = o.optLong("tm", 0L),
+                    isForecast = o.optBoolean("isForecast", false),
+                    satelliteStyle = layer == WmLayer.SATELIT,
+                )
+            )
+        }
+        frames.sortedBy { it.timeSec }
+    }
+
+    suspend fun loadQuakes(): List<QuakePoint> = withContext(Dispatchers.IO) {
+        val root = JSONObject(getText("https://site.weathernews.jp/app/glbl/quake/world/list.json"))
+        val arr = root.optJSONArray("points") ?: JSONArray()
+        val out = ArrayList<QuakePoint>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val depth = o.optDouble("depth", Double.NaN)
+            out.add(
+                QuakePoint(
+                    name = o.optString("name").ifBlank { "Gempa" },
+                    lat = o.optDouble("lat", 0.0),
+                    lon = o.optDouble("lon", 0.0),
+                    magnitude = o.optDouble("magnitude", 0.0),
+                    // 888 = kedalaman tidak diketahui di data sumber.
+                    depthKm = if (depth.isNaN() || depth >= 800.0) null else depth,
+                    timeSec = o.optLong("time", 0L),
+                    source = o.optString("source"),
+                    colorHex = o.optString("color").ifBlank { null },
+                )
+            )
+        }
+        out.sortedByDescending { it.timeSec }
+    }
+
+    suspend fun loadTyphoons(): List<TyphoonPoint> = withContext(Dispatchers.IO) {
+        val root = JSONObject(getText("https://site.weathernews.jp/app/glbl/tc/list.json"))
+        val arr = root.optJSONArray("points") ?: JSONArray()
+        val out = ArrayList<TyphoonPoint>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optBoolean("is_final", false)) continue
+            out.add(
+                TyphoonPoint(
+                    name = o.optString("name").ifBlank { "Tanpa nama" },
+                    category = o.optString("category"),
+                    lat = o.optDouble("lat", 0.0),
+                    lon = o.optDouble("lon", 0.0),
+                    windKt = o.optDouble("wind_kt", Double.NaN).takeIf { !it.isNaN() },
+                    pressureMb = o.optDouble("pressure_mb", Double.NaN).takeIf { !it.isNaN() },
+                    dirDeg = o.optDouble("dir_deg", Double.NaN).takeIf { !it.isNaN() },
+                    speedKmh = o.optDouble("spd_kmh", Double.NaN).takeIf { !it.isNaN() },
+                    timeSec = o.optLong("time", 0L),
+                    colorHex = o.optString("color").ifBlank { null },
+                )
+            )
+        }
+        out
+    }
+
+    // Nilai -999 pada pinpoint berarti data tidak ada.
+    private fun clean(value: Double): Double? =
+        if (value.isNaN() || value <= -900.0) null else value
+
+    suspend fun loadPinpoint(lat: Double, lon: Double): PinpointData = withContext(Dispatchers.IO) {
+        val url = "https://aplapi.weathernews.jp/lbd/global/pinpoint/v1/" +
+            "?os=android&version=70504&lat=$lat&lon=$lon"
+        val root = JSONObject(getText(url))
+        val obs = root.optJSONObject("observation") ?: JSONObject()
+        val forecast = root.optJSONObject("forecast") ?: JSONObject()
+        val nowSec = System.currentTimeMillis() / 1000L
+
+        // Per jam: forecast.srf (suhu, presipitasi, angin per jam).
+        val hourly = ArrayList<PinHour>()
+        val srf = forecast.optJSONArray("srf") ?: JSONArray()
+        for (i in 0 until srf.length()) {
+            val o = srf.optJSONObject(i) ?: continue
+            val t = o.optLong("time", 0L)
+            if (t < nowSec - 1800L) continue
+            hourly.add(
+                PinHour(
+                    timeSec = t,
+                    tempC = clean(o.optDouble("temperature", Double.NaN)),
+                    precipMm = clean(o.optDouble("precipitation", Double.NaN)),
+                    windMs = clean(o.optDouble("wind_speed", Double.NaN)),
+                )
+            )
+            if (hourly.size >= 24) break
+        }
+
+        // Harian: four_days untuk hari terdekat, dilanjutkan mrf untuk hari berikutnya.
+        val daily = ArrayList<PinDay>()
+        fun addDaily(arr: JSONArray?) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val t = o.optLong("time", 0L)
+                if (t + 86400L <= nowSec) continue
+                if (daily.any { kotlin.math.abs(it.timeSec - t) < 43200L }) continue
+                daily.add(
+                    PinDay(
+                        timeSec = t,
+                        tempMaxC = clean(o.optDouble("temperature_max", Double.NaN)),
+                        tempMinC = clean(o.optDouble("temperature_min", Double.NaN)),
+                        rainChance = clean(o.optDouble("rain_chance", Double.NaN))?.toInt(),
+                        precipMm = clean(o.optDouble("precipitation", Double.NaN)),
+                    )
+                )
+            }
+        }
+        addDaily(forecast.optJSONArray("four_days"))
+        addDaily(forecast.optJSONArray("mrf"))
+        val dailySorted = daily.sortedBy { it.timeSec }.take(7)
+
+        PinpointData(
+            city = root.optString("cityname").ifBlank { "Lokasi terpilih" },
+            timezone = root.optString("timezone"),
+            tempC = clean(obs.optDouble("temperature", Double.NaN)),
+            humidityPct = clean(obs.optDouble("humidity", Double.NaN))?.toInt(),
+            pressureHpa = clean(obs.optDouble("pressure", Double.NaN)),
+            precipMm = clean(obs.optDouble("precipitation", Double.NaN)),
+            windMs = clean(obs.optDouble("wind_speed", Double.NaN)),
+            rainChanceToday = dailySorted.firstOrNull()?.rainChance,
+            hourly = hourly,
+            daily = dailySorted,
+        )
+    }
+
+    suspend fun searchLocation(query: String): List<GeoResult> = withContext(Dispatchers.IO) {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val arr = JSONArray(getText("https://aplapi.weathernews.jp/lbd/geo/v1/search?query=$q"))
+        val out = ArrayList<GeoResult>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                GeoResult(
+                    name = o.optString("name").ifBlank { o.optString("address") },
+                    fullAddress = o.optString("full_address").ifBlank { o.optString("address_with_country") },
+                    lat = o.optDouble("lat", 0.0),
+                    lon = o.optDouble("lon", 0.0),
+                )
+            )
+        }
+        out
+    }
+
+    /**
+     * Sampling grid Open-Meteo: satu request multi-koordinat untuk seluruh sel.
+     * Batas yang diberikan adalah tepi wilayah; titik sampel = pusat tiap sel.
+     */
+    suspend fun loadGrid(
+        latTop: Double,
+        latBottom: Double,
+        lonLeft: Double,
+        lonRight: Double,
+        cols: Int,
+        rows: Int,
+    ): GridData = withContext(Dispatchers.IO) {
+        val dLat = (latTop - latBottom) / rows
+        val dLon = (lonRight - lonLeft) / cols
+        val lats = ArrayList<Double>()
+        val lons = ArrayList<Double>()
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                lats.add((latTop - (r + 0.5) * dLat).coerceIn(-85.0, 85.0))
+                var lon = lonLeft + (c + 0.5) * dLon
+                while (lon > 180.0) lon -= 360.0
+                while (lon < -180.0) lon += 360.0
+                lons.add(lon)
+            }
+        }
+        fun fmt(values: List<Double>): String =
+            values.joinToString(",") { String.format(Locale.US, "%.4f", it) }
+        val url = "https://api.open-meteo.com/v1/forecast" +
+            "?latitude=${fmt(lats)}&longitude=${fmt(lons)}" +
+            "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m" +
+            "&forecast_days=5&timezone=UTC"
+        val body = getText(url).trim()
+        val locations: JSONArray = if (body.startsWith("[")) JSONArray(body)
+        else JSONArray().put(JSONObject(body))
+
+        fun floatArray(hourly: JSONObject, key: String, size: Int): FloatArray {
+            val arr = hourly.optJSONArray(key)
+            return FloatArray(size) { i ->
+                val v = arr?.optDouble(i, Double.NaN) ?: Double.NaN
+                if (v.isNaN()) Float.NaN else v.toFloat()
+            }
+        }
+
+        var timesSec: List<Long> = emptyList()
+        val points = ArrayList<GridPointData>()
+        val timeFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        for (i in 0 until locations.length()) {
+            val loc = locations.optJSONObject(i) ?: continue
+            val hourly = loc.optJSONObject("hourly") ?: JSONObject()
+            val timeArr = hourly.optJSONArray("time") ?: JSONArray()
+            if (timesSec.isEmpty()) {
+                timesSec = (0 until timeArr.length()).map { idx ->
+                    runCatching { (timeFmt.parse(timeArr.optString(idx))?.time ?: 0L) / 1000L }
+                        .getOrDefault(0L)
+                }
+            }
+            val size = timeArr.length()
+            val codeArr = hourly.optJSONArray("weather_code")
+            points.add(
+                GridPointData(
+                    tempC = floatArray(hourly, "temperature_2m", size),
+                    weatherCode = IntArray(size) { idx -> codeArr?.optInt(idx, -1) ?: -1 },
+                    precipProbPct = floatArray(hourly, "precipitation_probability", size),
+                    precipMm = floatArray(hourly, "precipitation", size),
+                    windSpeedKmh = floatArray(hourly, "wind_speed_10m", size),
+                    windDirDeg = floatArray(hourly, "wind_direction_10m", size),
+                )
+            )
+        }
+        if (points.isEmpty() || timesSec.isEmpty()) throw IllegalStateException("Data grid kosong")
+        GridData(
+            cols = cols,
+            rows = rows,
+            latTop = latTop,
+            latBottom = latBottom,
+            lonLeft = lonLeft,
+            lonRight = lonRight,
+            timesSec = timesSec,
+            points = points,
+        )
+    }
+}

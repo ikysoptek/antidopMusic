@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -402,6 +403,22 @@ fun AppModeSwitcherDialog(
                     onClick = {
                         context.startActivity(
                             android.content.Intent(context, com.antidop.music.CompressorActivity::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
+                        onDismiss()
+                    },
+                )
+
+                val cuacaContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "Peta Cuaca",
+                    subtitle = "Radar hujan, satelit, gempa & topan",
+                    icon = Icons.Rounded.Public,
+                    selected = false,
+                    accent = Color(0xFF1E9BE0),
+                    onClick = {
+                        cuacaContext.startActivity(
+                            android.content.Intent(cuacaContext, com.antidop.music.WeatherMapActivity::class.java)
                                 .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         )
                         onDismiss()

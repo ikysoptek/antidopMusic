@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material3.Icon
@@ -66,6 +67,7 @@ import com.antidop.music.AnimeActivity
 import com.antidop.music.CompressorActivity
 import com.antidop.music.MainActivity
 import com.antidop.music.PineDramaActivity
+import com.antidop.music.WeatherMapActivity
 
 /**
  * Extra intent untuk meminta [MainActivity] membuka mode internal tertentu
@@ -91,12 +93,14 @@ private val modeEntries = listOf(
     ModeEntry("melolo", "Melolo", "Drama pendek Melolo", Icons.Rounded.SmartDisplay, Color(0xFFEC407A)),
     ModeEntry("hatsu", "Hatsu", "Baca komik & manhwa", Icons.Rounded.MenuBook, Color(0xFF2E9BFF)),
     ModeEntry("hd", "Kompres Video HD", "Perkecil video untuk status WhatsApp", Icons.Rounded.Compress, Color(0xFF4FC3F7)),
+    ModeEntry("cuaca", "Peta Cuaca", "Radar hujan, satelit, gempa & topan", Icons.Rounded.Public, Color(0xFF1E9BE0)),
 )
 
 /** Normalisasi nama mode bebas dari pemanggil ("hd", "kompres", "musik", ...) ke id internal. */
 private fun normalizeMode(current: String): String {
     val c = current.lowercase()
     return when {
+        "cuaca" in c || "peta" in c -> "cuaca"
         "hatsu" in c -> "hatsu"
         "melolo" in c -> "melolo"
         "anime" in c -> "anime"
@@ -122,6 +126,7 @@ private fun openMode(context: Context, targetId: String) {
         "melolo" -> Intent().setClassName(context, "com.antidop.music.MeloloActivity")
         "hatsu" -> Intent().setClassName(context, "com.antidop.music.HatsuActivity")
         "hd" -> Intent(context, CompressorActivity::class.java)
+        "cuaca" -> Intent(context, WeatherMapActivity::class.java)
         // Musik / Baca / Template hidup di MainActivity: titip mode tujuan via extra.
         else -> Intent(context, MainActivity::class.java).putExtra(EXTRA_TARGET_MODE, targetId)
     }
@@ -141,7 +146,7 @@ private fun openMode(context: Context, targetId: String) {
  * "anime", "pine", "melolo", "hatsu", atau "hd".
  *
  * Pill ramping di tepi kiri tengah (bisa digeser naik/turun), tidak menimpa
- * bottom bar. Ketuk untuk membuka picker 8 mode yang bisa di-scroll.
+ * bottom bar. Ketuk untuk membuka picker semua mode yang bisa di-scroll.
  */
 @Composable
 fun PersistentModeAccess(current: String) {
@@ -260,7 +265,7 @@ private fun ModePickerDialog(
                     }
                 }
 
-                // 8 mode: daftar di-scroll agar tidak terpotong di layar pendek/landscape.
+                // Semua mode: daftar di-scroll agar tidak terpotong di layar pendek/landscape.
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

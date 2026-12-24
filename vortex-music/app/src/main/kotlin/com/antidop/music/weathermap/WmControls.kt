@@ -1,0 +1,452 @@
+package com.antidop.music.weathermap
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Cyclone
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SatelliteAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WbCloudy
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+internal data class LayerMeta(
+    val layer: WmLayer,
+    val icon: ImageVector,
+    val color: Color,
+    val onColor: Color = Color.White,
+)
+
+internal val layerMetas = listOf(
+    LayerMeta(WmLayer.RADAR, Icons.Rounded.Grain, Color(0xFF2375FF)),
+    LayerMeta(WmLayer.CUACA, Icons.Rounded.WbSunny, Color(0xFFFF8A00)),
+    LayerMeta(WmLayer.SATELIT, Icons.Rounded.SatelliteAlt, Color(0xFF1E9BE0)),
+    LayerMeta(WmLayer.ANGIN, Icons.Rounded.Air, Color(0xFF2196F3)),
+    LayerMeta(WmLayer.PERINGATAN, Icons.Rounded.WarningAmber, Color(0xFFE53935)),
+    LayerMeta(WmLayer.GEMPA, Icons.Rounded.Vibration, Color(0xFFD6339E)),
+    LayerMeta(WmLayer.PETIR, Icons.Rounded.Bolt, Color(0xFFFFC400), onColor = Color.Black),
+    LayerMeta(WmLayer.TOPAN, Icons.Rounded.Cyclone, Color(0xFFEC407A)),
+)
+
+/** Chip layer scroll horizontal di atas peta, gaya referensi. */
+@Composable
+internal fun LayerChips(
+    selected: WmLayer,
+    onSelect: (WmLayer) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        layerMetas.forEach { meta ->
+            val active = meta.layer == selected
+            if (active) {
+                Row(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(meta.color)
+                        .clickable { onSelect(meta.layer) }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = meta.icon,
+                        contentDescription = null,
+                        tint = meta.onColor,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = meta.layer.title,
+                        color = meta.onColor,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10151D).copy(alpha = 0.88f))
+                        .border(1.5.dp, meta.color.copy(alpha = 0.9f), CircleShape)
+                        .clickable { onSelect(meta.layer) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = meta.icon,
+                        contentDescription = meta.layer.title,
+                        tint = meta.color,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Tombol lingkaran hitam di atas peta (refresh, gear, zoom, target). */
+@Composable
+internal fun RoundMapButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    loading: Boolean = false,
+) {
+    Box(
+        modifier = modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.72f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(19.dp),
+                color = Color(0xFFFF8A00),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = Color.White,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Timeline scrubber strip gelap: tombol lompat oranye di kedua ujung,
+ * titik-titik frame, titik terpilih oranye, label jam relatif di bawah.
+ * [marks] = pasangan fraksi 0..1 dan labelnya.
+ */
+@Composable
+internal fun TimelineScrubber(
+    totalCount: Int,
+    selectedIndex: Int,
+    marks: List<Pair<Float, String>>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var widthPx by remember { mutableIntStateOf(0) }
+    fun selectFromX(x: Float) {
+        if (widthPx <= 0 || totalCount <= 1) return
+        val fraction = (x / widthPx).coerceIn(0f, 1f)
+        onSelect((fraction * (totalCount - 1)).toInt().coerceIn(0, totalCount - 1))
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        JumpButton(icon = Icons.Rounded.FastRewind, description = "Ke awal") {
+            if (totalCount > 0) onSelect(0)
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp)
+                .onSizeChanged { widthPx = it.width }
+                .pointerInput(totalCount) {
+                    detectTapGestures { offset -> selectFromX(offset.x) }
+                }
+                .pointerInput(totalCount) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> selectFromX(offset.x) },
+                        onHorizontalDrag = { change, _ -> selectFromX(change.position.x) },
+                    )
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(22.dp)) {
+                if (totalCount <= 0) return@Canvas
+                val midY = size.height / 2f
+                drawLine(
+                    color = Color.White.copy(alpha = 0.28f),
+                    start = Offset(0f, midY),
+                    end = Offset(size.width, midY),
+                    strokeWidth = 2f,
+                )
+                val step = maxOf(1, totalCount / 56)
+                var i = 0
+                while (i < totalCount) {
+                    val fraction = if (totalCount == 1) 0f else i.toFloat() / (totalCount - 1)
+                    drawCircle(
+                        color = Color(0xFFFFB74D).copy(alpha = 0.75f),
+                        radius = 2.6f,
+                        center = Offset(fraction * size.width, midY),
+                    )
+                    i += step
+                }
+                val selFraction = if (totalCount == 1) {
+                    0f
+                } else {
+                    selectedIndex.coerceIn(0, totalCount - 1).toFloat() / (totalCount - 1)
+                }
+                val selX = selFraction * size.width
+                drawCircle(color = Color.White, radius = 7.5f, center = Offset(selX, midY))
+                drawCircle(color = Color(0xFFFF8A00), radius = 5.5f, center = Offset(selX, midY))
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(15.dp)) {
+                marks.forEach { (fraction, label) ->
+                    val isNow = label == "Sekarang"
+                    Text(
+                        text = label,
+                        color = if (isNow) Color(0xFFFFB74D) else Color.White.copy(alpha = 0.85f),
+                        fontSize = 9.5.sp,
+                        fontWeight = if (isNow) FontWeight.Bold else FontWeight.Normal,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .offset(x = maxWidth * fraction - 26.dp)
+                            .width(52.dp),
+                    )
+                }
+            }
+        }
+        JumpButton(icon = Icons.Rounded.FastForward, description = "Ke akhir") {
+            if (totalCount > 0) onSelect(totalCount - 1)
+        }
+    }
+}
+
+@Composable
+private fun JumpButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(width = 30.dp, height = 40.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xFFFF7A00))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = Color.White,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+/** Legenda kanan bawah sesuai layer (skala referensi). */
+@Composable
+internal fun LayerLegend(layer: WmLayer, modifier: Modifier = Modifier) {
+    when (layer) {
+        WmLayer.RADAR -> GradientLegend(
+            unit = "mm/h",
+            colors = listOf(
+                Color(0xFF9CEBFF), Color(0xFF25AEFF), Color(0xFF2EE66B),
+                Color(0xFFF7E733), Color(0xFFFF8A00), Color(0xFFFF3B30),
+                Color(0xFFD6339E),
+            ),
+            labels = listOf("1", "8", "64"),
+            modifier = modifier,
+        )
+        WmLayer.ANGIN -> GradientLegend(
+            unit = "km/h",
+            colors = listOf(
+                Color(0xFF29B6C8), Color(0xFF43C465), Color(0xFFF2D13D),
+                Color(0xFFF28C28), Color(0xFFE64B35), Color(0xFFB03A8C),
+            ),
+            labels = listOf("4", "30", "60", "90"),
+            modifier = modifier,
+        )
+        WmLayer.CUACA -> Row(
+            modifier = modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LegendSwatch(Color(0xFFFFB300), "Cerah")
+            LegendSwatch(Color(0xFF90A4AE), "Berawan")
+            LegendSwatch(Color(0xFF1E88E5), "Hujan")
+            LegendSwatch(Color(0xFF7E57C2), "Petir")
+        }
+        WmLayer.PETIR -> Text(
+            text = "Ikon kuning = sambaran petir terdeteksi",
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 10.sp,
+            modifier = modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+        )
+        WmLayer.SATELIT -> Text(
+            text = "24 jam terakhir • frame premium tidak ditampilkan",
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 10.sp,
+            modifier = modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+        )
+        else -> Unit
+    }
+}
+
+@Composable
+private fun LegendSwatch(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(11.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(color)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(text = label, color = Color.White, fontSize = 10.5.sp)
+    }
+}
+
+@Composable
+private fun GradientLegend(
+    unit: String,
+    colors: List<Color>,
+    labels: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = unit,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.width(7.dp))
+        Column {
+            Box(
+                modifier = Modifier
+                    .width(118.dp)
+                    .height(11.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Brush.horizontalGradient(colors))
+            )
+            Row(
+                modifier = Modifier.width(118.dp).padding(top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                labels.forEach { label ->
+                    Text(text = label, color = Color.White, fontSize = 9.5.sp)
+                }
+            }
+        }
+    }
+}
+
+/** Bottom bar pill gelap 5 ikon; semua tombol berfungsi. */
+@Composable
+internal fun WmBottomBar(
+    quakeActive: Boolean,
+    onSettings: () -> Unit,
+    onSearch: () -> Unit,
+    onPinpoint: () -> Unit,
+    onGlobe: () -> Unit,
+    onQuake: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color(0xFF11161F).copy(alpha = 0.95f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BottomBarIcon(Icons.Rounded.Settings, "Pengaturan", false, onSettings)
+        BottomBarIcon(Icons.Rounded.Search, "Cari lokasi", false, onSearch)
+        BottomBarIcon(Icons.Rounded.WbCloudy, "Prakiraan lokasi pin", false, onPinpoint)
+        BottomBarIcon(Icons.Rounded.Public, "Lihat wilayah luas", false, onGlobe)
+        BottomBarIcon(Icons.Rounded.Vibration, "Gempa dunia", quakeActive, onQuake)
+    }
+}
+
+@Composable
+private fun BottomBarIcon(
+    icon: ImageVector,
+    description: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(46.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (active) Color(0xFFEC407A) else Color.White.copy(alpha = 0.88f),
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
