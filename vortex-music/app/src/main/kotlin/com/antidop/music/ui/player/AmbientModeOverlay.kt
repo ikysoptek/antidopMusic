@@ -11,8 +11,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,7 +66,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
@@ -107,7 +108,6 @@ fun AmbientModeOverlay(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val playerConnection = LocalPlayerConnection.current
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -160,9 +160,15 @@ fun AmbientModeOverlay(
     val lyricPositionMs = (positionMs + lyricsOffsetMs).coerceAtLeast(0L)
     val activeIndex = lines.indexOfLast { it.startMs <= lyricPositionMs }
 
-    fun toggleRotation() {
+    // Orientasi saat ini WAJIB dari ukuran jendela dialog (layoutLandscape),
+    // bukan LocalConfiguration: di dalam Dialog nilai Configuration basi
+    // (tetap portrait walau layar sudah landscape), sehingga tombol rotasi
+    // menyetel SENSOR_LANDSCAPE lagi dan terasa rusak/tidak bisa dipencet
+    // padahal ripple tap-nya jalan (terlihat di video vonis build #61).
+    fun toggleRotation(currentLandscape: Boolean) {
         activity?.requestedOrientation =
-            if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (currentLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
     Dialog(
@@ -231,21 +237,25 @@ fun AmbientModeOverlay(
                         AmbientRoundButton(onClick = onDismiss) {
                             Icon(painterResource(R.drawable.close), "Tutup", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
-                        AmbientRoundButton(onClick = { toggleRotation() }) {
+                        AmbientRoundButton(onClick = { toggleRotation(layoutLandscape) }) {
                             Icon(Icons.Rounded.ScreenRotation, "Putar layar", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    // Blok jam+date+card dipusatkan sebagai satu grup di bawah
+                    // baris tombol: jam turun dari tepi atas, celah jam->card
+                    // rapat, sisa ruang terbagi rata atas/bawah (tidak ada
+                    // lahan kosong raksasa di bawah seperti build #61).
+                    Spacer(Modifier.weight(0.85f))
                     Text(timeStr, color = Color.White, fontSize = 80.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-2).sp)
                     Text(dateStr, color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(20.dp))
                     AmbientGlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            AmbientCover(thumbnailUrl, Modifier.fillMaxWidth(0.62f).aspectRatio(1f))
+                            AmbientCover(thumbnailUrl, Modifier.fillMaxWidth(0.66f).aspectRatio(1f))
                             Spacer(Modifier.height(16.dp))
                             AmbientTitleRow(songTitle, artistName, isLiked, onLike = { playerConnection?.toggleLike() }, center = true)
                             Spacer(Modifier.height(8.dp))
-                            AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().height(58.dp))
+                            AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().heightIn(min = 32.dp))
                             Spacer(Modifier.height(6.dp))
                             seekUi()
                             Spacer(Modifier.height(6.dp))
@@ -263,38 +273,46 @@ fun AmbientModeOverlay(
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 28.dp, vertical = 16.dp),
+                        .padding(horizontal = 22.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(22.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(
-                        Modifier.weight(0.24f).fillMaxHeight(),
+                        Modifier.weight(0.27f).fillMaxHeight(),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Spacer(Modifier.height(1.dp))
-                        Column {
+                        // Jam dipusatkan optis di ruang kiri antara tepi layar
+                        // dan card (dulu nempel tepi kiri, jauh dari card).
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                             Text(
                                 dateStr.replaceFirstChar { it.uppercase() }, color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                             Text(
                                 timeStr, color = Color.White, fontSize = 54.sp,
                                 fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp, maxLines = 1,
+                                textAlign = TextAlign.Center,
                             )
                         }
                         Row(
+                            Modifier.align(Alignment.Start).padding(start = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AmbientRoundButton(onClick = onDismiss) {
                                 Icon(painterResource(R.drawable.close), "Tutup", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
-                            AmbientRoundButton(onClick = { toggleRotation() }) {
+                            AmbientRoundButton(onClick = { toggleRotation(layoutLandscape) }) {
                                 Icon(Icons.Rounded.ScreenRotation, "Putar layar", tint = Color.White, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
-                    AmbientGlassCard(Modifier.weight(0.64f).fillMaxHeight(0.84f)) {
+                    AmbientGlassCard(Modifier.weight(0.62f).fillMaxHeight(0.86f)) {
                         Row(
                             Modifier.fillMaxSize().padding(14.dp),
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -310,7 +328,7 @@ fun AmbientModeOverlay(
                             ) {
                                 AmbientTitleRow(songTitle, artistName, isLiked, onLike = {}, center = false, showLike = false)
                                 Spacer(Modifier.height(4.dp))
-                                AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().height(44.dp), center = false)
+                                AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().heightIn(min = 30.dp), center = false)
                                 Spacer(Modifier.height(2.dp))
                                 seekUi()
                                 AmbientControls(isPlaying, onPrev, onPlayPause, onNext, compact = true)
@@ -318,7 +336,7 @@ fun AmbientModeOverlay(
                         }
                     }
                     Column(
-                        Modifier.weight(0.06f).fillMaxHeight(),
+                        Modifier.weight(0.05f).fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -361,7 +379,8 @@ private fun AmbientGlassCard(modifier: Modifier = Modifier, content: @Composable
 private fun AmbientRoundButton(onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     Box(
         modifier = Modifier
-            .size(46.dp)
+            .zIndex(5f)
+            .size(52.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.14f))
             .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
@@ -445,7 +464,11 @@ private fun AmbientLyricLine(
     modifier: Modifier = Modifier,
     center: Boolean = true,
 ) {
-    Box(modifier, contentAlignment = if (center) Alignment.Center else Alignment.CenterStart) {
+    BoxWithConstraints(
+        modifier.animateContentSize(tween(280)),
+        contentAlignment = if (center) Alignment.Center else Alignment.CenterStart,
+    ) {
+        val availWidthDp = maxWidth.value
         if (lines.isEmpty() || activeIndex < 0) {
             Text(
                 if (lines.isEmpty()) "♪" else "• • •",
@@ -466,14 +489,26 @@ private fun AmbientLyricLine(
                     val words = remember(line, idx, lines) {
                         ambientKaraokeWords(line, lines.getOrNull(idx + 1)?.startMs)
                     }
+                    // Baris panjang TIDAK ellipsis: font turun secukupnya
+                    // agar muat wrap maks 2 baris (karaoke per kata tetap
+                    // urut menyeberang baris); yang masih kepanjangan di
+                    // 13sp digeser halus mengikuti kata aktif (marquee).
+                    val textLen = line.text.trim().length.coerceAtLeast(1)
+                    val fitSize = listOf(18f, 17f, 16f, 15f, 14f, 13f)
+                        .firstOrNull { size ->
+                            val charsPerLine = (availWidthDp / (size * 0.50f)).coerceAtLeast(8f)
+                            textLen <= charsPerLine * 2f
+                        }
+                    val fontSize = fitSize ?: 16f
                     KaraokeLyricText(
                         words = words,
                         positionProvider = positionProvider,
-                        fontSize = 18.sp,
-                        lineHeight = 23.sp,
+                        fontSize = fontSize.sp,
+                        lineHeight = (fontSize * 1.28f).sp,
                         dimAlpha = 0.40f,
-                        textAlign = if (center) TextAlign.Center else TextAlign.Start,
+                        textAlign = if (center && fitSize != null) TextAlign.Center else TextAlign.Start,
                         maxLines = 2,
+                        followActiveWord = fitSize == null,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

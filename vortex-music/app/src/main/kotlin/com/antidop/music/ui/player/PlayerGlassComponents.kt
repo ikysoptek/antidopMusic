@@ -9,7 +9,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +99,7 @@ import com.antidop.music.constants.AudioStyleMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -344,6 +348,9 @@ fun KaraokeLyricText(
     textAlign: TextAlign = TextAlign.Start,
     maxLines: Int = Int.MAX_VALUE,
     shadow: Shadow? = Shadow(Color.Black.copy(alpha = 0.38f), Offset(0f, 2f), 12f),
+    // Baris sangat panjang (Ambient): satu baris digeser halus mengikuti
+    // kata aktif, bukan dipotong ellipsis.
+    followActiveWord: Boolean = false,
 ) {
     var posMs by remember(words) { mutableLongStateOf(positionProvider()) }
     LaunchedEffect(words) {
@@ -389,20 +396,61 @@ fun KaraokeLyricText(
             }
         }
     }
-    Text(
-        text = annotated,
-        modifier = modifier,
-        style = TextStyle(
-            fontSize = fontSize,
-            lineHeight = lineHeight,
-            fontWeight = fontWeight,
-            letterSpacing = (-0.4).sp,
-            textAlign = textAlign,
-            shadow = shadow,
-        ),
-        maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis,
+    val style = TextStyle(
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        fontWeight = fontWeight,
+        letterSpacing = (-0.4).sp,
+        textAlign = textAlign,
+        shadow = shadow,
     )
+    if (!followActiveWord) {
+        Text(
+            text = annotated,
+            modifier = modifier,
+            style = style,
+            maxLines = maxLines,
+            // Wrap 2 baris tidak boleh berakhir ellipsis: baris yang masih
+            // kepanjangan diarahkan pemanggil ke mode followActiveWord.
+            overflow = TextOverflow.Clip,
+        )
+    } else {
+        BoxWithConstraints(modifier) {
+            val scrollState = rememberScrollState()
+            var layout by remember(words) { mutableStateOf<TextLayoutResult?>(null) }
+            val viewportPx = constraints.maxWidth
+            // Efek digerakkan pergantian kata aktif saja (bukan tiap frame)
+            // agar animasi geser tidak di-restart terus-menerus.
+            val activeWordIndex = words.indexOfFirst { now < it.endMs }
+                .let { if (it < 0) words.lastIndex else it }
+            LaunchedEffect(activeWordIndex, viewportPx) {
+                val result = layout ?: return@LaunchedEffect
+                val charIndex = words.take(activeWordIndex.coerceAtLeast(0))
+                    .sumOf { it.text.length }
+                val x = result.getHorizontalPosition(
+                    charIndex.coerceIn(0, result.layoutInput.text.length),
+                    true,
+                )
+                val target = (x - viewportPx * 0.32f).toInt()
+                    .coerceIn(0, scrollState.maxValue)
+                if (abs(target - scrollState.value) > 24) {
+                    scrollState.animateScrollTo(
+                        target,
+                        androidx.compose.animation.core.tween(450),
+                    )
+                }
+            }
+            Text(
+                text = annotated,
+                modifier = Modifier.horizontalScroll(scrollState, enabled = false),
+                style = style,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+                onTextLayout = { if (layout?.size != it.size) layout = it },
+            )
+        }
+    }
 }
 
 /** Satu baris lirik aktif yang berjalan real-time dengan sorotan per kata. */
@@ -449,7 +497,7 @@ fun PlayerActiveLyricLine(
         lineHeight = 19.sp,
         fontWeight = FontWeight.Bold,
         dimAlpha = 0.45f,
-        maxLines = 1,
+        maxLines = 2,
         shadow = null,
     )
 }
