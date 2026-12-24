@@ -544,6 +544,9 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             // ~25sp (klasik) pada landscape umum, tetangga ~14sp.
             val lyricScale = ((maxHeight / 390.dp).coerceIn(0.82f, 1.05f)) *
                 (if (glassy) 0.78f else 0.88f)
+            // Ditangkap eksplisit: di dalam Row, maxHeight BoxWithConstraints
+            // tidak bisa dipanggil lewat implicit receiver.
+            val areaHeight = maxHeight
             val fontScale = LocalDensity.current.fontScale
             val titleHeight = maxOf(40.dp, 38.dp * fontScale)
             val timeHeight = 14.dp * fontScale
@@ -877,7 +880,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     // Padding atas/bawah besar hanya untuk lirik: baris
                     // pertama/terakhir pun bisa digulir ke tengah tumpukan.
                     contentPadding = if (tab == 0) {
-                        PaddingValues(top = maxHeight * 0.36f, bottom = maxHeight * 0.42f)
+                        PaddingValues(top = areaHeight * 0.36f, bottom = areaHeight * 0.42f)
                     } else {
                         PaddingValues(top = 8.dp, bottom = 20.dp)
                     },
@@ -1156,7 +1159,7 @@ private fun LyricLineRow(
                     Modifier
                 }
             )
-            .padding(vertical = if (isActive) 10.dp else 5.dp, end = 6.dp),
+            .padding(top = if (isActive) 10.dp else 5.dp, bottom = if (isActive) 10.dp else 5.dp, end = 6.dp),
     ) {
         if (isActive) {
             val words = remember(line, nextStartMs) { karaokeWords(line, nextStartMs) }
@@ -1849,6 +1852,7 @@ private fun PlayerLayoutSheet(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val landscape = maxWidth > maxHeight
+            val sheetMaxHeight = maxHeight
             Box(
                 Modifier.fillMaxSize()
                     .windowInsetsPadding(WindowInsets.navigationBars)
@@ -1867,7 +1871,7 @@ private fun PlayerLayoutSheet(
                     Modifier
                         .widthIn(max = if (landscape) 640.dp else 560.dp)
                         .fillMaxWidth()
-                        .heightIn(max = maxHeight * 0.9f)
+                        .heightIn(max = sheetMaxHeight * 0.9f)
                         .shadow(32.dp, sheetShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
                         .clip(sheetShape)
                         .background(

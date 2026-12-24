@@ -2427,6 +2427,31 @@ fun BottomSheetPlayer(
 
                             Spacer(modifier = Modifier.height(6.dp))
 
+                            // Kata di sampul: lirik tampil di bawah
+                            // sampul portrait. Mode dari sheet Tampilan
+                            // pemutar — "Baris sekarang" (baris aktif
+                            // utuh) atau "Kata karaoke" (sorotan per
+                            // kata), tersimpan di GlassCardMode.
+                            if (!showInlineLyrics &&
+                                currentLyrics?.lyrics?.trim()?.startsWith("[") == true
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .padding(horizontal = PlayerHorizontalPadding),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    PlayerActiveLyricLine(
+                                        positionProvider = { sliderPosition ?: effectivePosition },
+                                        karaokeMode = GlassCardMode.coverLyricMode == 1,
+                                        color = TextBackgroundColor,
+                                        fontSize = 16.5.sp,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                            }
+
                             mediaMetadata?.let {
                                 controlsContent(it)
                             }
