@@ -90,9 +90,11 @@ data class PinpointData(
 data class GeoResult(val name: String, val fullAddress: String, val lat: Double, val lon: Double)
 
 /**
- * Presipitasi titik di pin dari endpoint radar_prec. [label] adalah teks
- * rank/code/text dari respons apa adanya (mis. "Gerimis"), null bila
- * respons tidak memberi label teks — label tidak pernah dikarang.
+ * Presipitasi titik di pin: dari endpoint radar_prec, atau fallback
+ * observasi pinpoint global bila radar_prec gagal/auth NG. [label]
+ * adalah teks rank/code/text dari respons apa adanya (mis. "Gerimis"),
+ * atau kategori Gerimis/Hujan dari nilai mm pada jalur fallback; null
+ * bila tidak ada label/kategori — angka tidak pernah dikarang.
  */
 data class PrecipPoint(val mm: Double, val label: String?)
 
@@ -200,16 +202,20 @@ object WmClient {
             )
         }
         val sorted = frames.sortedBy { it.timeSec }
-        if (layer == WmLayer.RADAR) {
-            // Timeline radar referensi: -1 jam .. prakiraan (+6 jam di
-            // referensi; frame prakiraan jauhnya premium dan tetap
-            // dieksklusi, jadi ujung kanan mengikuti frame non-premium
-            // terakhir yang benar-benar ada, terverifikasi sekitar +3 jam).
-            val nowSec = System.currentTimeMillis() / 1000L
-            val windowed = sorted.filter { it.timeSec >= nowSec - 70L * 60L }
-            if (windowed.isNotEmpty()) return@withContext windowed
+        // Jepit timeline ke jendela referensi (frame premium sudah
+        // dieksklusi di atas, jadi ujung prakiraan radar mengikuti frame
+        // non-premium terakhir yang benar-benar ada di dalam jendela):
+        // radar -70 menit .. +6 jam, satelit -72 jam .. sekarang.
+        val nowSec = System.currentTimeMillis() / 1000L
+        when (layer) {
+            WmLayer.RADAR -> sorted.filter {
+                it.timeSec in (nowSec - 70L * 60L)..(nowSec + 6L * 3600L)
+            }
+            WmLayer.SATELIT -> sorted.filter {
+                it.timeSec in (nowSec - 72L * 3600L)..nowSec
+            }
+            else -> sorted
         }
-        sorted
     }
 
     suspend fun loadQuakes(): List<QuakePoint> = withContext(Dispatchers.IO) {
@@ -263,62 +269,91 @@ object WmClient {
 
     /**
      * Presipitasi titik untuk popup di pin layer Radar Hujan.
-     * Endpoint: aplapi.weathernews.jp/lba/wxdata/radar_prec dengan
-     * ver=70504 dan UA okhttp (sama seperti request lain di sini).
-     * Terverifikasi dari VM 2026-12-24 endpoint ini menjawab
-     * HTTP 400 {"auth":"NG","reason":1,"prec_list":[]} dari jaringan VM;
-     * dalam keadaan gagal seperti itu fungsi mengembalikan null dan
-     * popup TIDAK ditampilkan (tidak ada angka palsu). Bila respons
-     * sah, nilai diambil dari entri pertama prec_list yang punya angka
-     * presipitasi, label dari field text/label/rank teks apa adanya.
+     * Jalur utama endpoint radar_prec (aplapi.weathernews.jp/lba/wxdata/
+     * radar_prec, ver=70504, UA okhttp seperti request lain di sini);
+     * terverifikasi dari VM 2026-12-24 endpoint itu menjawab auth NG,
+     * jadi bila radar_prec gagal/auth NG dipakai fallback observasi
+     * pinpoint global (field observation.precipitation, mm). Kategori
+     * fallback diturunkan dari nilai mm: di bawah 1 mm Gerimis, 1 mm ke
+     * atas Hujan, 0 mm tanpa label kategori. Bila keduanya gagal fungsi
+     * mengembalikan null dan popup TIDAK ditampilkan (tidak ada angka
+     * palsu).
      */
     suspend fun loadPrecipPoint(lat: Double, lon: Double): PrecipPoint? =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val url = "https://aplapi.weathernews.jp/lba/wxdata/radar_prec/" +
-                    "?ver=70504&lat=$lat&lon=$lon"
-                val root = JSONObject(getText(url))
-                if (root.optString("auth").equals("NG", ignoreCase = true)) {
-                    return@runCatching null
-                }
-                val list = root.optJSONArray("prec_list") ?: return@runCatching null
-                val valueKeys = listOf(
-                    "prec", "value", "precipitation", "amount", "mm", "rain", "intensity",
-                )
-                val labelKeys = listOf("text", "label", "name", "rank_text", "rank")
-                for (i in 0 until list.length()) {
-                    val item = list.optJSONObject(i) ?: continue
-                    var mm: Double? = null
-                    for (key in valueKeys) {
-                        if (!item.has(key) || item.isNull(key)) continue
-                        val raw = item.opt(key)
-                        mm = when (raw) {
-                            is Number -> raw.toDouble()
-                            is String -> raw.replace(',', '.').toDoubleOrNull()
-                            else -> null
-                        }
-                        if (mm != null) break
-                    }
-                    val value = mm ?: continue
-                    if (value.isNaN() || value < 0.0) continue
-                    var label: String? = null
-                    for (key in labelKeys) {
-                        val raw = item.opt(key) as? String ?: continue
-                        val text = raw.trim()
-                        // Label murni angka (kode/rank numerik) tidak
-                        // diterjemahkan sendiri; tampilkan angka mm saja.
-                        if (text.isNotEmpty() && text.toDoubleOrNull() == null) {
-                            label = text
-                            break
-                        }
-                    }
-                    return@runCatching PrecipPoint(mm = value, label = label)
-                }
-                null
-            }.getOrElse { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                null
+            loadRadarPrecipPoint(lat, lon) ?: loadPinpointPrecipPoint(lat, lon)
+        }
+
+    /** radar_prec apa adanya; null bila gagal, auth NG, atau tanpa angka. */
+    private fun loadRadarPrecipPoint(lat: Double, lon: Double): PrecipPoint? =
+        runCatching {
+            val url = "https://aplapi.weathernews.jp/lba/wxdata/radar_prec/" +
+                "?ver=70504&lat=$lat&lon=$lon"
+            val root = JSONObject(getText(url))
+            if (root.optString("auth").equals("NG", ignoreCase = true)) {
+                return@runCatching null
             }
+            val list = root.optJSONArray("prec_list") ?: return@runCatching null
+            val valueKeys = listOf(
+                "prec", "value", "precipitation", "amount", "mm", "rain", "intensity",
+            )
+            val labelKeys = listOf("text", "label", "name", "rank_text", "rank")
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                var mm: Double? = null
+                for (key in valueKeys) {
+                    if (!item.has(key) || item.isNull(key)) continue
+                    val raw = item.opt(key)
+                    mm = when (raw) {
+                        is Number -> raw.toDouble()
+                        is String -> raw.replace(',', '.').toDoubleOrNull()
+                        else -> null
+                    }
+                    if (mm != null) break
+                }
+                val value = mm ?: continue
+                if (value.isNaN() || value < 0.0) continue
+                var label: String? = null
+                for (key in labelKeys) {
+                    val raw = item.opt(key) as? String ?: continue
+                    val text = raw.trim()
+                    // Label murni angka (kode/rank numerik) tidak
+                    // diterjemahkan sendiri; tampilkan angka mm saja.
+                    if (text.isNotEmpty() && text.toDoubleOrNull() == null) {
+                        label = text
+                        break
+                    }
+                }
+                return@runCatching PrecipPoint(mm = value, label = label)
+            }
+            null
+        }.getOrElse { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+
+    /**
+     * Fallback pinpoint global: observation.precipitation (mm) untuk
+     * label popup. Nilai -999/tidak ada = null (popup tidak tampil).
+     */
+    private fun loadPinpointPrecipPoint(lat: Double, lon: Double): PrecipPoint? =
+        runCatching {
+            val url = "https://aplapi.weathernews.jp/lbd/global/pinpoint/v1/" +
+                "?os=android&version=70504&lat=$lat&lon=$lon"
+            val obs = JSONObject(getText(url)).optJSONObject("observation")
+                ?: return@runCatching null
+            val mm = clean(obs.optDouble("precipitation", Double.NaN))
+                ?: return@runCatching null
+            if (mm < 0.0) return@runCatching null
+            val label = when {
+                mm <= 0.0 -> null
+                mm < 1.0 -> "Gerimis"
+                else -> "Hujan"
+            }
+            PrecipPoint(mm = mm, label = label)
+        }.getOrElse { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
         }
 
     // Nilai -999 pada pinpoint berarti data tidak ada.

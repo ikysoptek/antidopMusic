@@ -209,6 +209,17 @@ class TileStore(context: Context) {
 
     fun isKnown(url: String): Boolean = synchronized(mem) { mem.containsKey(url) }
 
+    /**
+     * Buang tile [urls] dari cache memori DAN disk agar muat berikutnya
+     * benar-benar mengambil ulang dari jaringan (tombol refresh).
+     */
+    fun invalidate(urls: Collection<String>) {
+        if (urls.isEmpty()) return
+        synchronized(mem) { urls.forEach { mem.remove(it) } }
+        urls.forEach { url -> runCatching { diskFile(url).delete() } }
+        version.intValue++
+    }
+
     private fun diskFile(url: String): File {
         val digest = MessageDigest.getInstance("SHA-1").digest(url.toByteArray())
         val name = digest.joinToString("") { "%02x".format(it) }
@@ -508,6 +519,13 @@ class ThunderStore {
 
     fun isKnown(url: String): Boolean = synchronized(mem) { mem.containsKey(url) }
 
+    /** Buang tile [urls] dari cache memori agar dimuat ulang (refresh). */
+    fun invalidate(urls: Collection<String>) {
+        if (urls.isEmpty()) return
+        synchronized(mem) { urls.forEach { mem.remove(it) } }
+        version.intValue++
+    }
+
     private fun put(url: String, points: List<ThunderPoint>) {
         synchronized(mem) { mem[url] = points }
         version.intValue++
@@ -741,6 +759,13 @@ class WarningStore {
     fun peek(url: String): List<WarningPolygon>? = synchronized(mem) { mem[url] }
 
     fun isKnown(url: String): Boolean = synchronized(mem) { mem.containsKey(url) }
+
+    /** Buang tile [urls] dari cache memori agar dimuat ulang (refresh). */
+    fun invalidate(urls: Collection<String>) {
+        if (urls.isEmpty()) return
+        synchronized(mem) { urls.forEach { mem.remove(it) } }
+        version.intValue++
+    }
 
     private fun put(url: String, polygons: List<WarningPolygon>) {
         synchronized(mem) { mem[url] = polygons }

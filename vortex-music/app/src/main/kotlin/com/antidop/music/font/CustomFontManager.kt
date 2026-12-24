@@ -21,6 +21,7 @@ import com.antidop.music.constants.LyricsFontIdKey
 import com.antidop.music.constants.LyricsFontKey
 import com.antidop.music.constants.SelectedFontKey
 import com.antidop.music.constants.UiFontIdKey
+import com.antidop.music.constants.UiFontOutfitMigrationDoneKey
 import com.antidop.music.ui.theme.Manrope
 import com.antidop.music.ui.theme.Outfit
 import com.antidop.music.ui.theme.SpaceGrotesk
@@ -138,14 +139,27 @@ object CustomFontManager {
         }
         val appContext = context.applicationContext
         scope.launch {
+            migrateLegacyOutfitUiFont(appContext)
             reloadInstalledFonts(appContext)
             combine(
                 appContext.dataStore.data,
                 _downloadedFontsFlow,
             ) { prefs, installed ->
-                val uiId = prefs[UiFontIdKey]?.takeIf { it.isNotBlank() }
+                val rawUiId = prefs[UiFontIdKey]?.takeIf { it.isNotBlank() }
                     ?: prefs[SelectedFontKey]?.takeIf { it.isNotBlank() }
                     ?: BuiltInFontOption.DEFAULT.prefValue
+                // Sebelum migrasi tercatat selesai, "OUTFIT" warisan era
+                // build #61 tidak dipakai sebagai font UI global (Outfit
+                // hanya scope Pengaturan/Profil/AI). Sesudah flag migrasi
+                // true, pilihan Outfit manual pengguna dihormati apa adanya.
+                val uiId = if (
+                    prefs[UiFontOutfitMigrationDoneKey] != true &&
+                    rawUiId.equals(BuiltInFontOption.OUTFIT.prefValue, ignoreCase = true)
+                ) {
+                    BuiltInFontOption.DEFAULT.prefValue
+                } else {
+                    rawUiId
+                }
 
                 val displayId = prefs[DisplayFontIdKey]?.takeIf { it.isNotBlank() }
                     ?: uiId
@@ -182,6 +196,36 @@ object CustomFontManager {
         val exporterId: String,
         val installed: List<DownloadedFontMetadata>,
     )
+
+    /**
+     * Migrasi sekali jalan: preferensi font UI "OUTFIT" yang tersimpan
+     * dari era build #61 (saat Outfit sempat jadi font global) direset ke
+     * DEFAULT pada UiFontIdKey dan SelectedFontKey. Flag persisten
+     * UiFontOutfitMigrationDoneKey ditulis dalam edit yang sama, jadi
+     * pilihan Outfit manual sesudah migrasi tidak ikut ter-reset.
+     * Role lain (display/lirik/exporter) tidak disentuh.
+     */
+    private suspend fun migrateLegacyOutfitUiFont(context: Context) {
+        runCatching {
+            context.dataStore.edit { prefs ->
+                if (prefs[UiFontOutfitMigrationDoneKey] != true) {
+                    if (prefs[UiFontIdKey].equals(
+                            BuiltInFontOption.OUTFIT.prefValue, ignoreCase = true,
+                        )
+                    ) {
+                        prefs[UiFontIdKey] = BuiltInFontOption.DEFAULT.prefValue
+                    }
+                    if (prefs[SelectedFontKey].equals(
+                            BuiltInFontOption.OUTFIT.prefValue, ignoreCase = true,
+                        )
+                    ) {
+                        prefs[SelectedFontKey] = BuiltInFontOption.DEFAULT.prefValue
+                    }
+                    prefs[UiFontOutfitMigrationDoneKey] = true
+                }
+            }
+        }
+    }
 
     suspend fun reloadInstalledFonts(context: Context): List<DownloadedFontMetadata> = withContext(Dispatchers.IO) {
         val root = fontsRootDir(context)

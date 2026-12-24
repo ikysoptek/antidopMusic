@@ -609,7 +609,10 @@ fun ProfileBorderPickerPage(
                     text = if (equipped == null || equipped.id == ProfileBorders.NONE_ID) {
                         AppLocaleManager.localized("No border equipped", "Belum pakai border")
                     } else {
-                        equipped.name
+                        AppLocaleManager.localized(
+                            "Equipped: ${equipped.name}",
+                            "Terpasang: ${equipped.name}",
+                        )
                     },
                     color = textSub, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -688,7 +691,9 @@ fun ProfileBorderPickerPage(
                         // Tinggi area 0,8x lebar seperti referensi; luapan
                         // vertikal artwork tidak ter-clip kartu.
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val previewSize = if (maxWidth < 168.dp) maxWidth else 168.dp
+                            // Tanpa cap 168dp: artwork selebar isi kartu,
+                            // termasuk di layar lebar.
+                            val previewSize = maxWidth
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 ProfileBorderPreview(
                                     def = def, size = previewSize,

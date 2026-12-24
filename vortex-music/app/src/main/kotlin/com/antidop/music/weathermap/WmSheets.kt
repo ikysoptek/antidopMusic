@@ -464,8 +464,11 @@ internal fun TyphoonSheet(
 }
 
 /**
- * Thumbnail peta mini statis di lokasi topan: 4 tile basemap z5 yang
- * digeser agar titik topan tepat di tengah, ditint sage/teal sama
+ * Thumbnail peta mini statis di lokasi topan: 4 tile basemap z5 pada
+ * kuadran yang benar mengelilingi titik (tetangga kiri/atas bila titik
+ * di separuh kiri/atas tile-nya, kanan/bawah bila sebaliknya) agar
+ * jendela selebar satu tile yang berpusat di titik selalu utuh terisi,
+ * ditint sage/teal sama
  * seperti peta utama, dengan cincin penanda warna kategori topan.
  * Tile gagal dimuat = latar teal + cincin saja (tidak mengarang peta).
  */
@@ -483,10 +486,16 @@ private fun TyphoonThumb(storm: TyphoonPoint, modifier: Modifier = Modifier) {
     LaunchedEffect(storm.lat, storm.lon) {
         val loaded = withContext(Dispatchers.IO) {
             val out = HashMap<Pair<Int, Int>, ImageBitmap>()
-            for (dy in 0..1) {
-                for (dx in 0..1) {
+            // Jendela thumbnail selebar 1 tile berpusat di titik: tile
+            // tetangga yang dibutuhkan bergantung posisi fraksional titik
+            // di dalam tile-nya, bukan selalu kanan/bawah (dx/dy 0..1).
+            val dxRange = if (fracTileX - x0 < 0.5) -1..0 else 0..1
+            val dyRange = if (fracTileY - y0 < 0.5) -1..0 else 0..1
+            for (dy in dyRange) {
+                for (dx in dxRange) {
+                    if (y0 + dy !in 0 until (1 shl zoom)) continue
                     val tx = ((x0 + dx) % (1 shl zoom) + (1 shl zoom)) % (1 shl zoom)
-                    val ty = (y0 + dy).coerceIn(0, (1 shl zoom) - 1)
+                    val ty = y0 + dy
                     runCatching {
                         val req = Request.Builder()
                             .url(Basemap.tileUrl(zoom, tx, ty))

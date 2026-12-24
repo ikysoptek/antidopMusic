@@ -26,6 +26,9 @@ val SyncHomeLauncherIconKey = booleanPreferencesKey("syncHomeLauncherIcon")
 val ActiveLauncherIconAliasKey = stringPreferencesKey("activeLauncherIconAlias")
 val SelectedFontKey = stringPreferencesKey("selectedFont")
 val UiFontIdKey = stringPreferencesKey("uiFontId")
+// Flag migrasi sekali: font UI "OUTFIT" warisan era build #61 direset
+// ke DEFAULT; sesudah flag ini true, pilihan Outfit manual dihormati.
+val UiFontOutfitMigrationDoneKey = booleanPreferencesKey("uiFontOutfitMigrationDone")
 val DisplayFontIdKey = stringPreferencesKey("displayFontId")
 val LyricsFontIdKey = stringPreferencesKey("lyricsFontId")
 val ExporterFontIdKey = stringPreferencesKey("exporterFontId")

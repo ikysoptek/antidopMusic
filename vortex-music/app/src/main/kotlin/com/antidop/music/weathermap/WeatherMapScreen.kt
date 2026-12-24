@@ -159,6 +159,9 @@ fun WeatherMapScreen(onBack: () -> Unit) {
     var showLegend by remember { mutableStateOf(true) }
     var particlesOn by remember { mutableStateOf(true) }
 
+    // Naik saat tombol refresh ditekan: memicu ulang efek muat tile
+    // sesudah cache tile layer aktif dibersihkan.
+    var tileRefreshTick by remember { mutableIntStateOf(0) }
     var flyJob by remember { mutableStateOf<Job?>(null) }
     var flyGen by remember { mutableIntStateOf(0) }
 
@@ -484,7 +487,7 @@ fun WeatherMapScreen(onBack: () -> Unit) {
         }
         urls.distinct()
     }
-    LaunchedEffect(neededUrls) {
+    LaunchedEffect(neededUrls, tileRefreshTick) {
         delay(80)
         val missing = neededUrls.filter { !tileStore.isKnown(it) }
         if (missing.isEmpty()) return@LaunchedEffect
@@ -503,7 +506,7 @@ fun WeatherMapScreen(onBack: () -> Unit) {
             emptyList()
         }
     }
-    LaunchedEffect(thunderUrls) {
+    LaunchedEffect(thunderUrls, tileRefreshTick) {
         delay(60)
         val missing = thunderUrls.filter { !thunderStore.isKnown(it) }
         if (missing.isEmpty()) return@LaunchedEffect
@@ -522,7 +525,7 @@ fun WeatherMapScreen(onBack: () -> Unit) {
             emptyList()
         }
     }
-    LaunchedEffect(warningUrls) {
+    LaunchedEffect(warningUrls, tileRefreshTick) {
         delay(60)
         val missing = warningUrls.filter { !warningStore.isKnown(it) }
         if (missing.isEmpty()) return@LaunchedEffect
@@ -937,6 +940,13 @@ fun WeatherMapScreen(onBack: () -> Unit) {
                 description = "Muat ulang layer",
                 loading = activeLoading,
                 onClick = {
+                    // Paksa muat ulang tile: bersihkan cache tile yang
+                    // sedang dibutuhkan layer aktif (memori + disk untuk
+                    // tile bitmap) lalu picu ulang efek pemuatnya.
+                    tileStore.invalidate(neededUrls)
+                    thunderStore.invalidate(thunderUrls)
+                    warningStore.invalidate(warningUrls)
+                    tileRefreshTick++
                     if (isGridLayer) {
                         gridJob?.cancel()
                         gridJob = scope.launch { fetchGrid() }

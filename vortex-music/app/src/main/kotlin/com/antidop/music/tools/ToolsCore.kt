@@ -27,7 +27,7 @@ object ToolsConfig {
 
     // --- API cuki ---
     const val API_BASE = "https://api.cuki.biz.id"
-    const val API_KEY = "cukimwah-mtycoa9"
+    val API_KEY = com.antidop.music.BuildConfig.CUKI_API_KEY
 
     // --- Developer: bebas semua batasan waktu/limit di Tools ---
     const val DEV_EMAIL = "ikyvortex12@gmail.com"

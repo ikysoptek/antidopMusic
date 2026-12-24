@@ -1627,6 +1627,9 @@ fun GlassCardHost() {
         GlassCardMode.motion = prefs.getBoolean("motion", true)
         GlassCardMode.depth = prefs.getBoolean("depth", true)
         GlassCardMode.coverLyricMode = prefs.getInt("cover_lyric_mode", 0)
+        // Pilihan landscape terakhir (Klasik vs Kartu Kaca) dipulihkan
+        // dari prefs yang sama; default Kartu Kaca seperti sebelumnya.
+        GlassCardMode.glassy = prefs.getBoolean("landscape_glassy", true)
         // "plain_bg" lama sengaja tidak dibaca: latar default sampul pra-blur.
     }
 
@@ -1724,6 +1727,13 @@ fun GlassCardHost() {
         }
     }
 
+    // Sheet dibuka lagi = pulihkan pilihan landscape terakhir tersimpan.
+    LaunchedEffect(GlassCardMode.choosing) {
+        if (GlassCardMode.choosing) {
+            GlassCardMode.glassy = prefs.getBoolean("landscape_glassy", GlassCardMode.glassy)
+        }
+    }
+
     // Pemutar landscape dulu, sheet sesudahnya: sheet harus tetap di atas
     // pemutar supaya pilihan Kartu Kaca/Foto sendiri bisa diatur sambil
     // melihat hasilnya, persis referensi.
@@ -1767,6 +1777,9 @@ fun GlassCardHost() {
             onCoverLyricMode = { mode ->
                 GlassCardMode.coverLyricMode = mode
                 prefs.edit().putInt("cover_lyric_mode", mode).apply()
+            },
+            onLandscapeStyle = { glassy ->
+                prefs.edit().putBoolean("landscape_glassy", glassy).apply()
             },
             onDismiss = { GlassCardMode.choosing = false },
         )
@@ -1837,6 +1850,7 @@ private fun PlayerLayoutSheet(
     onSkipDepth: () -> Unit,
     onMotionChange: (Boolean) -> Unit,
     onCoverLyricMode: (Int) -> Unit,
+    onLandscapeStyle: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val current = when {
@@ -1950,10 +1964,12 @@ private fun PlayerLayoutSheet(
                                             }
                                             1 -> {
                                                 GlassCardMode.glassy = false
+                                                onLandscapeStyle(false)
                                                 GlassCardMode.open = true
                                             }
                                             else -> {
                                                 GlassCardMode.glassy = true
+                                                onLandscapeStyle(true)
                                                 GlassCardMode.open = true
                                             }
                                         }

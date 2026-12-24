@@ -149,7 +149,7 @@ fun AmbientModeOverlay(
         }
     }
 
-    val timeStr = remember(nowMs / 1000L / 20L) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
+    val timeStr = remember(nowMs / 60_000L) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
     val dateStr = remember(nowMs / 60_000L) { SimpleDateFormat("EEEE, d MMM", Locale("id", "ID")).format(Date(nowMs)) }
 
     val lines: List<LiveLine> = if (lyricsState.mediaId == songId) lyricsState.lines else emptyList()
@@ -499,7 +499,7 @@ private fun AmbientLyricLine(
                     val textLen = line.text.trim().length.coerceAtLeast(1)
                     val fitSize = listOf(18f, 17f, 16f, 15f, 14f, 13f)
                         .firstOrNull { size ->
-                            val charsPerLine = (availWidthDp / (size * 0.50f)).coerceAtLeast(8f)
+                            val charsPerLine = (availWidthDp / (size * 0.56f)).coerceAtLeast(8f)
                             textLen <= charsPerLine * 2f
                         }
                     val fontSize = fitSize ?: 16f
