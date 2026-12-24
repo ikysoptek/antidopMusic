@@ -156,7 +156,8 @@ import com.antidop.music.streak.SummaryPeriodFilter
 import com.antidop.music.streak.TopSongStatItem
 import com.antidop.music.ui.component.DynamicIslandSettingsDialog
 import com.antidop.music.ui.component.ProfileBorderDecoration
-import com.antidop.music.ui.component.ProfileBorderPickerSection
+import com.antidop.music.ui.component.ProfileBorderPickerPage
+import com.antidop.music.ui.component.ProfileBorderPreview
 import com.antidop.music.ui.component.ProfileBorderStore
 import com.antidop.music.ui.component.ProfileBorders
 import com.antidop.music.ui.component.profileBorderOverflowSize
@@ -737,10 +738,13 @@ fun ProfileScreen(
                 val headerTextSecondary = if (hasCustomBanner) Color(0xFFD0D5E0) else palette.textSecondary
                 val headerTextMuted = if (hasCustomBanner) Color(0xFFA0A6B4) else palette.textMuted
 
+                // Tanpa clip pada container: kanvas border 2,4x avatar harus
+                // bisa meluap keluar footprint tanpa terpotong. Lapisan
+                // banner/overlay di bawah meng-clip dirinya sendiri ke
+                // sudut membulat; clip lingkaran hanya pada foto profil.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(palette.headerTop, palette.headerBottom)
@@ -773,6 +777,7 @@ fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
+                                .clip(RoundedCornerShape(22.dp))
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
@@ -789,6 +794,7 @@ fun ProfileScreen(
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
+                                    .clip(RoundedCornerShape(22.dp))
                                     .background(
                                         Brush.horizontalGradient(
                                             colors = listOf(
@@ -802,7 +808,7 @@ fun ProfileScreen(
                         }
                         // Default decorative vinyl grooves inside the banner when no banner is uploaded yet
                         val grooveColor = if (palette.isDark) Color.White else Color(0xFF15181F)
-                        Canvas(modifier = Modifier.matchParentSize()) {
+                        Canvas(modifier = Modifier.matchParentSize().clip(RoundedCornerShape(22.dp))) {
                             val w = size.width
                             val h = size.height
                             val vinylCenter = Offset(w * 0.92f, h * 0.50f)
@@ -882,30 +888,37 @@ fun ProfileScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 58.dp, bottom = 30.dp)
+                            .padding(start = 8.dp, end = 16.dp, top = 58.dp, bottom = 32.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Avatar: footprint layout 102dp, foto 82dp di tengah,
-                            // kanvas border 123dp (1,5x foto) meluap keluar footprint
-                            // ala avatar decoration. JANGAN pakai Modifier.size(123.dp)
-                            // langsung di dalam Box ini: Compose meng-coerce ukuran anak
-                            // ke batas parent, kanvas menyusut dan ring jatuh di dalam
-                            // foto. Luapan 10,5dp ke tiap sisi aman: padding kartu
-                            // 16dp di kiri, spacer 12dp ke nama di kanan, padding
-                            // atas 58dp / bawah 30dp — ornamen tidak kena clip kartu.
+                            // Avatar BORDER v2: footprint layout 132dp, foto 72dp
+                            // di tengah, kanvas artwork sebesar overflow tema
+                            // terpasang x foto (sayap 2,65x = 191dp) meluap keluar
+                            // footprint ala avatar decoration — proporsi avatar
+                            // vs efek sama seperti kartu picker. JANGAN pakai
+                            // Modifier.size(kanvas) langsung di dalam Box ini:
+                            // Compose meng-coerce ukuran anak ke batas parent,
+                            // kanvas menyusut dan ring jatuh di dalam foto.
+                            // Pusat avatar 90dp dari tepi layar (16 padding
+                            // halaman + 8 start + 66) sehingga ujung sayap
+                            // sekitar 2,3R = 83dp tetap di dalam layar; ujung
+                            // kanan meluap di BELAKANG kolom nama (nama digambar
+                            // sesudahnya, tidak tertutup), padding atas 58dp +
+                            // footprint memberi ruang halo, container header
+                            // tidak meng-clip banner/kartu.
                             Box(
                                 modifier = Modifier
-                                    .size(102.dp)
+                                    .size(132.dp)
                                     .clickable { showEditProfileDialog = true }
                                     .testTag("profile_avatar_box"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(82.dp)
+                                        .size(72.dp)
                                         .clip(CircleShape)
                                         .background(if (hasCustomBanner || palette.isDark) Color(0xFF14161C) else palette.surfaceRaised),
                                     contentAlignment = Alignment.Center
@@ -921,7 +934,7 @@ fun ProfileScreen(
                                         // Empty Profile Placeholder (no pre-filled anime image)
                                         EmptyAvatarSilhouetteIcon(
                                             tint = headerTextPrimary.copy(alpha = 0.65f),
-                                            modifier = Modifier.size(46.dp)
+                                            modifier = Modifier.size(40.dp)
                                         )
                                     }
                                 }
@@ -930,7 +943,7 @@ fun ProfileScreen(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .size(82.dp)
+                                        .size(72.dp)
                                         .border(
                                             width = 1.dp,
                                             color = headerTextPrimary.copy(alpha = 0.20f),
@@ -938,21 +951,29 @@ fun ProfileScreen(
                                         )
                                 )
 
-                                // Border profil animasi: ring + ornamen DI LUAR foto,
-                                // kanvas 123dp meluap dari footprint 102dp tanpa ter-clip
+                                // Border profil animasi artwork v2: ring memeluk
+                                // foto, sayap/api membentang jauh keluar di
+                                // belakang foto; kanvas overflow-tema x 72dp
+                                // meluap dari footprint 132dp tanpa ter-clip
+                                // container mana pun.
+                                // Urutan gambar: foto -> hairline -> border -> pensil.
                                 ProfileBorderDecoration(
                                     borderId = effectiveBorder.id,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .profileBorderOverflowSize(canvasSize = 123.dp, footprintSize = 102.dp)
+                                        .profileBorderOverflowSize(
+                                            canvasSize = 72.dp * effectiveBorder.artworkOverflow,
+                                            footprintSize = 132.dp,
+                                        )
                                         .testTag("profile_border_decoration"),
+                                    overflow = effectiveBorder.artworkOverflow,
                                 )
 
                                 // Pencil Edit Button at bottom-right of avatar
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(end = 8.dp, bottom = 8.dp)
+                                            .align(Alignment.BottomEnd)
+                                        .padding(end = 26.dp, bottom = 26.dp)
                                         .size(28.dp)
                                         .clip(CircleShape)
                                         .background(if (hasCustomBanner || palette.isDark) Color(0xFF1A1C22) else Color.White, CircleShape)
@@ -970,7 +991,7 @@ fun ProfileScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
 
                             Column(
                                 modifier = Modifier
@@ -1030,7 +1051,9 @@ fun ProfileScreen(
                         }
 
                         // Connected Account Badges (YouTube Music & Spotify)
-                        Spacer(modifier = Modifier.height(12.dp))
+                        // Spacer lebih tinggi: memberi ruang ujung bawah ornamen
+                        // border (api/sulur) agar tidak tertutup baris badge.
+                        Spacer(modifier = Modifier.height(20.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2980,8 +3003,11 @@ private fun EditLocalProfileDialog(
     var avatarUri by rememberSaveable { mutableStateOf(currentAvatarUri) }
     var bannerUri by rememberSaveable { mutableStateOf(currentBannerUri) }
     var bannerIsVideo by rememberSaveable { mutableStateOf(currentBannerIsVideo) }
-    // Tab dialog: 0 = Profil & Banner, 1 = Border (pilihan border tinggal di sini)
+    // Tab dialog: 0 = Profil & Banner, 1 = Border. Tab Border membuka
+    // halaman penuh Border Avatar (dialog full-screen), bukan panel sempit
+    // di dalam dialog ini; ringkasan border terpasang tampil di tab Border.
     var editTab by rememberSaveable { mutableIntStateOf(0) }
+    var showBorderPage by rememberSaveable { mutableStateOf(false) }
     val effectivePreviewAvatar = avatarUri.ifBlank { accountAvatarUri }
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
@@ -3038,7 +3064,7 @@ private fun EditLocalProfileDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -3060,13 +3086,15 @@ private fun EditLocalProfileDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Live Banner + Avatar Preview Box
+                // Live Banner + Avatar Preview Box. Tanpa clip pada container
+                // agar kanvas border 2,4x avatar tidak terpotong; lapisan
+                // banner/overlay meng-clip dirinya ke sudut membulat, dan
+                // clip lingkaran hanya pada foto profil.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(128.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.dialogCardBg)
+                        .height(184.dp)
+                        .background(palette.dialogCardBg, RoundedCornerShape(18.dp))
                         .border(1.dp, palette.borderStrong, RoundedCornerShape(18.dp)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -3074,27 +3102,27 @@ private fun EditLocalProfileDialog(
                         if (bannerIsVideo) {
                             LoopingVideoBanner(
                                 videoUriString = bannerUri,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
                             )
                         } else {
                             AsyncImage(
                                 model = bannerUri,
                                 contentDescription = "Preview Banner",
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.45f))
+                                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                         )
                     }
 
                     // Avatar inside Banner Preview, lengkap dengan border terpasang
                     Box(
                         modifier = Modifier
-                            .size(104.dp)
+                            .size(140.dp)
                             .clickable {
                                 avatarPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -3104,7 +3132,7 @@ private fun EditLocalProfileDialog(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(76.dp)
+                                .size(66.dp)
                                 .clip(CircleShape)
                                 .background(palette.surfaceRaised)
                                 .border(
@@ -3125,17 +3153,18 @@ private fun EditLocalProfileDialog(
                             } else {
                                 EmptyAvatarSilhouetteIcon(
                                     tint = palette.textSecondary.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(38.dp)
+                                    modifier = Modifier.size(34.dp)
                                 )
                             }
                         }
-                        // Hairline tepi foto + border di luar foto: kanvas 114dp
-                        // (1,5x foto 76dp) meluap 5dp dari footprint 104dp; kotak
-                        // pratinjau setinggi 128dp memberi margin 7dp atas/bawah
-                        // sehingga ornamen tidak kena clip sudut pratinjau.
+                        // Hairline tepi foto + border artwork mengelilingi
+                        // foto: kanvas overflow-tema x foto 66dp (sayap
+                        // 2,65x = 175dp) meluap dari footprint 140dp; kotak
+                        // pratinjau setinggi 184dp menampung sayap/halo/api
+                        // tanpa clip. Urutan: foto -> hairline -> border.
                         Box(
                             modifier = Modifier
-                                .size(76.dp)
+                                .size(66.dp)
                                 .border(
                                     1.dp,
                                     if (bannerUri.isNotBlank()) Color.White.copy(alpha = 0.35f)
@@ -3143,11 +3172,15 @@ private fun EditLocalProfileDialog(
                                     CircleShape
                                 )
                         )
+                        val previewBorderOverflow =
+                            ProfileBorders.byId(borderSelectedId)?.artworkOverflow ?: 2.45f
                         ProfileBorderDecoration(
                             borderId = borderSelectedId,
                             modifier = Modifier.profileBorderOverflowSize(
-                                canvasSize = 114.dp, footprintSize = 104.dp
-                            )
+                                canvasSize = 66.dp * previewBorderOverflow,
+                                footprintSize = 140.dp
+                            ),
+                            overflow = previewBorderOverflow
                         )
                     }
                 }
@@ -3175,7 +3208,10 @@ private fun EditLocalProfileDialog(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (tabSelected) palette.primaryButtonBg else Color.Transparent)
-                                .clickable { editTab = index }
+                                .clickable {
+                                    editTab = index
+                                    if (index == 1) showBorderPage = true
+                                }
                                 .padding(vertical = 8.dp)
                                 .testTag(if (index == 0) "edit_profile_tab_profile" else "edit_profile_tab_border"),
                             contentAlignment = Alignment.Center
@@ -3194,15 +3230,55 @@ private fun EditLocalProfileDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (editTab == 1) {
-                    // Pilihan border profil (langsung terpasang & tersimpan saat dipilih)
-                    ProfileBorderPickerSection(
-                        selectedId = borderSelectedId,
-                        level = borderLevel,
-                        streakDays = borderStreakDays,
-                        isDeveloper = isDeveloperAccount,
-                        avatarUri = effectivePreviewAvatar,
-                        onSelect = onBorderSelect
-                    )
+                    // Ringkasan border terpasang; katalog lengkapnya ada di
+                    // halaman penuh Border Avatar (tab ini langsung membukanya,
+                    // tombol di bawah untuk membuka lagi setelah kembali).
+                    val equippedBorder = ProfileBorders.byId(borderSelectedId)
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (equippedBorder != null) {
+                            ProfileBorderPreview(
+                                def = equippedBorder,
+                                size = 150.dp,
+                                height = 120.dp,
+                                avatarUri = effectivePreviewAvatar
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = equippedBorder.name,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = palette.textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = equippedBorder.tagline,
+                                fontSize = 11.5.sp,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+                        Button(
+                            onClick = { showBorderPage = true },
+                            modifier = Modifier.fillMaxWidth().testTag("open_border_picker_page"),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF6D5DF6),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Text(
+                                text = com.antidop.music.utils.AppLocaleManager.localized(
+                                    "Open Border Avatar", "Buka Border Avatar"
+                                ),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
                 } else {
                 // Avatar & Banner Picker Buttons
                 Row(
@@ -3394,6 +3470,31 @@ private fun EditLocalProfileDialog(
                     }
                 }
             }
+        }
+    }
+
+    // Halaman penuh Border Avatar: dialog full-screen di atas dialog edit
+    // (menutup miniplayer/nav bawah), font mengikuti scope Profil yang sama.
+    // Kembali (tombol panah / tombol back sistem) menutup halaman ini saja
+    // dan kembali ke Edit Profil & Banner; pilihan langsung tersimpan lewat
+    // onBorderSelect yang sama seperti sebelumnya.
+    if (showBorderPage) {
+        Dialog(
+            onDismissRequest = { showBorderPage = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            ProfileBorderPickerPage(
+                selectedId = borderSelectedId,
+                level = borderLevel,
+                streakDays = borderStreakDays,
+                isDeveloper = isDeveloperAccount,
+                avatarUri = effectivePreviewAvatar,
+                onSelect = onBorderSelect,
+                onBack = { showBorderPage = false }
+            )
         }
     }
 }

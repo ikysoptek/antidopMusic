@@ -3,7 +3,6 @@ package com.antidop.music.ui.player
 import android.content.Context
 import android.media.AudioManager
 import android.widget.Toast
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -454,21 +453,11 @@ fun KaraokeLyricText(
     }
 }
 
-/**
- * Lirik di bawah sampul portrait (sheet "Kata di sampul"):
- *  - [karaokeMode] false ("Baris sekarang"): hanya baris aktif, utuh dan
- *    terang, berganti halus saat baris berubah.
- *  - [karaokeMode] true ("Kata karaoke"): baris aktif dengan sorotan
- *    per kata berjalan real-time.
- * Sinkron tanpa lead, sama dengan permukaan lain.
- */
+/** Satu baris lirik aktif yang berjalan real-time dengan sorotan per kata. */
 @Composable
 fun PlayerActiveLyricLine(
     positionProvider: () -> Long,
     modifier: Modifier = Modifier,
-    karaokeMode: Boolean = true,
-    color: Color = Color.White,
-    fontSize: TextUnit = 15.sp,
 ) {
     val pc = LocalPlayerConnection.current ?: return
     val lyricsEntity by pc.currentLyrics.collectAsState(initial = null)
@@ -497,32 +486,6 @@ fun PlayerActiveLyricLine(
     val idx = LyricsUtils.findCurrentLineIndex(lines, pos + KARAOKE_LEAD_MS)
     if (idx < 0) return
     val line = lines[idx]
-    if (!karaokeMode) {
-        androidx.compose.animation.AnimatedContent(
-            targetState = line,
-            transitionSpec = {
-                androidx.compose.animation.fadeIn(
-                    androidx.compose.animation.core.tween(280)
-                ) togetherWith androidx.compose.animation.fadeOut(
-                    androidx.compose.animation.core.tween(200)
-                )
-            },
-            label = "coverLyricLine",
-            modifier = modifier,
-        ) { current ->
-            Text(
-                text = current.text,
-                color = color,
-                fontSize = fontSize,
-                lineHeight = fontSize * 1.25f,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        return
-    }
     val words = remember(line, idx, lines) {
         karaokeWords(line, lines.getOrNull(idx + 1)?.time)
     }
@@ -530,10 +493,9 @@ fun PlayerActiveLyricLine(
         words = words,
         positionProvider = { positionProvider() + lyricsOffsetMs },
         modifier = modifier,
-        fontSize = fontSize,
-        lineHeight = fontSize * 1.25f,
+        fontSize = 15.sp,
+        lineHeight = 19.sp,
         fontWeight = FontWeight.Bold,
-        color = color,
         dimAlpha = 0.45f,
         maxLines = 2,
         shadow = null,
