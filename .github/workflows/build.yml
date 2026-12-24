@@ -37,28 +37,28 @@ jobs:
           -dname "CN=Android Debug,O=Android,C=US"
         cp ~/.android/debug.keystore ~/.config/.android/debug.keystore
 
-    # 3. Kasih izin eksekusi
-    - name: Ensure Antidop Release Keystore Alias
+    # 3. Keystore release baru dari secret (tidak ada lagi keystore/password di repo)
+    - name: Decode release keystore
+      env:
+        KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       run: |
-        mkdir -p vortex-music/app/keystore
-        # Keystore permanen ada di repo: tanda tangan sama di setiap build, jadi APK baru bisa menimpa yang lama.
-        if [ ! -f vortex-music/app/keystore/release.keystore ]; then
-          keytool -genkeypair -v \
-            -keystore vortex-music/app/keystore/release.keystore -storetype PKCS12 \
-            -storepass "antidop123" -keypass "antidop123" \
-            -alias "antidop" -keyalg RSA -keysize 2048 -validity 36500 \
-            -dname "CN=Antidop Musik, OU=Dev, O=Antidop, L=ID, S=ID, C=ID"
+        if [ -n "$KEYSTORE_BASE64" ]; then
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/antidop-release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/antidop-release.jks" >> "$GITHUB_ENV"
         fi
 
     - name: Grant execute permission for gradlew
       working-directory: vortex-music
       run: chmod +x gradlew
 
-        # 4. Build pakai perintah Release dari README
+    # 4. Build pakai perintah Release dari README
     - name: Build with Gradle (Release)
       working-directory: vortex-music
       env:
         CUKI_API_KEY: ${{ secrets.CUKI_API_KEY }}
+        JEREXD_API_KEY: ${{ secrets.JEREXD_API_KEY }}
+        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       run: ./gradlew assembleFossMobileArm64Release
 
     # 5. Ambil APK asli dari outputs/apk lalu pindahkan sebagai AntidopMusik-Release.apk
