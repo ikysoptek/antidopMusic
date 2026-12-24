@@ -19,6 +19,8 @@ object ExtraToolsPack {
         ToolField(key, label, FieldType.CHOICE, options = options, default = def)
 
     private suspend fun cukiGet(path: String, params: Map<String, String>): JSONObject {
+        if (ToolsConfig.API_KEY.isBlank())
+            throw ToolException("Tool ini butuh API key Cuki yang belum diset di build ini. Isi di Pengaturan AI atau build ulang dengan secret-nya.")
         val q = StringBuilder("apikey=${Net.enc(ToolsConfig.API_KEY)}")
         for ((k, v) in params) {
             if (v.isNotBlank()) q.append("&$k=${Net.enc(v)}")

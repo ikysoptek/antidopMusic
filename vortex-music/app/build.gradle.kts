@@ -61,6 +61,13 @@ android {
         val cukiKey = System.getenv("CUKI_API_KEY") ?: (project.findProperty("cukiApiKey") as? String) ?: ""
         buildConfigField("String", "CUKI_API_KEY", "\"$cukiKey\"")
 
+        // Jerexd apikey untuk 6 tool tambahan (Al-Qur'an, game kuis, Drake Meme)
+        // dari GitHub Secrets (env JEREXD_API_KEY) atau gradle property jerexdApiKey.
+        // Kosong = build tetap jalan; tool terkait menampilkan pesan butuh key.
+        // Nilai key tidak pernah ditulis di repo.
+        val jerexdKey = System.getenv("JEREXD_API_KEY") ?: (project.findProperty("jerexdApiKey") as? String) ?: ""
+        buildConfigField("String", "JEREXD_API_KEY", "\"$jerexdKey\"")
+
         // Discord application ID used for OAuth2 login and Rich Presence
         buildConfigField("Long", "DISCORD_APP_ID", "1450052823617372160L")
     }
@@ -165,6 +172,18 @@ android {
         }
         
         create("release") {
+            // Keystore baru dari GitHub Secrets (workflow decode KEYSTORE_BASE64 ke
+            // KEYSTORE_FILE). Bila env belum ada, fallback keystore lama di repo agar
+            // build tidak pecah sebelum secret+workflow ditempel pengguna.
+            val envStoreFile = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+            val envStorePass = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+            val envKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+            if (envStoreFile != null && envStorePass != null && envKeyAlias != null && file(envStoreFile).exists()) {
+                storeFile = file(envStoreFile)
+                storePassword = envStorePass
+                keyAlias = envKeyAlias
+                keyPassword = envStorePass
+            } else {
             // Keystore permanen di repositori (app/keystore/release.keystore) agar APK baru
             // selalu bisa menimpa instalasi lama tanpa konflik tanda tangan.
             val propPath = localProperties.getProperty("release.storeFile", "")
@@ -208,6 +227,7 @@ android {
                 storePassword = "antidop123"
                 keyAlias = "antidop"
                 keyPassword = "antidop123"
+            }
             }
         }
 

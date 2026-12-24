@@ -28,6 +28,7 @@ object ToolsConfig {
     // --- API cuki ---
     const val API_BASE = "https://api.cuki.biz.id"
     val API_KEY = com.antidop.music.BuildConfig.CUKI_API_KEY
+    val JEREXD_API_KEY = com.antidop.music.BuildConfig.JEREXD_API_KEY
 
     // --- Developer: bebas semua batasan waktu/limit di Tools ---
     const val DEV_EMAIL = "ikyvortex12@gmail.com"
@@ -73,12 +74,13 @@ object Net {
         proxy: String? = null,
     ): HttpResp = withContext(Dispatchers.IO) {
         val reqUrl = if (url.contains("https://api.jerexd.my.id/")) {
+            // Key Jerexd dari BuildConfig (GitHub Secret), tidak pernah ditulis di kode.
+            if (ToolsConfig.JEREXD_API_KEY.isBlank())
+                throw ToolException("Tool ini butuh API key Jerexd yang belum diset di build ini.")
             val part = url.substring(url.indexOf("https://api.jerexd.my.id/"))
-                .replace("&apikey=${ToolsConfig.API_KEY}", "")
-                .replace("?apikey=${ToolsConfig.API_KEY}&", "?")
-                .replace("?apikey=${ToolsConfig.API_KEY}", "")
             val q = part.indexOf('?')
-            if (q >= 0) part.substring(0, q + 1) + part.substring(q + 1).replace("?", "&") else part
+            val normalized = if (q >= 0) part.substring(0, q + 1) + part.substring(q + 1).replace("?", "&") else part
+            normalized + (if (normalized.contains('?')) "&" else "?") + "apikey=" + ToolsConfig.JEREXD_API_KEY
         } else url
         val c = (if (proxy.isNullOrBlank()) URL(reqUrl).openConnection() else {
             val u = java.net.URI(proxy)

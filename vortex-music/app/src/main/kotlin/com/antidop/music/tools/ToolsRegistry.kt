@@ -33,16 +33,23 @@ object ToolsRegistry {
         id: String, title: String, desc: String, group: ToolGroup, path: String, fields: List<ToolField> = emptyList(),
     ) = ToolDef(id, title, desc, group, ToolSource.API, fields) { env, input ->
       try {
-        val q = StringBuilder("apikey=${Net.enc(ToolsConfig.API_KEY)}")
+        // Path URL penuh (Jerexd): key ditambah Net dari BuildConfig, jangan kirim key Cuki ke sana.
+        val external = path.startsWith("http")
+        if (!external && ToolsConfig.API_KEY.isBlank())
+            throw ToolException("Tool ini butuh API key Cuki yang belum diset di build ini. Isi di Pengaturan AI atau build ulang dengan secret-nya.")
+        val params = ArrayList<String>()
+        if (!external) params += "apikey=${ToolsConfig.API_KEY}"
         for (f in fields) {
             val v = when (f.type) {
                 FieldType.IMAGE -> input.url(f.key)
                 else -> input.str(f.key, f.default)
             }
-            if (v.isNotEmpty()) q.append("&${f.key}=${Net.enc(v)}")
+            if (v.isNotEmpty()) params += "${f.key}=${Net.enc(v)}"
         }
-        val url = "${ToolsConfig.API_BASE}/api/$path?$q"
-        val hdr = mapOf("x-api-key" to ToolsConfig.API_KEY, "Accept" to "application/json, image/*")
+        val q = params.joinToString("&")
+        val url = if (external) (if (q.isEmpty()) path else "$path?$q") else "${ToolsConfig.API_BASE}/api/$path?$q"
+        val hdr = if (external) mapOf("Accept" to "application/json, image/*")
+                  else mapOf("x-api-key" to ToolsConfig.API_KEY, "Accept" to "application/json, image/*")
         var r = Net.get(url, hdr)
         var tries = 1
         while (r.code >= 500 && tries < 3) { kotlinx.coroutines.delay(900L * tries); r = Net.get(url, hdr); tries++ }
@@ -293,12 +300,12 @@ object ToolsRegistry {
         api("r_quotesanime", "Quotes Anime", "Kutipan anime acak.", ToolGroup.RANDOM, "random/quotesanime"),
 
                 // ---------------- TAMBAHAN (JEREXD) ----------------
-        api("j_quran", "Al-Qur'an", "Baca & dengarkan surah Al-Qur'an.", ToolGroup.INFO, "https://api.jerexd.my.id/api/islami/quran?apikey=KFxU6rIILHcnsWKE", listOf(num("surah", "Nomor surah (1-114)", "1"))),
-        api("j_asahotak", "Asah Otak", "Tebak-tebakan asah otak.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/asahotak?apikey=KFxU6rIILHcnsWKE"),
-        api("j_caklontong", "Cak Lontong", "Teka-teki kocak ala Cak Lontong.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/caklontong?apikey=KFxU6rIILHcnsWKE"),
-        api("j_ccsd", "Cerdas Cermat SD", "Kuis pelajaran SD.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/cc-sd?apikey=KFxU6rIILHcnsWKE"),
-        api("j_family100", "Family 100", "Kuis survei Family 100.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/family100?apikey=KFxU6rIILHcnsWKE"),
-        api("j_drakememe", "Drake Meme", "Buat meme Drake 2 teks.", ToolGroup.MEME, "https://api.jerexd.my.id/api/maker/drakememe?apikey=KFxU6rIILHcnsWKE", listOf(txt("text1", "Teks atas", "hai"), txt("text2", "Teks bawah", "hoi"))),
+        api("j_quran", "Al-Qur'an", "Baca & dengarkan surah Al-Qur'an.", ToolGroup.INFO, "https://api.jerexd.my.id/api/islami/quran", listOf(num("surah", "Nomor surah (1-114)", "1"))),
+        api("j_asahotak", "Asah Otak", "Tebak-tebakan asah otak.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/asahotak"),
+        api("j_caklontong", "Cak Lontong", "Teka-teki kocak ala Cak Lontong.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/caklontong"),
+        api("j_ccsd", "Cerdas Cermat SD", "Kuis pelajaran SD.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/cc-sd"),
+        api("j_family100", "Family 100", "Kuis survei Family 100.", ToolGroup.GAME, "https://api.jerexd.my.id/api/game/family100"),
+        api("j_drakememe", "Drake Meme", "Buat meme Drake 2 teks.", ToolGroup.MEME, "https://api.jerexd.my.id/api/maker/drakememe", listOf(txt("text1", "Teks atas", "hai"), txt("text2", "Teks bawah", "hoi"))),
 
         // ---------------- STALKER (API) ----------------
         api("s_roblox", "Stalk Roblox", "Profil publik Roblox.", ToolGroup.STALKER, "stalker/roblox", listOf(txt("query", "Username", "dallassalsm"))),
