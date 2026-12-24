@@ -171,15 +171,15 @@ class ProfileBorderDef(
     ): Boolean = when {
         developerOnly -> isDeveloper
         isDeveloper -> true
-        mission != null -> mission.progress(songsPlayed, listenHours) >= mission.target
+        mission != null -> mission!!.progress(songsPlayed, listenHours) >= mission!!.target
         else -> level >= minLevel && streakDays >= minStreak
     }
 
     fun requirementLabel(): String = when {
         developerOnly -> AppLocaleManager.localized("Developer only", "Khusus Developer")
         mission != null -> AppLocaleManager.localized(
-            "Mission: ${formatMissionNumber(mission.target)} ${mission.unitLabel()}",
-            "Misi: ${formatMissionNumber(mission.target)} ${mission.unitLabel()}",
+            "Mission: ${formatMissionNumber(mission!!.target)} ${mission!!.unitLabel()}",
+            "Misi: ${formatMissionNumber(mission!!.target)} ${mission!!.unitLabel()}",
         )
         minStreak > 0 -> AppLocaleManager.localized("$minStreak-day streak", "Streak $minStreak hari")
         minLevel > 1 -> "Level $minLevel"
@@ -203,10 +203,10 @@ class ProfileBorderDef(
     fun badgeLabel(): String = when {
         developerOnly -> AppLocaleManager.localized("DEVELOPER ONLY", "KHUSUS DEVELOPER")
         mission != null -> AppLocaleManager.localized(
-            "MISSION ${formatMissionNumber(mission.target)} " +
-                if (mission.kind == BorderMissionKind.SONGS_PLAYED) "SONGS" else "HOURS",
-            "MISI ${formatMissionNumber(mission.target)} " +
-                if (mission.kind == BorderMissionKind.SONGS_PLAYED) "LAGU" else "JAM",
+            "MISSION ${formatMissionNumber(mission!!.target)} " +
+                if (mission!!.kind == BorderMissionKind.SONGS_PLAYED) "SONGS" else "HOURS",
+            "MISI ${formatMissionNumber(mission!!.target)} " +
+                if (mission!!.kind == BorderMissionKind.SONGS_PLAYED) "LAGU" else "JAM",
         )
         minStreak > 0 -> AppLocaleManager.localized("STREAK $minStreak DAYS", "STREAK $minStreak HARI")
         minLevel > 1 -> "LEVEL $minLevel"
@@ -294,7 +294,7 @@ object ProfileBorders {
     fun tierScore(def: ProfileBorderDef): Int = when {
         def.developerOnly -> 10_000
         def.minStreak > 0 -> 1_000 + def.minStreak
-        def.mission != null -> 500 + (def.mission.target / 10).coerceAtMost(400)
+        def.mission != null -> 500 + (def.mission!!.target / 10).coerceAtMost(400)
         def.minLevel > 1 -> def.minLevel * 10
         else -> 0
     }
