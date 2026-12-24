@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.TheaterComedy
@@ -89,6 +90,7 @@ private val modeEntries = listOf(
     ModeEntry("story", "Mode Baca", "Baca komik & cerita sambil dengar musik", Icons.Rounded.AutoStories, Color(0xFF00BFA5)),
     ModeEntry("template", "Mode Template", "Bikin video template viral dengan fotomu sendiri", Icons.Rounded.Movie, Color(0xFFC8F542)),
     ModeEntry("anime", "Mode Anime", "Katalog anime dan link nonton resmi", Icons.Rounded.LiveTv, Color(0xFFC8A46A)),
+    ModeEntry("piupiu", "PiuPiu", "Anime, donghua & movie sub Indo", Icons.Rounded.PlayCircle, Color(0xFF00E676)),
     ModeEntry("pine", "PineDrama", "Drama pendek, episode gratis", Icons.Rounded.TheaterComedy, Color(0xFFFF8A65)),
     ModeEntry("melolo", "Melolo", "Drama pendek Melolo", Icons.Rounded.SmartDisplay, Color(0xFFEC407A)),
     ModeEntry("hatsu", "Hatsu", "Baca komik & manhwa", Icons.Rounded.MenuBook, Color(0xFF2E9BFF)),
@@ -103,6 +105,7 @@ private fun normalizeMode(current: String): String {
         "cuaca" in c || "peta" in c -> "cuaca"
         "hatsu" in c -> "hatsu"
         "melolo" in c -> "melolo"
+        "piupiu" in c || "piu" in c -> "piupiu"
         "anime" in c -> "anime"
         "pine" in c -> "pine"
         "hd" in c || "kompres" in c || "compress" in c -> "hd"
@@ -120,6 +123,7 @@ private fun normalizeMode(current: String): String {
 private fun openMode(context: Context, targetId: String) {
     val intent = when (targetId) {
         "anime" -> Intent(context, AnimeActivity::class.java)
+        "piupiu" -> Intent().setClassName(context, "com.antidop.music.PiuPiuActivity")
         "pine" -> Intent(context, PineDramaActivity::class.java)
         // MeloloActivity dibuat terpisah; dirujuk via nama kelas agar file ini
         // tetap terkompilasi walau activity-nya belum/baru ditambahkan.

@@ -1,6 +1,11 @@
 package com.antidop.music
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -30,14 +35,20 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,6 +79,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -75,6 +89,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.antidop.music.anime.SokujaClient
@@ -608,6 +623,39 @@ private fun DetailScreen(
     }
 }
 
+private fun sokujaApplyFullscreen(activity: Activity, fullscreen: Boolean) {
+    val window = activity.window
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    if (fullscreen) {
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    } else {
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+    }
+}
+
+private fun sokujaRestoreWindow(activity: Activity) {
+    sokujaApplyFullscreen(activity, false)
+    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun PlayerScreen(
@@ -617,6 +665,21 @@ private fun PlayerScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context as? Activity }
+    var fullscreen by remember { mutableStateOf(false) }
+    val controlsVisibleState = remember { mutableStateOf(true) }
+    val playerViewState = remember { mutableStateOf<PlayerView?>(null) }
+    val scrollState = rememberScrollState()
+
+    fun setFullscreen(value: Boolean) {
+        fullscreen = value
+        activity?.let { sokujaApplyFullscreen(it, value) }
+        if (value) playerViewState.value?.showController()
+    }
+    BackHandler(enabled = fullscreen) { setFullscreen(false) }
+    DisposableEffect(activity) {
+        onDispose { activity?.let { sokujaRestoreWindow(it) } }
+    }
     var streamState by remember(episode.url) {
         mutableStateOf<LoadState<SokujaClient.StreamResult>>(LoadState.Loading)
     }
@@ -705,24 +768,118 @@ private fun PlayerScreen(
     val next = detail.episodes.getOrNull(index + 1)
 
     Column(
-        Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize()
+            .then(
+                if (fullscreen) Modifier.background(Color.Black)
+                else Modifier.systemBarsPadding().verticalScroll(scrollState)
+            ),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
+        if (!fullscreen) TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text("‹ Kembali ke detail", color = Accent)
         }
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black),
+            if (fullscreen) Modifier.fillMaxSize().background(Color.Black)
+            else Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         this.player = player
+                        useController = true
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        controllerShowTimeoutMs = 3500
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
                 },
+                update = { view ->
+                    playerViewState.value = view
+                    view.setControllerVisibilityListener(
+                        PlayerView.ControllerVisibilityListener { visibility ->
+                            controlsVisibleState.value = visibility == View.VISIBLE
+                        }
+                    )
+                },
                 modifier = Modifier.fillMaxSize(),
             )
+            if (!fullscreen) {
+                IconButton(
+                    onClick = { setFullscreen(true) },
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = 58.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                ) {
+                    Icon(
+                        Icons.Filled.Fullscreen, "Fullscreen",
+                        tint = Color.White, modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+            if (fullscreen && controlsVisibleState.value) {
+                Column(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            onClick = {
+                                prev?.let(onEpisode)
+                                playerViewState.value?.showController()
+                            },
+                            enabled = prev != null,
+                        ) { Text("‹ Prev", color = if (prev != null) Color.White else Muted) }
+                        TextButton(
+                            onClick = {
+                                next?.let(onEpisode)
+                                playerViewState.value?.showController()
+                            },
+                            enabled = next != null,
+                        ) { Text("Next ›", color = if (next != null) Color.White else Muted) }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                detail.title, color = Color.White, fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                episode.label + (mirror?.let { " · ${it.server} ${it.quality}" } ?: ""),
+                                color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { setFullscreen(false) }) {
+                            Icon(Icons.Filled.FullscreenExit, "Keluar fullscreen", tint = Color.White)
+                        }
+                    }
+                    if (stream != null && stream.mirrors.size > 1) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            stream.mirrors.forEachIndexed { i, item ->
+                                FilterChip(
+                                    selected = i == mirrorIndex,
+                                    onClick = {
+                                        mirrorIndex = i
+                                        hostIndex = 0
+                                        playerError = null
+                                        playerViewState.value?.showController()
+                                    },
+                                    label = { Text(item.quality) },
+                                )
+                            }
+                        }
+                    }
+                    playerError?.let {
+                        Text(it, color = Color(0xFFFFB020), fontSize = 12.sp)
+                    }
+                }
+            }
             when (streamState) {
                 is LoadState.Loading -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -755,7 +912,7 @@ private fun PlayerScreen(
                 }
             }
         }
-        Column(
+        if (!fullscreen) Column(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

@@ -1,6 +1,11 @@
 package com.antidop.music
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -30,6 +35,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -37,6 +45,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.*
@@ -1087,6 +1096,39 @@ private fun MeloloSectionHeaderPlain(title: String, subtitle: String) {
 
 // --- player ----------------------------------------------------------------
 
+private fun meloloApplyFullscreen(activity: Activity, fullscreen: Boolean) {
+    val window = activity.window
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    if (fullscreen) {
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    } else {
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+    }
+}
+
+private fun meloloRestoreWindow(activity: Activity) {
+    meloloApplyFullscreen(activity, false)
+    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun MeloloPlayerScreen(
@@ -1096,6 +1138,20 @@ private fun MeloloPlayerScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context as? Activity }
+    var fullscreen by remember { mutableStateOf(false) }
+    val controlsVisibleState = remember { mutableStateOf(true) }
+    val playerViewState = remember { mutableStateOf<PlayerView?>(null) }
+
+    fun setFullscreen(value: Boolean) {
+        fullscreen = value
+        activity?.let { meloloApplyFullscreen(it, value) }
+        if (value) playerViewState.value?.showController()
+    }
+    BackHandler(enabled = fullscreen) { setFullscreen(false) }
+    DisposableEffect(activity) {
+        onDispose { activity?.let { meloloRestoreWindow(it) } }
+    }
     var resolving by remember(detail.slug, episode) { mutableStateOf(true) }
     var status by remember(detail.slug, episode) { mutableStateOf<String?>(null) }
     var retryKey by remember(detail.slug, episode) { mutableIntStateOf(0) }
@@ -1150,8 +1206,11 @@ private fun MeloloPlayerScreen(
     }
 
     val index = detail.episodes.indexOf(episode)
-    Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
-        Row(
+    Column(
+        Modifier.fillMaxSize().background(Color.Black)
+            .then(if (fullscreen) Modifier else Modifier.systemBarsPadding())
+    ) {
+        if (!fullscreen) Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1173,11 +1232,84 @@ private fun MeloloPlayerScreen(
                     PlayerView(ctx).apply {
                         this.player = player
                         useController = true
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        controllerShowTimeoutMs = 3500
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
                 },
+                update = { view ->
+                    playerViewState.value = view
+                    view.setControllerVisibilityListener(
+                        PlayerView.ControllerVisibilityListener { visibility ->
+                            controlsVisibleState.value = visibility == View.VISIBLE
+                        }
+                    )
+                },
                 modifier = Modifier.fillMaxSize()
             )
+            if (!fullscreen) {
+                IconButton(
+                    onClick = { setFullscreen(true) },
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = 58.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                ) {
+                    Icon(
+                        Icons.Filled.Fullscreen, "Fullscreen",
+                        tint = Color.White, modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+            if (fullscreen && controlsVisibleState.value) {
+                Row(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = {
+                            if (index > 0) onEpisodeChange(detail.episodes[index - 1])
+                            playerViewState.value?.showController()
+                        },
+                        enabled = index > 0
+                    ) { Text("‹ Prev", color = if (index > 0) Color.White else MeloloMist) }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            detail.title, color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "Episode $episode" +
+                                (if (index >= 0) " · ${index + 1}/${detail.episodes.size}" else ""),
+                            color = MeloloPeach, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            if (index in 0 until detail.episodes.lastIndex) {
+                                onEpisodeChange(detail.episodes[index + 1])
+                            }
+                            playerViewState.value?.showController()
+                        },
+                        enabled = index in 0 until detail.episodes.lastIndex
+                    ) {
+                        Text(
+                            "Next ›",
+                            color = if (index in 0 until detail.episodes.lastIndex) {
+                                Color.White
+                            } else {
+                                MeloloMist
+                            }
+                        )
+                    }
+                    IconButton(onClick = { setFullscreen(false) }) {
+                        Icon(Icons.Filled.FullscreenExit, "Keluar fullscreen", tint = Color.White)
+                    }
+                }
+            }
             if (resolving) {
                 Column(
                     Modifier.align(Alignment.Center),
@@ -1212,7 +1344,7 @@ private fun MeloloPlayerScreen(
             }
         }
 
-        Row(
+        if (!fullscreen) Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -1245,7 +1377,7 @@ private fun MeloloPlayerScreen(
             }
         }
 
-        LazyRow(
+        if (!fullscreen) LazyRow(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
