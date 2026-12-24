@@ -121,7 +121,6 @@ import com.antidop.music.db.entities.Song
 import com.antidop.music.extensions.toMediaItem
 import com.antidop.music.models.MediaMetadata
 import com.antidop.music.playback.queues.LocalAlbumRadio
-import com.antidop.music.ui.utils.resize
 import com.antidop.music.utils.joinByBullet
 import com.antidop.music.utils.makeSongDurationString
 import com.antidop.music.utils.rememberEnumPreference
