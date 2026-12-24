@@ -1,4 +1,3 @@
-import java.security.KeyStore
 
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.jvm.toolchain.JavaLanguageVersion
@@ -160,21 +159,11 @@ android {
     }
 
     signingConfigs {
-        // Load from local.properties for persistent debug and release builds
-        create("persistentDebug") {
-            val storeFilePath = localProperties.getProperty("debug.persistent.storeFile", "")
-            if (storeFilePath.isNotEmpty()) {
-                storeFile = file(storeFilePath)
-            }
-            storePassword = "antidop123"
-            keyAlias = "antidop"
-            keyPassword = "antidop123"
-        }
-        
         create("release") {
-            // Keystore baru dari GitHub Secrets (workflow decode KEYSTORE_BASE64 ke
-            // KEYSTORE_FILE). Bila env belum ada, fallback keystore lama di repo agar
-            // build tidak pecah sebelum secret+workflow ditempel pengguna.
+            // Signing release hanya dari env (GitHub Secrets: workflow decode
+            // KEYSTORE_BASE64 ke KEYSTORE_FILE, plus KEYSTORE_PASSWORD/KEY_ALIAS).
+            // Tidak ada keystore/password di repo. Env kosong saat build release
+            // = gagal dengan pesan jelas, bukan diam-diam tanda tangan lain.
             val envStoreFile = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
             val envStorePass = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
             val envKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
@@ -183,62 +172,12 @@ android {
                 storePassword = envStorePass
                 keyAlias = envKeyAlias
                 keyPassword = envStorePass
-            } else {
-            // Keystore permanen di repositori (app/keystore/release.keystore) agar APK baru
-            // selalu bisa menimpa instalasi lama tanpa konflik tanda tangan.
-            val propPath = localProperties.getProperty("release.storeFile", "")
-            val permanent = file("keystore/release.keystore")
-            val chosen = when {
-                propPath.isNotEmpty() && file(propPath).exists() -> file(propPath)
-                permanent.exists() -> permanent
-                else -> null
+            } else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+                throw GradleException(
+                    "Signing release butuh env KEYSTORE_FILE, KEYSTORE_PASSWORD, dan KEY_ALIAS " +
+                        "(dari GitHub Secrets). Keystore tidak lagi disimpan di repo."
+                )
             }
-            if (chosen != null) {
-                val propStore = localProperties.getProperty("release.storePassword", "")
-                val propKey = localProperties.getProperty("release.keyPassword", "")
-                val wantedAlias = localProperties.getProperty("release.keyAlias", "")
-                // Kandidat sandi: dari local.properties/secret, lalu bawaan keystore repositori.
-                val candidates = listOf(propStore, propKey, "android", "antidop123")
-                    .filter { it.isNotEmpty() }.distinct()
-                var okStore: String? = null
-                var okKey: String? = null
-                var okAlias: String? = null
-                for (sp in candidates) {
-                    val ks = runCatching {
-                        KeyStore.getInstance(KeyStore.getDefaultType()).also { k ->
-                            chosen.inputStream().use { k.load(it, sp.toCharArray()) }
-                        }
-                    }.getOrNull() ?: continue
-                    val aliases = ks.aliases().toList()
-                    val ordered = (listOf(wantedAlias) + aliases).filter { it.isNotEmpty() && aliases.contains(it) }.distinct()
-                    for (al in ordered) {
-                        val kp = (listOf(propKey, sp) + candidates).filter { it.isNotEmpty() }.distinct()
-                            .firstOrNull { runCatching { ks.getKey(al, it.toCharArray()) != null }.getOrDefault(false) }
-                        if (kp != null) { okStore = sp; okKey = kp; okAlias = al; break }
-                    }
-                    if (okStore != null) break
-                }
-                storeFile = chosen
-                storePassword = okStore ?: "android"
-                keyAlias = okAlias ?: "nanzbeatles"
-                keyPassword = okKey ?: (okStore ?: "android")
-            } else {
-                storeFile = signingConfigs.getByName("debug").storeFile
-                storePassword = "antidop123"
-                keyAlias = "antidop"
-                keyPassword = "antidop123"
-            }
-            }
-        }
-
-        getByName("debug") {
-            val storeFilePath = localProperties.getProperty("debug.storeFile", "")
-            if (storeFilePath.isNotEmpty() && file(storeFilePath).exists()) {
-                storeFile = file(storeFilePath)
-            }
-            storePassword = "antidop123"
-            keyAlias = "antidop"
-            keyPassword = "antidop123"
         }
     }
 
