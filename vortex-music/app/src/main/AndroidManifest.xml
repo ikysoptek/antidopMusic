@@ -66,6 +66,12 @@
             android:name="org.apache.http.legacy"
             android:required="false" />
 
+        <!-- Model ML Kit Subject Segmentation (efek kedalaman Kartu Kaca)
+             diunduh Play services saat instal; tidak dibundel di APK. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="subject_segment" />
+
         <activity
             android:name=".ui.screens.CrashActivity"
             android:exported="false"

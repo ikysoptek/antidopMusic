@@ -11,7 +11,6 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import com.antidop.music.ui.theme.ProfileFont
 import com.antidop.music.weathermap.WeatherMapScreen
 
 /**
@@ -31,7 +30,7 @@ class WeatherMapActivity : ComponentActivity() {
                     onBackground = Color.White,
                     onSurface = Color.White,
                 ),
-                typography = outfitTypography(),
+                typography = Typography(),
             ) {
                 Box(
                     modifier = Modifier
@@ -43,26 +42,4 @@ class WeatherMapActivity : ComponentActivity() {
             }
         }
     }
-}
-
-/** Typography global dengan font smooth Profil (Outfit) untuk semua peran teks. */
-private fun outfitTypography(): Typography {
-    val base = Typography()
-    return Typography(
-        displayLarge = base.displayLarge.copy(fontFamily = ProfileFont),
-        displayMedium = base.displayMedium.copy(fontFamily = ProfileFont),
-        displaySmall = base.displaySmall.copy(fontFamily = ProfileFont),
-        headlineLarge = base.headlineLarge.copy(fontFamily = ProfileFont),
-        headlineMedium = base.headlineMedium.copy(fontFamily = ProfileFont),
-        headlineSmall = base.headlineSmall.copy(fontFamily = ProfileFont),
-        titleLarge = base.titleLarge.copy(fontFamily = ProfileFont),
-        titleMedium = base.titleMedium.copy(fontFamily = ProfileFont),
-        titleSmall = base.titleSmall.copy(fontFamily = ProfileFont),
-        bodyLarge = base.bodyLarge.copy(fontFamily = ProfileFont),
-        bodyMedium = base.bodyMedium.copy(fontFamily = ProfileFont),
-        bodySmall = base.bodySmall.copy(fontFamily = ProfileFont),
-        labelLarge = base.labelLarge.copy(fontFamily = ProfileFont),
-        labelMedium = base.labelMedium.copy(fontFamily = ProfileFont),
-        labelSmall = base.labelSmall.copy(fontFamily = ProfileFont),
-    )
 }

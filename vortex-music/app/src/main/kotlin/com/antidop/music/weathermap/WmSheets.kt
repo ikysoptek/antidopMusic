@@ -1,5 +1,7 @@
 package com.antidop.music.weathermap
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,12 +50,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.util.Date
 import java.util.Locale
 
@@ -72,6 +85,10 @@ private val localeId = Locale("id", "ID")
 /** Format pill waktu referensi, mis. "Kam, 24 10.15". */
 internal fun fmtPillTime(timeSec: Long): String =
     SimpleDateFormat("EEE, d HH.mm", localeId).format(Date(timeSec * 1000L))
+
+/** Format pill layer Cuaca referensi, mis. "Kam, 24 10" (jam saja). */
+internal fun fmtPillHour(timeSec: Long): String =
+    SimpleDateFormat("EEE, d HH", localeId).format(Date(timeSec * 1000L))
 
 internal fun fmtDateTime(timeSec: Long): String =
     SimpleDateFormat("dd/MM/yyyy HH.mm", localeId).format(Date(timeSec * 1000L))
@@ -143,12 +160,28 @@ internal fun WmSheetShell(
 
 data class QuakeFilter(val label: String, val minMagnitude: Double, val maxAgeHours: Int)
 
+// Data gempa sumber berisi 24 jam terakhir (terverifikasi dari VM),
+// jadi pilihan rentang dibatasi 6/12/24 jam agar filter selalu nyata.
 internal val quakeFilters = listOf(
     QuakeFilter("1 hari, Magnitudo 2.5+", 2.5, 24),
-    QuakeFilter("1 hari, Magnitudo 4.5+", 4.5, 24),
+    QuakeFilter("12 jam, Magnitudo 3.0+", 3.0, 12),
     QuakeFilter("6 jam, Magnitudo 2.5+", 2.5, 6),
+    QuakeFilter("1 hari, Magnitudo 4.5+", 4.5, 24),
     QuakeFilter("1 hari, Semua magnitudo", 0.0, 24),
 )
+
+/**
+ * Warna badge magnitudo mengikuti skala data sumber (terverifikasi dari
+ * VM): di bawah 2.0 ungu, 2.0-2.9 sian, 3.0-3.9 hijau, 4.0-4.9 kuning,
+ * 5.0 ke atas oranye. Dipakai bila warna dari data tidak ada.
+ */
+internal fun quakeBadgeColor(magnitude: Double): Color = when {
+    magnitude >= 5.0 -> Color(0xFFFA940F)
+    magnitude >= 4.0 -> Color(0xFFE8DC00)
+    magnitude >= 3.0 -> Color(0xFF38E319)
+    magnitude >= 2.0 -> Color(0xFF42CFD4)
+    else -> Color(0xFF707DDC)
+}
 
 @Composable
 internal fun QuakeSheet(
@@ -233,12 +266,8 @@ internal fun QuakeSheet(
                             .padding(vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val badge = parseHexColor(quake.colorHex) ?: when {
-                            quake.magnitude >= 4.5 -> Color(0xFFFF7043)
-                            quake.magnitude >= 3.0 -> Color(0xFF38E319)
-                            quake.magnitude >= 2.5 -> Color(0xFF42CFD4)
-                            else -> Color(0xFF707DDC)
-                        }
+                        val badge = parseHexColor(quake.colorHex)
+                            ?: quakeBadgeColor(quake.magnitude)
                         Box(
                             modifier = Modifier
                                 .size(width = 46.dp, height = 32.dp)
@@ -279,6 +308,38 @@ internal fun QuakeSheet(
                         modifier = Modifier.fillMaxWidth().height(1.dp)
                             .background(Color.White.copy(alpha = 0.07f))
                     )
+                }
+            }
+        }
+        // Legenda skala magnitudo di bawah sheet (warna = skala data sumber).
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Skala M",
+                color = WmTextDim,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            listOf(
+                Color(0xFF707DDC) to "<2,0",
+                Color(0xFF42CFD4) to "2,0+",
+                Color(0xFF38E319) to "3,0+",
+                Color(0xFFE8DC00) to "4,0+",
+                Color(0xFFFA940F) to "5,0+",
+            ).forEach { (color, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 16.dp, height = 11.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(color)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(text = label, color = Color.White, fontSize = 10.5.sp)
                 }
             }
         }
@@ -331,62 +392,153 @@ internal fun TyphoonSheet(
                     fontSize = 13.sp,
                 )
             }
-            else -> LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+            else -> LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 items(typhoons) { storm ->
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(WmSheetCard)
                             .clickable { onSelect(storm) }
-                            .padding(14.dp),
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(parseHexColor(storm.colorHex) ?: Color(0xFFFA940F))
-                            )
-                            Spacer(Modifier.width(9.dp))
+                        TyphoonThumb(storm = storm)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = storm.name,
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = typhoonCategoryLabel(storm.category),
+                                    color = Color(0xFFFFB74D),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            val windText = storm.windKt?.let { kt ->
+                                "Angin maks ${kt.toInt()} kt (${(kt * 1.852).toInt()} km/jam)"
+                            }
+                            val pressureText = storm.pressureMb?.let {
+                                "Tekanan ${it.toInt()} mb"
+                            }
+                            val moveText = storm.dirDeg?.let { dir ->
+                                val speed = storm.speedKmh?.let { " ${it.toInt()} km/jam" } ?: ""
+                                "Bergerak ke ${compassName(dir)}$speed"
+                            }
                             Text(
-                                text = storm.name,
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.weight(1f),
+                                text = listOfNotNull(windText, pressureText)
+                                    .joinToString("  •  "),
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = typhoonCategoryLabel(storm.category),
-                                color = Color(0xFFFFB74D),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                text = listOfNotNull(moveText)
+                                    .plus("Pembaruan ${fmtDateTime(storm.timeSec)}")
+                                    .joinToString("  •  "),
+                                color = WmTextDim,
+                                fontSize = 11.5.sp,
+                            )
+                            Text(
+                                text = "Ketuk untuk fokus ke lokasinya di peta",
+                                color = WmTextDim.copy(alpha = 0.75f),
+                                fontSize = 11.sp,
                             )
                         }
-                        Spacer(Modifier.height(7.dp))
-                        val windText = storm.windKt?.let { kt ->
-                            "Angin maks ${kt.toInt()} kt (${(kt * 1.852).toInt()} km/jam)"
-                        }
-                        val pressureText = storm.pressureMb?.let { "Tekanan ${it.toInt()} mb" }
-                        val moveText = storm.dirDeg?.let { dir ->
-                            val speed = storm.speedKmh?.let { " ${it.toInt()} km/jam" } ?: ""
-                            "Bergerak ke ${compassName(dir)}$speed"
-                        }
-                        Text(
-                            text = listOfNotNull(windText, pressureText, moveText).joinToString("  •  "),
-                            color = WmTextDim,
-                            fontSize = 12.5.sp,
-                        )
-                        Text(
-                            text = "Pembaruan ${fmtDateTime(storm.timeSec)} — ketuk untuk melihat di peta",
-                            color = WmTextDim.copy(alpha = 0.75f),
-                            fontSize = 11.5.sp,
-                        )
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Thumbnail peta mini statis di lokasi topan: 4 tile basemap z5 yang
+ * digeser agar titik topan tepat di tengah, ditint sage/teal sama
+ * seperti peta utama, dengan cincin penanda warna kategori topan.
+ * Tile gagal dimuat = latar teal + cincin saja (tidak mengarang peta).
+ */
+@Composable
+private fun TyphoonThumb(storm: TyphoonPoint, modifier: Modifier = Modifier) {
+    val zoom = 5
+    val n = (1 shl zoom).toDouble()
+    val fracTileX = (storm.lon + 180.0) / 360.0 * n
+    val fracTileY = Slippy.mercYFraction(storm.lat) * n
+    val x0 = floor(fracTileX).toInt()
+    val y0 = floor(fracTileY).toInt()
+    var tiles by remember(storm.lat, storm.lon) {
+        mutableStateOf<Map<Pair<Int, Int>, ImageBitmap>>(emptyMap())
+    }
+    LaunchedEffect(storm.lat, storm.lon) {
+        val loaded = withContext(Dispatchers.IO) {
+            val out = HashMap<Pair<Int, Int>, ImageBitmap>()
+            for (dy in 0..1) {
+                for (dx in 0..1) {
+                    val tx = ((x0 + dx) % (1 shl zoom) + (1 shl zoom)) % (1 shl zoom)
+                    val ty = (y0 + dy).coerceIn(0, (1 shl zoom) - 1)
+                    runCatching {
+                        val req = Request.Builder()
+                            .url(Basemap.tileUrl(zoom, tx, ty))
+                            .header("User-Agent", "antidopMusic/1.0 (Android)")
+                            .build()
+                        WmClient.http.newCall(req).execute().use { resp ->
+                            val bytes = resp.body?.bytes()
+                            val bmp = bytes?.let {
+                                BitmapFactory.decodeByteArray(it, 0, it.size)
+                            }
+                            if (bmp != null) out[(x0 + dx) to (y0 + dy)] = bmp.asImageBitmap()
+                        }
+                    }
+                }
+            }
+            out
+        }
+        tiles = loaded
+    }
+    val ringColor = parseHexColor(storm.colorHex) ?: Color(0xFFFA940F)
+    Canvas(
+        modifier = modifier
+            .size(88.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Basemap.background),
+    ) {
+        val tilePx = size.width
+        for ((key, bmp) in tiles) {
+            val left = size.width / 2f - ((fracTileX - key.first) * tilePx).toFloat()
+            val top = size.height / 2f - ((fracTileY - key.second) * tilePx).toFloat()
+            drawImage(
+                image = bmp,
+                dstOffset = IntOffset(floor(left).toInt(), floor(top).toInt()),
+                dstSize = IntSize(ceil(tilePx).toInt() + 1, ceil(tilePx).toInt() + 1),
+                colorFilter = Basemap.tintFilter,
+            )
+        }
+        val center = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(color = ringColor.copy(alpha = 0.25f), radius = size.width * 0.20f, center = center)
+        drawCircle(
+            color = ringColor,
+            radius = size.width * 0.20f,
+            center = center,
+            style = Stroke(width = 3f),
+        )
+        drawCircle(
+            color = ringColor.copy(alpha = 0.85f),
+            radius = size.width * 0.11f,
+            center = center,
+            style = Stroke(width = 2.5f),
+        )
+        drawCircle(color = Color.White, radius = 4f, center = center)
     }
 }
 
@@ -840,5 +992,118 @@ internal fun WmErrorRow(message: String, onRetry: () -> Unit) {
                 .clickable { onRetry() }
                 .padding(horizontal = 8.dp, vertical = 5.dp),
         )
+    }
+}
+
+/**
+ * Penjelasan legenda peringatan (tombol ?): jujur mengikuti data tile
+ * vektor yang sedang terlihat — warna/level/judul/area/lembaga apa
+ * adanya dari tile (di zoom detail berisi peringatan BMKG), bukan
+ * skala karangan. [warnings] = fitur unik dari tile yang terlihat,
+ * [loaded] = tile wilayah terlihat sudah selesai dimuat.
+ */
+@Composable
+internal fun WarningInfoCard(
+    warnings: List<WarningPolygon>,
+    loaded: Boolean,
+    frameTimeSec: Long?,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    WmSheetShell(onClose = onClose, modifier = modifier) {
+        Text(
+            text = "Peringatan Cuaca",
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+        Text(
+            text = "Area berwarna di peta adalah wilayah peringatan cuaca aktif " +
+                "dari data tile Weathernews" +
+                (frameTimeSec?.let { " per ${fmtDateTime(it)}" } ?: "") +
+                ". Warna dan levelnya mengikuti data sumber apa adanya; " +
+                "perbesar peta untuk melihat judul dan wilayah peringatannya.",
+            color = WmTextDim,
+            fontSize = 12.5.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        val detailed = warnings.filter { it.headline.isNotBlank() || it.title.isNotBlank() }
+        when {
+            detailed.isNotEmpty() -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 300.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                detailed.forEach { warning ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .size(width = 18.dp, height = 13.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(
+                                    parseHexColor(warning.colorHex) ?: Color(0xFFF9F551)
+                                )
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = warning.headline.ifBlank { warning.title },
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            val detail = listOfNotNull(
+                                warning.areaName.takeIf { it.isNotBlank() },
+                                warning.level?.let { "Level $it" },
+                                warning.org.takeIf { it.isNotBlank() },
+                            ).joinToString("  •  ")
+                            if (detail.isNotBlank()) {
+                                Text(text = detail, color = WmTextDim, fontSize = 11.5.sp)
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(1.dp)
+                            .background(Color.White.copy(alpha = 0.07f))
+                    )
+                }
+            }
+            warnings.isNotEmpty() -> {
+                val levels = warnings.mapNotNull { it.level }.distinct().sorted()
+                Text(
+                    text = "Ada area peringatan terpetakan di wilayah yang terlihat" +
+                        (if (levels.isNotEmpty()) {
+                            " (level ${levels.joinToString(", ")} menurut data sumber)"
+                        } else {
+                            ""
+                        }) +
+                        ". Perbesar peta sampai wilayahnya untuk membaca judul peringatannya.",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                )
+            }
+            loaded -> Text(
+                text = "Tidak ada area peringatan terpetakan di wilayah yang " +
+                    "terlihat saat ini. Itu bukan jaminan tidak ada cuaca buruk — " +
+                    "tetap pantau kondisi setempat.",
+                color = Color.White,
+                fontSize = 13.sp,
+            )
+            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(17.dp),
+                    color = WmAccentBlue,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(9.dp))
+                Text("Memuat data peringatan…", color = WmTextDim, fontSize = 13.sp)
+            }
+        }
     }
 }

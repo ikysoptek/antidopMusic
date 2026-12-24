@@ -59,6 +59,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.NavController
 import com.antidop.music.R
 import com.antidop.music.ui.screens.settings.AccountSettings
+import com.antidop.music.ui.theme.OutfitFontScope
 import com.antidop.music.ui.utils.frostedGlassSurface
 import com.antidop.music.ui.utils.liquidGlassPill
 import kotlinx.coroutines.delay
@@ -171,11 +172,13 @@ fun AccountSettingsDialog(
                 color = androidx.compose.ui.graphics.Color.Transparent,
                 tonalElevation = 0.dp
             ) {
-                AccountSettings(
-                    navController = navController,
-                    onClose = onDismiss,
-                    latestVersionName = latestVersionName
-                )
+                OutfitFontScope {
+                    AccountSettings(
+                        navController = navController,
+                        onClose = onDismiss,
+                        latestVersionName = latestVersionName
+                    )
+                }
             }
         }
     }
