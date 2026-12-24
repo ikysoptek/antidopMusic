@@ -403,6 +403,8 @@ dependencies {
     implementation(libs.palette)
     // Poster Musik Favorit: hapus background foto orang (model dibundel, offline)
     implementation(libs.mlkit.selfie.segmentation)
+    // Efek kedalaman Kartu Kaca: pisah subjek dari latar foto (model via Play services)
+    implementation(libs.mlkit.subject.segmentation)
     // Video Tipografi Antidop (template canvas): deteksi wajah, tugas ML Kit, orientasi EXIF
     implementation("com.google.mlkit:face-detection:16.1.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
