@@ -156,7 +156,9 @@ class ProfileBorderDef(
      */
     val artworkOverflow: Float
         get() = when (id) {
-            "overdrive", "divine", "apocalypse", "badai_naga" -> 2.65f
+            "overdrive", "divine", "apocalypse", "badai_naga",
+            "naga_emas_agung", "phoenix_abadi", "mahkota_langit", "raja_langit",
+            "abad_cahaya" -> 2.65f
             "hellfire", "aura_anime" -> 2.65f
             ProfileBorders.NONE_ID, "neon_orbit", "sakura", "ocean" -> 2.25f
             else -> 2.70f
@@ -261,6 +263,24 @@ object ProfileBorders {
         ProfileBorderDef("clockwork", "Clockwork", "Roda gigi kuningan berputar, jarum jam, uap", Color(0xFFD97706), mission = BorderMission(BorderMissionKind.LISTEN_HOURS, 50), periodSec = 12f),
         ProfileBorderDef("sulur_hutan", "Sulur Hutan", "Sulur daun melingkar dan kunang-kunang", Color(0xFF4ADE80), minStreak = 3, periodSec = 10f),
         ProfileBorderDef("pixel_retro", "Pixel Retro", "Bingkai 8-bit berpiksel, nostalgia arcade", Color(0xFF4ADE80), periodSec = 8f),
+        // --- Tambahan rombak animasi: gratis sedikit mewah ---
+        ProfileBorderDef("mutiara_senja", "Mutiara Senja", "Mutiara berpendar bergiliran di bawah langit senja", Color(0xFFF9A8D4), periodSec = 9f),
+        ProfileBorderDef("daun_emas", "Daun Emas", "Daun emas berputar terbawa angin mengelilingi foto", Color(0xFFF59E0B), periodSec = 10f),
+        ProfileBorderDef("kristal_ungu", "Kristal Ungu", "Gugusan ametis berdenyut cahaya dari dalam", Color(0xFFC084FC), periodSec = 9f),
+        ProfileBorderDef("pita_bintang", "Pita Bintang", "Pita cahaya dan komet kecil mengelilingi foto", Color(0xFF93C5FD), periodSec = 8f),
+        // --- Tambahan level (Lv2 yang dulu kosong, Lv6, pendamping Lv10) ---
+        ProfileBorderDef("karang_merah", "Karang Merah", "Karang bergoyang, gelembung dan ikan kecil berenang", Color(0xFFFB7185), minLevel = 2, periodSec = 9f),
+        ProfileBorderDef("aurora_kutub", "Aurora Kutub", "Tirai aurora bergelombang di langit kutub bersalju", Color(0xFF34D399), minLevel = 6, periodSec = 11f),
+        ProfileBorderDef("raja_langit", "Raja Langit", "Sayap emas raja langit, mahkota dan permata berorbit cepat", Color(0xFFFACC15), minLevel = 10, periodSec = 7f),
+        // --- Tambahan streak (21, 60, pendamping streak maksimum 100) ---
+        ProfileBorderDef("api_biru", "Api Biru", "Lidah api biru menjilat mengelilingi ring", Color(0xFF38BDF8), minStreak = 21, periodSec = 6f),
+        ProfileBorderDef("bulan_purnama", "Bulan Purnama", "Fase bulan mengelilingi foto di bawah bintang", Color(0xFFE2E8F0), minStreak = 60, periodSec = 12f),
+        ProfileBorderDef("abad_cahaya", "Abad Cahaya", "Sayap cahaya raksasa, pilar sinar dan halo abad keemasan", Color(0xFFFFF7CC), minStreak = 100, periodSec = 10f),
+        // --- Tambahan khusus developer: paling mewah dan ramai ---
+        ProfileBorderDef("naga_emas_agung", "Naga Emas Agung", "Naga emas melingkari foto, sayap naga dan koin cahaya", Color(0xFFF59E0B), developerOnly = true, periodSec = 8f),
+        ProfileBorderDef("phoenix_abadi", "Phoenix Abadi", "Sayap api phoenix mengepak, bara naik tanpa padam", Color(0xFFF97316), developerOnly = true, periodSec = 7f),
+        ProfileBorderDef("gerbang_void", "Gerbang Void", "Portal void berputar berlawanan, retakan dimensi menyambar", Color(0xFFA78BFA), developerOnly = true, periodSec = 9f),
+        ProfileBorderDef("mahkota_langit", "Mahkota Langit", "Mahkota emas melayang, sinar langit dan permata berorbit", Color(0xFFFDE68A), developerOnly = true, periodSec = 8f),
     )
 
     /**
@@ -1047,7 +1067,11 @@ private fun DrawScope.metallicRing(
         ringStroke(c, r * 1.148f, main, r * 0.020f, alpha = 0.85f)
         ringStroke(c, r * 1.148f, light, r * 0.008f, alpha = 0.50f)
     }
-    // Sapuan shine berputar: tiga lapisan memudar + kilau di kepala sapuan
+    // Sapuan shine berputar: tiga lapisan memudar + kilau di kepala sapuan.
+    // shineCycles = 0: tanpa sapuan berputar sama sekali — tema organik
+    // (frost, sakura, tinta, sulur, bayangan, clockwork, void, bulan)
+    // geraknya murni dari ornamen khasnya, tidak diseragamkan shine ring.
+    if (shineCycles == 0) return
     val shine = -90f + shineDir * 360f * shineCycles * p
     arcSeg(c, r * RING_R, shine - 42f, 84f, light, w * 1.35f, alpha = 0.30f)
     arcSeg(c, r * RING_R, shine - 26f, 52f, lerp(light, Color.White, 0.6f), w * 1.0f, alpha = 0.58f)
@@ -1727,6 +1751,437 @@ private fun DrawScope.flameArc(
     }
 }
 
+
+/**
+ * Mahkota emas melayang di puncak ring (Raja Langit / Mahkota Langit):
+ * badan mahkota lima puncak dengan permata, naik-turun perlahan dan
+ * miring halus mengikuti fase — gerak melayang, bukan berputar.
+ */
+private fun DrawScope.crownTop(
+    scratch: Path, c: Offset, r: Float, p: Float,
+    gold: Color, goldLight: Color, big: Boolean = false,
+) {
+    val twoPi = (2.0 * PI).toFloat()
+    val w = r * if (big) 1.30f else 1.02f
+    val h = r * if (big) 0.72f else 0.56f
+    val bob = r * 0.07f * sin(twoPi * 2f * p)
+    val baseY = c.y - r * (if (big) 1.34f else 1.30f) + bob
+    val cx = c.x
+    rotate(3f * sin(twoPi * p), Offset(cx, baseY)) {
+        scratch.reset()
+        scratch.moveTo(cx - w / 2f, baseY)
+        scratch.lineTo(cx - w / 2f, baseY - h * 0.72f)
+        scratch.lineTo(cx - w * 0.26f, baseY - h * 0.34f)
+        scratch.lineTo(cx, baseY - h)
+        scratch.lineTo(cx + w * 0.26f, baseY - h * 0.34f)
+        scratch.lineTo(cx + w / 2f, baseY - h * 0.72f)
+        scratch.lineTo(cx + w / 2f, baseY)
+        scratch.close()
+        drawPath(scratch, gold, alpha = 0.98f)
+        drawPath(
+            scratch, goldLight, alpha = 0.55f,
+            style = Stroke(r * 0.022f, join = StrokeJoin.Round),
+        )
+        drawRect(
+            goldLight,
+            topLeft = Offset(cx - w / 2f, baseY - h * 0.20f),
+            size = Size(w, h * 0.20f), alpha = 0.95f,
+        )
+        val gemCols = arrayOf(Color(0xFFDC2626), Color(0xFF2563EB), Color(0xFF059669))
+        for (i in 0 until 3) {
+            val gx = cx + (i - 1) * w * 0.30f
+            drawCircle(gemCols[i], r * 0.062f, Offset(gx, baseY - h * 0.10f))
+            drawCircle(Color.White, r * 0.022f, Offset(gx - r * 0.02f, baseY - h * 0.13f), alpha = 0.9f)
+        }
+        for (i in 0 until 3) {
+            val tx = cx + (i - 1) * w * 0.50f
+            val ty = baseY - if (i == 1) h else h * 0.72f
+            drawCircle(goldLight, r * 0.070f, Offset(tx, ty - r * 0.05f))
+            sparkle(scratch, Offset(tx, ty - r * 0.05f), r * 0.11f, Color.White, 0.45f + 0.50f * pulse(p, 3, i / 3f), rotDeg = 90f * p + i * 40f)
+        }
+    }
+}
+
+/**
+ * Lapisan gerak khas (signature motion) border lama: satu bahasa gerak
+ * unik per tema di atas ornamen aslinya, supaya animasi tidak terasa
+ * sama semua (dulu yang paling terbaca cuma shine ring berputar +
+ * denyut yang seragam). Tiap tema beda kinematika: menyambar, jatuh,
+ * tumbuh, menyapu, berenang, berdenyut keluar, tersedot masuk, dst.
+ */
+private fun DrawScope.signatureMotion(
+    scratch: Path, c: Offset, r: Float, p: Float, id: String,
+) {
+    val twoPi = (2.0 * PI).toFloat()
+    when (id) {
+        "neon_orbit" -> {
+            // Komet kedua mengejar satelit dengan ekor memudar
+            val deg = 360f * p - 90f - 130f
+            arcSeg(c, r * 1.72f, deg - 52f, 48f, Color(0xFFA78BFA), r * 0.030f, alpha = 0.55f)
+            sparkle(scratch, pt(c, r * 1.72f, deg), r * 0.14f, Color.White, 0.9f, rotDeg = deg)
+        }
+        "sakura" -> {
+            // Hembusan kelopak berputar masuk spiral lalu keluar lagi
+            for (i in 0 until 5) {
+                val life = fract(p + i / 5f)
+                val deg = life * 300f + i * 72f
+                val pos = pt(c, r * (2.0f - 0.55f * sin((PI * life).toFloat())), deg)
+                feather(
+                    scratch, pos, deg + 120f + 220f * life,
+                    len = r * 0.26f, width = r * 0.14f,
+                    color = Color(0xFFF9A8D4), alpha = sin((PI * life).toFloat()) * 0.85f,
+                    veinColor = Color(0xFFEC4899),
+                )
+            }
+        }
+        "ocean" -> {
+            // Pasang naik: cincin ombak mengembang dari dasar lalu surut
+            val life = fract(2f * p)
+            arcSeg(c, r * (1.30f + 0.65f * life), 25f, 130f, Color(0xFF7DD3FC), r * 0.040f, alpha = (1f - life) * 0.70f)
+            arcSeg(c, r * (1.30f + 0.65f * fract(2f * p + 0.5f)), 25f, 130f, Color(0xFFBAE6FD), r * 0.030f, alpha = (1f - fract(2f * p + 0.5f)) * 0.55f)
+        }
+        "overdrive" -> {
+            // Afterimage: tiga busur hantu tertinggal di belakang putaran
+            for (k in 1..3) {
+                arcSeg(
+                    c, r * 1.50f, 360f * 2f * p - k * 26f, 70f,
+                    if (k % 2 == 0) Color(0xFF38BDF8) else Color(0xFF8B5CF6),
+                    r * (0.055f - k * 0.011f), alpha = 0.55f - k * 0.13f,
+                )
+            }
+            val q = floor(p * 24f).toInt()
+            if (hash01(q, 611) > 0.55f) {
+                val deg = hash01(q, 612) * 360f
+                drawLine(
+                    Color(0xFFFDE047), pt(c, r * 1.28f, deg), pt(c, r * 1.95f, deg),
+                    r * 0.028f, StrokeCap.Round, alpha = 0.9f,
+                )
+            }
+        }
+        "divine" -> {
+            // Cincin cahaya turun dari halo menyapu sayap lalu memudar
+            val life = fract(p)
+            ringStroke(
+                Offset(c.x, c.y - r * 1.55f + life * r * 2.6f),
+                r * (0.55f + life * 1.15f), Color(0xFFF6E2A0), r * 0.030f,
+                alpha = sin((PI * life).toFloat()) * 0.45f,
+            )
+        }
+        "apocalypse" -> {
+            // Retakan api menjalar keluar dari ring, berganti tiap kuantum
+            val q = floor(p * 6f).toInt()
+            for (k in 0 until 4) {
+                val deg = hash01(q * 4 + k, 621) * 360f
+                jaggedBolt(
+                    scratch, pt(c, r * 1.24f, deg), pt(c, r * 2.08f, deg + 24f),
+                    seed = q * 13 + k, jitter = r * 0.13f,
+                    color = Color(0xFFF97316), width = r * 0.022f, alpha = 0.85f,
+                )
+            }
+        }
+        "badai_naga" -> {
+            // Badan naga kecil berenang mengelilingi ring di antara sayap
+            val headDeg = -360f * p + 90f
+            for (i in 0 until 10) {
+                val deg = headDeg + i * 12f
+                val pos = pt(c, r * (1.58f + 0.09f * sin(twoPi * 2f * p - i * 0.6f)), deg)
+                drawCircle(
+                    if (i % 2 == 0) Color(0xFF2DD4BF) else Color(0xFFA78BFA),
+                    r * (0.085f - i * 0.005f), pos, alpha = 0.92f,
+                )
+            }
+            val head = pt(c, r * 1.58f, headDeg)
+            drawCircle(Color(0xFF99F6E4), r * 0.13f, head)
+            drawCircle(Color.White, r * 0.035f, Offset(head.x, head.y - r * 0.04f))
+        }
+        "frost" -> {
+            // Front pembekuan menyapu melingkar: kristal membesar saat
+            // sapuan es melewatinya, lalu menyusut lagi
+            val sweep = 360f * p - 90f
+            for (i in 0 until 12) {
+                val deg = i * 30f
+                var diff = (deg - sweep) % 360f
+                if (diff < 0f) diff += 360f
+                val grow = (1f - diff / 130f).coerceIn(0f, 1f)
+                if (grow > 0.03f) {
+                    crystalShard(
+                        scratch, pt(c, r * 1.30f, deg), deg,
+                        r * (0.18f + 0.42f * grow), r * 0.13f,
+                        Color.White, Color(0xFFBAE6FD), Color(0xFF0284C7), 0.35f + 0.60f * grow,
+                    )
+                }
+            }
+        }
+        "rasi_bintang" -> {
+            // Bintang jatuh melintasi peta rasi berkala
+            val life = fract(2f * p)
+            val from = Offset(c.x - r * 1.95f + life * r * 3.1f, c.y - r * 1.75f + life * r * 1.15f)
+            drawLine(
+                Color.White, Offset(from.x - r * 0.55f, from.y - r * 0.20f), from,
+                r * 0.030f, StrokeCap.Round, alpha = sin((PI * life).toFloat()) * 0.9f,
+            )
+            sparkle(scratch, from, r * 0.15f, Color.White, sin((PI * life).toFloat()), rotDeg = 30f)
+        }
+        "emas_klasik" -> {
+            // Kilau koin emas menyala bergiliran mengelilingi ring ukiran
+            for (i in 0 until 12) {
+                val deg = i * 30f + 15f
+                val glow = pulse(p, 1, -i / 12f)
+                val pos = pt(c, r * 1.72f, deg)
+                drawCircle(Color(0xFFD4AF37), r * (0.055f + 0.030f * glow), pos, alpha = 0.45f + 0.50f * glow)
+                sparkle(scratch, pos, r * 0.10f, Color(0xFFF6E2A0), glow, rotDeg = 60f * p + i * 30f)
+            }
+        }
+        "chaos_nova" -> {
+            // Pecahan kacau: orbit radius acak berubah tiap kuantum fase
+            val q = floor(p * 10f).toInt()
+            val cols = arrayOf(Color(0xFFEF4444), Color(0xFFFACC15), Color(0xFF22D3EE), Color(0xFFA855F7), Color(0xFF4ADE80))
+            for (i in 0 until 10) {
+                val deg = hash01(q * 10 + i, 631) * 360f + 360f * p * (if (i % 2 == 0) 1f else -1.4f)
+                val pos = pt(c, r * (1.45f + hash01(q * 10 + i, 632) * 0.60f), deg)
+                crystalShard(
+                    scratch, pos, deg, r * 0.24f, r * 0.11f,
+                    Color.White, cols[i % cols.size], cols[(i + 2) % cols.size], 0.92f,
+                )
+            }
+        }
+        "tinta_sumi" -> {
+            // Kepala kuas menyapu melingkar meninggalkan jejak tinta memudar
+            val headDeg = 360f * p - 90f
+            for (k in 0 until 7) {
+                arcSeg(
+                    c, r * 1.58f, headDeg - (k + 1) * 17f, 15f,
+                    if (k % 3 == 2) Color(0xFFDC2626) else Color(0xFFE2E8F0),
+                    r * (0.085f - k * 0.010f), alpha = 0.85f - k * 0.11f,
+                )
+            }
+            val head = pt(c, r * 1.58f, headDeg)
+            drawCircle(Color(0xFF0F172A), r * 0.10f, head, alpha = 0.95f)
+            drawCircle(Color.White, r * 0.045f, Offset(head.x - r * 0.03f, head.y - r * 0.03f), alpha = 0.9f)
+            for (i in 0 until 5) {
+                val life = fract(p + hash01(i, 641))
+                val pos = pt(c, r * (1.70f + life * 0.40f), headDeg - 30f - i * 26f)
+                drawCircle(Color(0xFFE2E8F0), r * 0.030f, pos, alpha = (1f - life) * 0.8f)
+            }
+        }
+        "supernova" -> {
+            // Ledakan berdenyut: sinar memanjang-pendek + gelombang kejut ganda
+            for (i in 0 until 12) {
+                val deg = i * 30f + 18f * sin(twoPi * p)
+                val len = r * (1.55f + 0.55f * pulse(p, 2, i / 12f))
+                drawLine(
+                    if (i % 2 == 0) Color(0xFFFBBF24) else Color(0xFFF472B6),
+                    pt(c, r * 1.32f, deg), pt(c, len, deg),
+                    r * 0.040f, StrokeCap.Round, alpha = 0.75f,
+                )
+            }
+            shockwave(c, r, p, cycles = 2, color = Color(0xFFFDE68A), width = 0.024f)
+        }
+        "sakura_bloom" -> {
+            // Pusaran kelopak: cincin kelopak berputar mengelilingi ring
+            for (i in 0 until 10) {
+                val deg = 360f * p + i * 36f
+                val pos = pt(c, r * (1.62f + 0.14f * sin(twoPi * 2f * p + i)), deg)
+                feather(
+                    scratch, pos, deg + 90f,
+                    len = r * 0.30f, width = r * 0.16f,
+                    color = lerp(Color(0xFFF472B6), Color.White, (i % 3) * 0.25f),
+                    alpha = 0.90f, veinColor = Color(0xFFDB2777),
+                )
+            }
+        }
+        "petir" -> {
+            // Sambaran utama dari langit ke puncak ring, berkedip tajam
+            val strike = fract(3f * p)
+            if (strike < 0.30f) {
+                val alpha = (1f - strike / 0.30f).coerceIn(0f, 1f)
+                jaggedBolt(
+                    scratch, Offset(c.x + r * 0.35f, c.y - r * 2.15f), pt(c, r * 1.18f, -78f),
+                    seed = floor(p * 3f).toInt() * 17 + 3, jitter = r * 0.20f,
+                    color = Color(0xFFFDE047), width = r * 0.040f, alpha = alpha,
+                )
+                drawCircle(Color(0xFFFEF9C3), r * 0.22f, pt(c, r * 1.18f, -78f), alpha = alpha * 0.55f)
+            }
+        }
+        "bayangan" -> {
+            // Gumpalan asap gelap bergeser tangensial berlawanan arah ring
+            for (i in 0 until 7) {
+                val deg = -360f * p + i * 51f
+                val pos = pt(c, r * (1.52f + 0.18f * sin(twoPi * p + i * 1.3f)), deg)
+                drawCircle(Color(0xFF1E1B4B), r * (0.20f + 0.05f * sin(twoPi * 2f * p + i)), pos, alpha = 0.42f)
+                drawCircle(Color(0xFF6D28D9), r * 0.10f, pos, alpha = 0.30f)
+            }
+        }
+        "neon_cyber" -> {
+            // Pulsa data berlari menyusuri sudut-sudut heksagon
+            for (k in 0 until 3) {
+                val deg = 360f * 2f * p + k * 120f
+                val pos = pt(c, r * 1.58f, deg)
+                drawCircle(Color(0xFF22D3EE), r * 0.11f, pos, alpha = 0.40f)
+                drawCircle(Color.White, r * 0.050f, pos)
+                arcSeg(c, r * 1.58f, deg - 42f, 38f, Color(0xFFF472B6), r * 0.028f, alpha = 0.65f)
+            }
+        }
+        "ombak_laut" -> {
+            // Puncak buih berjalan mengelilingi gelombang
+            for (i in 0 until 9) {
+                val deg = 360f * p + i * 40f
+                val pos = pt(c, r * (1.66f + 0.13f * sin((deg * PI / 180.0 * 5 + twoPi * 2f * p).toFloat())), deg)
+                drawCircle(Color.White, r * (0.045f + 0.030f * pulse(p, 3, i / 9f)), pos, alpha = 0.85f)
+            }
+        }
+        "hellfire" -> {
+            // Lidah api raksasa berkedip tak beraturan di empat penjuru
+            for (i in 0 until 4) {
+                val deg = i * 90f + 45f
+                val flick = 0.75f + 0.45f * hash01(floor(p * 14f).toInt() * 4 + i, 651)
+                flame(
+                    scratch, pt(c, r * 1.16f, deg), deg,
+                    len = r * 0.85f * flick, width = r * 0.34f,
+                    outer = Color(0xFFDC2626), inner = Color(0xFFFDE68A), alpha = 0.92f,
+                    sway = r * 0.10f * sin(twoPi * 5f * p + i * 1.7f),
+                )
+            }
+        }
+        "prisma" -> {
+            // Pecahan prisma berputar membiaskan sinar warna berganti
+            val cols = arrayOf(Color(0xFFEF4444), Color(0xFFF59E0B), Color(0xFF4ADE80), Color(0xFF38BDF8), Color(0xFFA855F7))
+            for (i in 0 until 5) {
+                val deg = 360f * p + i * 72f
+                val pos = pt(c, r * 1.66f, deg)
+                crystalShard(
+                    scratch, pos, deg + 90f * sin(twoPi * 2f * p + i),
+                    r * 0.34f, r * 0.16f, Color.White, cols[i], cols[(i + 2) % cols.size], 0.95f,
+                )
+                drawLine(cols[i], pt(c, r * 1.30f, deg), pos, r * 0.024f, StrokeCap.Round, alpha = 0.55f)
+            }
+        }
+        "aura_anime" -> {
+            // Gelombang energi bergerigi mengembang keluar berulang
+            for (k in 0 until 2) {
+                val life = fract(2f * p + k * 0.5f)
+                val rad = r * (1.30f + life * 0.85f)
+                scratch.reset()
+                for (s in 0..35) {
+                    val deg = s * 10f
+                    val jag = if (s % 2 == 0) 1.10f else 0.94f
+                    val pos = pt(c, rad * jag, deg + 40f * life)
+                    if (s == 0) scratch.moveTo(pos.x, pos.y) else scratch.lineTo(pos.x, pos.y)
+                }
+                scratch.close()
+                drawPath(
+                    scratch, Color(0xFFFDE68A), alpha = (1f - life) * 0.65f,
+                    style = Stroke(r * 0.045f, join = StrokeJoin.Round),
+                )
+            }
+        }
+        "katana" -> {
+            // Tebasan kilat melengkung menyapu separuh ring berkala
+            val life = fract(2f * p)
+            if (life < 0.45f) {
+                val sweep = -170f + (life / 0.45f) * 200f
+                arcSeg(c, r * 1.62f, sweep - 46f, 44f, Color(0xFFE2E8F0), r * 0.055f, alpha = (1f - life / 0.45f) * 0.9f)
+                arcSeg(c, r * 1.62f, sweep - 20f, 18f, Color.White, r * 0.035f, alpha = (1f - life / 0.45f))
+                sparkle(scratch, pt(c, r * 1.62f, sweep), r * 0.16f, Color.White, 1f - life / 0.45f, rotDeg = sweep)
+            }
+        }
+        "hologram" -> {
+            // Garis pindai vertikal menyapu naik-turun + glitch sesaat
+            val scanY = c.y - r * 1.85f + (0.5f + 0.5f * sin(twoPi * p)) * r * 3.70f
+            drawLine(
+                Color(0xFF67E8F9), Offset(c.x - r * 1.85f, scanY), Offset(c.x + r * 1.85f, scanY),
+                r * 0.030f, StrokeCap.Round, alpha = 0.55f,
+            )
+            drawLine(
+                Color.White, Offset(c.x - r * 1.55f, scanY), Offset(c.x + r * 1.55f, scanY),
+                r * 0.014f, StrokeCap.Round, alpha = 0.75f,
+            )
+            val q = floor(p * 12f).toInt()
+            if (hash01(q, 661) > 0.62f) {
+                val deg = hash01(q, 662) * 360f
+                arcSeg(c, r * 1.52f, deg, 34f, Color(0xFFF472B6), r * 0.035f, alpha = 0.85f)
+                arcSeg(c, r * 1.60f, deg + 6f, 34f, Color(0xFF22D3EE), r * 0.035f, alpha = 0.85f)
+            }
+        }
+        "lubang_hitam" -> {
+            // Aliran partikel spiral tersedot masuk ke cakram akresi
+            for (i in 0 until 12) {
+                val life = fract(p + hash01(i, 671))
+                val deg = hash01(i, 672) * 360f + life * 260f
+                val pos = pt(c, r * (2.10f - life * 0.82f), deg)
+                drawCircle(
+                    if (i % 3 == 0) Color.White else Color(0xFFFB923C),
+                    r * (0.060f - life * 0.032f), pos,
+                    alpha = sin((PI * life).toFloat()).coerceIn(0f, 1f) * 0.95f,
+                )
+            }
+        }
+        "clockwork" -> {
+            // Bandul jam berayun di dasar + detak jarum detik melompat
+            val swing = 26f * sin(twoPi * 2f * p)
+            val pivot = pt(c, r * 1.30f, 90f)
+            val bob = pt(pivot, r * 0.72f, 90f + swing)
+            drawLine(Color(0xFFD97706), pivot, bob, r * 0.035f, StrokeCap.Round, alpha = 0.95f)
+            drawCircle(Color(0xFFF59E0B), r * 0.14f, bob)
+            drawCircle(Color(0xFFFDE68A), r * 0.085f, bob)
+            val tickDeg = -90f + floor(p * 12f) * 30f
+            drawLine(
+                Color(0xFFFDE68A), pt(c, r * 1.42f, tickDeg), pt(c, r * 1.72f, tickDeg),
+                r * 0.040f, StrokeCap.Round, alpha = 0.95f,
+            )
+        }
+        "sulur_hutan" -> {
+            // Ujung sulur tumbuh mengelilingi ring, daun mekar di belakangnya
+            val headDeg = 360f * p - 90f
+            for (k in 0 until 8) {
+                val deg = headDeg - k * 16f
+                val pos = pt(c, r * 1.58f, deg)
+                drawCircle(Color(0xFF22C55E), r * (0.045f + k * 0.006f), pos, alpha = 0.95f - k * 0.09f)
+                if (k % 2 == 1) {
+                    feather(
+                        scratch, pos, deg + 55f,
+                        len = r * (0.20f + k * 0.022f), width = r * 0.13f,
+                        color = Color(0xFF4ADE80), alpha = 0.92f - k * 0.08f,
+                        veinColor = Color(0xFF14532D),
+                    )
+                }
+            }
+            sparkle(scratch, pt(c, r * 1.58f, headDeg), r * 0.12f, Color(0xFFBBF7D0), 0.9f, rotDeg = headDeg)
+        }
+        "pixel_retro" -> {
+            // Sprite hati piksel melompat + blok bonus berkedip pola arcade
+            val hop = kotlin.math.abs(sin(twoPi * 2f * p))
+            val pos = Offset(c.x, c.y - r * (1.72f + 0.22f * hop))
+            val s = r * 0.13f
+            val rows = arrayOf("XX.XX", "XXXXX", ".XXX.", "..X..")
+            for (row in rows.indices) {
+                for (colI in 0 until 5) {
+                    if (rows[row][colI] == 'X') {
+                        drawRect(
+                            Color(0xFFEF4444),
+                            topLeft = Offset(pos.x + (colI - 2.5f) * s, pos.y + (row - 2f) * s),
+                            size = Size(s * 0.92f, s * 0.92f),
+                        )
+                    }
+                }
+            }
+            val q = floor(p * 8f).toInt()
+            for (i in 0 until 6) {
+                if (hash01(q * 6 + i, 681) > 0.45f) {
+                    val deg = i * 60f + 30f
+                    val bp = pt(c, r * 2.02f, deg)
+                    drawRect(
+                        Color(0xFFFACC15),
+                        topLeft = Offset(bp.x - r * 0.07f, bp.y - r * 0.07f),
+                        size = Size(r * 0.14f, r * 0.14f), alpha = 0.95f,
+                    )
+                }
+            }
+        }
+        else -> Unit
+    }
+}
+
 private fun DrawScope.drawProfileBorder(
     id: String, p: Float, scratch: Path, clipScratch: Path, overflow: Float,
 ) {
@@ -1762,7 +2217,7 @@ private fun DrawScope.drawProfileBorder(
 
         "sakura" -> {
             val pink = Color(0xFFF2A7C3)
-            metallicRing(scratch, c, r, p, Color(0xFF8A4B5E), pink, Color(0xFFFFF0F5), width = 0.034f, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF8A4B5E), pink, Color(0xFFFFF0F5), width = 0.034f, shineCycles = 0)
             blossom(
                 scratch, pt(c, r * 1.329f, -138f), r * 0.31f, pink, 0.97f,
                 rotDeg = -18f + 13f * sin(twoPi * p),
@@ -1786,7 +2241,7 @@ private fun DrawScope.drawProfileBorder(
         }
 
         "ocean" -> {
-            metallicRing(scratch, c, r, p, Color(0xFF075985), Color(0xFF38BDF8), Color(0xFFE0F2FE), width = 0.034f)
+            metallicRing(scratch, c, r, p, Color(0xFF075985), Color(0xFF38BDF8), Color(0xFFE0F2FE), width = 0.034f, shineCycles = 1)
             // Ombak beriak di busur bawah (tiga lapisan)
             val waveCols = arrayOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFFBAE6FD))
             for (layer in 0 until 3) {
@@ -1831,7 +2286,7 @@ private fun DrawScope.drawProfileBorder(
             val flap = 3.5f * sin(twoPi * 2 * p)
             cyberWing(scratch, c, r, -1, violet, cyan, p, flapDeg = flap)
             cyberWing(scratch, c, r, 1, violet, cyan, p, flapDeg = flap)
-            metallicRing(scratch, c, r, p, Color(0xFF312E81), violet, Color.White, width = 0.034f, shineCycles = 2)
+            metallicRing(scratch, c, r, p, Color(0xFF312E81), violet, Color.White, width = 0.034f, shineCycles = 3)
             hexRing(scratch, c, r * 1.494f, 360f * p * 0.5f + 30f, laser, r * 0.030f, 0.90f)
             hexRing(scratch, c, r * 1.494f, 360f * p * 0.5f + 33f, cyan, r * 0.012f, 0.55f)
             // Lingkaran laser kuning luar seperti referensi
@@ -1882,7 +2337,7 @@ private fun DrawScope.drawProfileBorder(
                     alpha = 0.16f + 0.10f * pulse(p, 2, i * 0.13f),
                 )
             }
-            metallicRing(scratch, c, r, p, Color(0xFF92400E), gold, goldLight, width = 0.040f, double = true)
+            metallicRing(scratch, c, r, p, Color(0xFF92400E), gold, goldLight, width = 0.040f, double = true, shineCycles = 1)
             runeRing(scratch, c, r, p, goldLight)
             haloGold(c, r, p, gold, goldLight)
             gemDiamond(scratch, c, r, 90f, r * 0.105f, goldLight)
@@ -1968,7 +2423,7 @@ private fun DrawScope.drawProfileBorder(
                     style = Stroke(r * (0.080f - layer * 0.013f), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
-            metallicRing(scratch, c, r, p, Color(0xFF164E63), teal, Color(0xFFE9D5FF), width = 0.036f, double = true, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF164E63), teal, Color(0xFFE9D5FF), width = 0.036f, double = true, shineDir = -1, shineCycles = 1)
             // Tornado berputar di dasar: elips menyempit ke bawah
             for (i in 0 until 4) {
                 val t = i / 3f
@@ -1994,7 +2449,7 @@ private fun DrawScope.drawProfileBorder(
         }
 
         "frost" -> {
-            metallicRing(scratch, c, r, p, Color(0xFF155E75), Color(0xFF7DD3FC), Color.White, width = 0.034f, double = true)
+            metallicRing(scratch, c, r, p, Color(0xFF155E75), Color(0xFF7DD3FC), Color.White, width = 0.034f, double = true, shineCycles = 0)
             val light = Color(0xFFE0F2FE)
             val mid = Color(0xFF7DD3FC)
             val deep = Color(0xFF0284C7)
@@ -2036,7 +2491,7 @@ private fun DrawScope.drawProfileBorder(
         }
 
         "rasi_bintang" -> {
-            metallicRing(scratch, c, r, p, Color(0xFF312E81), Color(0xFF818CF8), Color(0xFFE0E7FF), width = 0.032f, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF312E81), Color(0xFF818CF8), Color(0xFFE0E7FF), width = 0.032f, shineCycles = 0)
             // Peta rasi: bintang tetap di annulus + garis penghubung berpendar
             val starDegs = floatArrayOf(-165f, -128f, -96f, -58f, -24f, 14f, 48f, 84f, 118f, 152f, 186f, 222f)
             val starRad = floatArrayOf(1.564f, 1.799f, 1.470f, 1.846f, 1.540f, 1.776f, 1.494f, 1.823f, 1.517f, 1.799f, 1.470f, 1.752f)
@@ -2077,7 +2532,7 @@ private fun DrawScope.drawProfileBorder(
         "emas_klasik" -> {
             val gold = Color(0xFFD4AF37)
             val goldLight = Color(0xFFF6E2A0)
-            metallicRing(scratch, c, r, p, Color(0xFF713F12), gold, goldLight, width = 0.044f, double = true)
+            metallicRing(scratch, c, r, p, Color(0xFF713F12), gold, goldLight, width = 0.044f, double = true, shineCycles = 1)
             // Ukiran: tick radial halus + pola belah ketupat kecil mengelilingi ring
             tickRing(c, r, 1.411f, p, count = 36, color = gold, len = r * 0.075f, width = r * 0.014f, alpha = 0.55f)
             // Ring luar tipis + tick berlawanan arah: bingkai klasik berlapis
@@ -2278,7 +2733,7 @@ private fun DrawScope.drawProfileBorder(
             val pinkLight = Color(0xFFFBCFE8)
             // Glow merah muda berlapis + ring rose-gold tebal (beda dari Sakura gratis)
             ringStroke(c, r * 1.305f, pink, r * 0.16f, alpha = 0.14f + 0.07f * pulse(p, 2))
-            metallicRing(scratch, c, r, p, Color(0xFF9D174D), pink, pinkLight, width = 0.040f, double = true, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF9D174D), pink, pinkLight, width = 0.040f, double = true, shineCycles = 0)
             // Tiga bunga sakura besar di ring
             blossom(scratch, pt(c, r * 1.30f, -140f), r * 0.26f, pink, 0.98f, rotDeg = -16f + 12f * sin(twoPi * p))
             blossom(scratch, pt(c, r * 1.30f, -38f), r * 0.23f, pink, 0.96f, rotDeg = 20f - 10f * sin(twoPi * p + 1.2f))
@@ -2346,7 +2801,7 @@ private fun DrawScope.drawProfileBorder(
                     )
                 }
             }
-            metallicRing(scratch, c, r, p, Color(0xFF1E1B4B), Color(0xFF6D28D9), Color(0xFFC4B5FD), width = 0.036f, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF1E1B4B), Color(0xFF6D28D9), Color(0xFFC4B5FD), width = 0.036f, shineCycles = 0)
             // Pusaran asap kecil di sisi bawah
             for (side in intArrayOf(-1, 1)) {
                 val center = Offset(c.x + side * r * 1.423f, c.y + r * 0.98f)
@@ -2431,7 +2886,7 @@ private fun DrawScope.drawProfileBorder(
                     style = Stroke(r * (0.060f - layer * 0.010f), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
-            metallicRing(scratch, c, r, p, Color(0xFF075985), Color(0xFF38BDF8), Color(0xFFE0F2FE), width = 0.034f)
+            metallicRing(scratch, c, r, p, Color(0xFF075985), Color(0xFF38BDF8), Color(0xFFE0F2FE), width = 0.034f, shineCycles = 1)
             // Buih di puncak gelombang + gelembung naik di kedua sisi
             for (i in 0 until 10) {
                 val deg = i * 36f + 30f * sin(twoPi * p + i)
@@ -2649,7 +3104,7 @@ private fun DrawScope.drawProfileBorder(
                     drawCircle(Color(0xFFD4AF37), r * 0.072f, Offset(bladeBase.x, gripBottom + r * 0.03f))
                 }
             }
-            metallicRing(scratch, c, r, p, Color(0xFF334155), Color(0xFFCBD5E1), Color.White, width = 0.036f, double = true)
+            metallicRing(scratch, c, r, p, Color(0xFF334155), Color(0xFFCBD5E1), Color.White, width = 0.036f, double = true, shineCycles = 1)
             // Sabetan kilat melengkung menyapu ring
             val slash = -140f + 280f * fract(2f * p)
             val slashAlpha = sin((PI * fract(2f * p)).toFloat()).coerceIn(0f, 1f)
@@ -2766,7 +3221,7 @@ private fun DrawScope.drawProfileBorder(
             val brass = Color(0xFFD97706)
             val brassLight = Color(0xFFFBBF24)
             val dark = Color(0xFF451A03)
-            metallicRing(scratch, c, r, p, dark, brass, brassLight, width = 0.038f, double = true, shineDir = -1)
+            metallicRing(scratch, c, r, p, dark, brass, brassLight, width = 0.038f, double = true, shineCycles = 0)
             // Tanda jam mengelilingi ring
             for (i in 0 until 12) {
                 val deg = i * 30f - 90f
@@ -2807,7 +3262,7 @@ private fun DrawScope.drawProfileBorder(
         "sulur_hutan" -> {
             val leaf = Color(0xFF22C55E)
             val leafLight = Color(0xFF86EFAC)
-            metallicRing(scratch, c, r, p, Color(0xFF14532D), leaf, leafLight, width = 0.034f, shineDir = -1)
+            metallicRing(scratch, c, r, p, Color(0xFF14532D), leaf, leafLight, width = 0.034f, shineCycles = 0)
             // Sulur melingkar spiral dua lapis mengelilingi ring
             for (layer in 0 until 2) {
                 scratch.reset()
@@ -2920,6 +3375,425 @@ private fun DrawScope.drawProfileBorder(
                 }
             }
         }
+
+        // ---- Tambahan gratis sedikit mewah ----
+        "mutiara_senja" -> {
+            // Langit senja: busur gradasi jingga-merah muda di atas, mutiara
+            // mengelilingi ring berpendar BERGILIRAN searah jarum jam.
+            val sunset = arrayOf(Color(0xFFFB923C), Color(0xFFF472B6), Color(0xFFA78BFA))
+            for (layer in 0 until 3) {
+                arcSeg(
+                    c, r * (1.55f + layer * 0.22f), -172f + 6f * sin(twoPi * p + layer),
+                    164f, sunset[layer], r * 0.085f, alpha = 0.42f - layer * 0.09f,
+                )
+            }
+            metallicRing(scratch, c, r, p, Color(0xFF9D174D), Color(0xFFF9A8D4), Color.White, width = 0.034f, shineCycles = 1)
+            for (i in 0 until 16) {
+                val deg = i * 22.5f
+                val glow = pulse(p, 1, -i / 16f)
+                val pos = pt(c, r * 1.34f, deg)
+                drawCircle(Color(0xFFFBCFE8), r * (0.055f + 0.045f * glow), pos, alpha = 0.35f + 0.55f * glow)
+                drawCircle(Color.White, r * 0.030f, Offset(pos.x - r * 0.018f, pos.y - r * 0.018f), alpha = 0.85f)
+            }
+            gemDiamond(scratch, c, r, 90f, r * 0.11f, Color(0xFFFDE68A))
+            embers(c, r, p, count = 6, salt = 801, color = Color(0xFFFBCFE8), cycles = 1)
+        }
+
+        "daun_emas" -> {
+            // Daun emas berputar terbawa angin: posisi mengelilingi foto,
+            // tiap daun berputar pada porosnya sendiri, radius naik-turun.
+            metallicRing(scratch, c, r, p, Color(0xFF713F12), Color(0xFFF59E0B), Color(0xFFFDE68A), width = 0.034f, shineCycles = 0)
+            arcSeg(c, r * 1.52f, 360f * p, 210f, Color(0xFFD97706), r * 0.022f, alpha = 0.45f)
+            arcSeg(c, r * 1.78f, -360f * p + 140f, 150f, Color(0xFFFBBF24), r * 0.016f, alpha = 0.35f)
+            for (i in 0 until 9) {
+                val life = fract(p + i / 9f)
+                val deg = life * 360f + hash01(i, 811) * 30f
+                val rad = r * (1.42f + 0.42f * sin(twoPi * (2f * life + hash01(i, 812))))
+                val pos = pt(c, rad, deg)
+                feather(
+                    scratch, pos, deg + 90f + 160f * life,
+                    len = r * (0.30f + hash01(i, 813) * 0.14f), width = r * 0.15f,
+                    color = lerp(Color(0xFFD97706), Color(0xFFFDE68A), hash01(i, 814)),
+                    alpha = 0.55f + 0.40f * sin((PI * life).toFloat()),
+                    veinColor = Color(0xFF92400E),
+                )
+            }
+            sparkle(scratch, pt(c, r * 1.62f, -60f + 40f * sin(twoPi * p)), r * 0.13f, Color(0xFFFDE68A), 0.9f, rotDeg = 90f * p)
+        }
+
+        "kristal_ungu" -> {
+            // Ametis: gugusan kristal ungu di bawah & atas berdenyut cahaya
+            // dari dalam bergantian, serpihan kecil melayang naik perlahan.
+            metallicRing(scratch, c, r, p, Color(0xFF581C87), Color(0xFFC084FC), Color(0xFFF3E8FF), width = 0.034f, shineCycles = 0)
+            val cluster = arrayOf(
+                Triple(58f, 0.52f, 0.20f), Triple(90f, 0.68f, 0.24f), Triple(122f, 0.52f, 0.20f),
+                Triple(-58f, 0.40f, 0.17f), Triple(-90f, 0.52f, 0.20f), Triple(-122f, 0.40f, 0.17f),
+                Triple(178f, 0.34f, 0.15f), Triple(2f, 0.34f, 0.15f),
+            )
+            for ((index, shardDef) in cluster.withIndex()) {
+                val (deg, len, width) = shardDef
+                val breathe = 1f + 0.10f * pulse(p, 2, index * 0.19f)
+                crystalShard(
+                    scratch, pt(c, r * 1.06f, deg), deg, r * len * breathe, r * width,
+                    Color(0xFFF3E8FF), Color(0xFFC084FC), Color(0xFF7E22CE), 0.97f,
+                )
+                val tip = pt(c, r * (1.06f + len * breathe), deg)
+                sparkle(scratch, tip, r * 0.10f, Color.White, 0.35f + 0.60f * pulse(p, 3, index * 0.23f), rotDeg = 45f * p + index * 30f)
+            }
+            for (i in 0 until 7) {
+                val life = fract(p + hash01(i, 821))
+                val side = if (i % 2 == 0) 1f else -1f
+                val pos = Offset(
+                    c.x + side * r * (1.45f + hash01(i, 822) * 0.45f),
+                    c.y + r * 1.55f - life * r * 3.10f,
+                )
+                crystalShard(
+                    scratch, pos, -90f + 40f * sin(twoPi * (life + hash01(i, 823))),
+                    r * 0.20f, r * 0.09f,
+                    Color(0xFFF3E8FF), Color(0xFFC084FC), Color(0xFF7E22CE),
+                    sin((PI * life).toFloat()).coerceIn(0f, 1f) * 0.85f,
+                )
+            }
+        }
+
+        "pita_bintang" -> {
+            // Pita cahaya bergelombang mengelilingi foto + komet kecil
+            // mengejar ekornya sendiri, bintang berkelip di sepanjang pita.
+            metallicRing(scratch, c, r, p, Color(0xFF1E3A8A), Color(0xFF93C5FD), Color.White, width = 0.032f, shineCycles = 1)
+            for (layer in 0 until 2) {
+                scratch.reset()
+                for (s in 0..47) {
+                    val deg = s * 7.5f
+                    val rad = r * (1.58f + layer * 0.20f) +
+                        r * 0.13f * sin((deg * PI / 180.0 * 3 + twoPi * (if (layer == 0) 2f else -1f) * p + layer * 2.1f).toFloat())
+                    val pos = pt(c, rad, deg)
+                    if (s == 0) scratch.moveTo(pos.x, pos.y) else scratch.lineTo(pos.x, pos.y)
+                }
+                drawPath(
+                    scratch, if (layer == 0) Color(0xFF60A5FA) else Color(0xFFF9A8D4),
+                    alpha = 0.55f - layer * 0.15f,
+                    style = Stroke(r * (0.055f - layer * 0.015f), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+            val cometDeg = 360f * 2f * p - 90f
+            arcSeg(c, r * 1.86f, cometDeg - 68f, 62f, Color(0xFFBFDBFE), r * 0.045f, alpha = 0.55f)
+            arcSeg(c, r * 1.86f, cometDeg - 34f, 30f, Color.White, r * 0.035f, alpha = 0.85f)
+            val comet = pt(c, r * 1.86f, cometDeg)
+            drawCircle(Color(0xFF93C5FD), r * 0.13f, comet, alpha = 0.40f)
+            sparkle(scratch, comet, r * 0.17f, Color.White, 0.95f, rotDeg = cometDeg)
+            starField(scratch, c, r, p, count = 7, salt = 831, color = Color(0xFFBFDBFE))
+        }
+
+        // ---- Tambahan level ----
+        "karang_merah" -> {
+            // Karang bercabang bergoyang arus di dasar, gelembung naik,
+            // ikan kecil berenang melengkung mengelilingi sisi foto.
+            metallicRing(scratch, c, r, p, Color(0xFF881337), Color(0xFFFB7185), Color(0xFFFFE4E6), width = 0.034f, shineCycles = 0)
+            for (i in 0 until 7) {
+                val deg = 38f + i * 17f
+                val sway = 5f * sin(twoPi * 2f * p + i * 0.8f)
+                val base = pt(c, r * 1.10f, deg)
+                val tip = pt(c, r * (1.55f + 0.16f * sin((PI * i / 6f).toFloat())), deg + sway)
+                drawLine(Color(0xFFF43F5E), base, tip, r * 0.075f, StrokeCap.Round, alpha = 0.95f)
+                val mid = Offset((base.x + tip.x) / 2f, (base.y + tip.y) / 2f)
+                drawLine(Color(0xFFFB7185), mid, pt(mid, r * 0.30f, deg - 38f + sway), r * 0.050f, StrokeCap.Round, alpha = 0.90f)
+                drawLine(Color(0xFFFDA4AF), mid, pt(mid, r * 0.26f, deg + 40f + sway), r * 0.045f, StrokeCap.Round, alpha = 0.90f)
+                drawCircle(Color(0xFFFFE4E6), r * 0.045f, tip, alpha = 0.95f)
+            }
+            for (i in 0 until 6) {
+                val life = fract(2f * p + hash01(i, 841))
+                val side = if (i % 2 == 0) 1f else -1f
+                val pos = Offset(
+                    c.x + side * r * (1.38f + hash01(i, 842) * 0.35f) + sin(twoPi * (2f * life + i)) * r * 0.05f,
+                    c.y + r * 1.45f - life * r * 2.90f,
+                )
+                ringStroke(pos, r * (0.045f + hash01(i, 843) * 0.04f), Color(0xFFBAE6FD), r * 0.018f, alpha = sin((PI * life).toFloat()) * 0.9f)
+            }
+            for (i in 0 until 3) {
+                val life = fract(p + i / 3f)
+                val deg = -160f + life * 320f
+                val pos = pt(c, r * 1.78f, deg)
+                val flip = if (deg > 90f || deg < -90f) -1f else 1f
+                scratch.reset()
+                scratch.moveTo(pos.x + flip * r * 0.16f, pos.y)
+                scratch.quadraticTo(pos.x, pos.y - r * 0.10f, pos.x - flip * r * 0.10f, pos.y)
+                scratch.quadraticTo(pos.x, pos.y + r * 0.10f, pos.x + flip * r * 0.16f, pos.y)
+                scratch.close()
+                drawPath(scratch, Color(0xFFFBBF24), alpha = 0.92f)
+                scratch.reset()
+                scratch.moveTo(pos.x - flip * r * 0.10f, pos.y)
+                scratch.lineTo(pos.x - flip * r * 0.22f, pos.y - r * 0.09f)
+                scratch.lineTo(pos.x - flip * r * 0.22f, pos.y + r * 0.09f)
+                scratch.close()
+                drawPath(scratch, Color(0xFFF59E0B), alpha = 0.92f)
+                drawCircle(Color(0xFF1E293B), r * 0.020f, Offset(pos.x + flip * r * 0.08f, pos.y - r * 0.02f))
+            }
+        }
+
+        "aurora_kutub" -> {
+            // Tirai aurora tiga warna bergelombang di busur atas dengan
+            // lipatan cahaya berjalan, salju turun, bintang kutub berkelip.
+            val auroraCols = arrayOf(Color(0xFF34D399), Color(0xFF2DD4BF), Color(0xFF818CF8))
+            for (layer in 0 until 3) {
+                scratch.reset()
+                for (s in 0..40) {
+                    val deg = -175f + s * 4.25f
+                    val rad = r * (1.42f + layer * 0.24f) +
+                        r * 0.16f * sin((deg * PI / 180.0 * 4 + twoPi * 2f * p + layer * 1.9f).toFloat())
+                    val pos = pt(c, rad, deg)
+                    if (s == 0) scratch.moveTo(pos.x, pos.y) else scratch.lineTo(pos.x, pos.y)
+                }
+                drawPath(
+                    scratch, auroraCols[layer], alpha = 0.50f - layer * 0.10f,
+                    style = Stroke(r * (0.16f - layer * 0.03f), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+            metallicRing(scratch, c, r, p, Color(0xFF064E3B), Color(0xFF6EE7B7), Color.White, width = 0.034f, shineCycles = 0)
+            for (i in 0 until 12) {
+                val life = fract(p + hash01(i, 851))
+                val side = if (hash01(i, 852) > 0.5f) 1f else -1f
+                val pos = Offset(
+                    c.x + side * r * (1.25f + hash01(i, 853) * 0.85f) + sin(twoPi * (2f * life + i)) * r * 0.05f,
+                    c.y - r * 2.15f + life * r * 4.30f,
+                )
+                drawCircle(Color.White, r * (0.022f + hash01(i, 854) * 0.026f), pos, alpha = sin((PI * life).toFloat()) * 0.9f)
+            }
+            crystalShard(scratch, pt(c, r * 1.08f, 90f), 90f, r * 0.42f, r * 0.16f, Color.White, Color(0xFFA7F3D0), Color(0xFF059669), 0.95f)
+            starField(scratch, c, r, p, count = 6, salt = 855, color = Color(0xFFD1FAE5), degFrom = -175f, degSpan = 170f)
+        }
+
+        "raja_langit" -> {
+            // Pendamping level maksimum: sayap emas raja mengepak tegas,
+            // mahkota di puncak, permata berorbit CEPAT, ring heksagon.
+            val gold = Color(0xFFF59E0B)
+            val goldLight = Color(0xFFFDE68A)
+            val flap = 5f * sin(twoPi * 2f * p)
+            wingLayered(scratch, c, r, -1, Color(0xFF92400E), gold, goldLight, flapDeg = flap, scale = 1.10f, veinColor = Color(0xFF78350F))
+            wingLayered(scratch, c, r, 1, Color(0xFF92400E), gold, goldLight, flapDeg = flap, scale = 1.10f, veinColor = Color(0xFF78350F))
+            metallicRing(scratch, c, r, p, Color(0xFF713F12), gold, goldLight, width = 0.040f, double = true, shineCycles = 2)
+            hexRing(scratch, c, r * 1.58f, -360f * p + 30f, goldLight, r * 0.024f, 0.75f)
+            crownTop(scratch, c, r, p, gold, goldLight)
+            for (i in 0 until 5) {
+                val deg = 360f * 2f * p + i * 72f
+                gemDiamond(scratch, c, r, deg, r * 0.085f, if (i % 2 == 0) Color(0xFFDC2626) else Color(0xFF2563EB))
+            }
+            haloGold(c, r, p, gold, goldLight)
+            starField(scratch, c, r, p, count = 7, salt = 861, color = goldLight)
+        }
+
+        // ---- Tambahan streak ----
+        "api_biru" -> {
+            // Lidah api BIRU menjilat seluruh ring dengan flicker cepat
+            // tak beraturan, inti putih-biru, bara biru naik berputar.
+            metallicRing(scratch, c, r, p, Color(0xFF0C4A6E), Color(0xFF38BDF8), Color.White, width = 0.036f, shineCycles = 0)
+            flameArc(
+                scratch, c, r, p, fromDeg = -180f, toDeg = 180f, count = 18,
+                outer = Color(0xFF0369A1), mid = Color(0xFF38BDF8), inner = Color(0xFFE0F2FE), maxLen = 0.30f,
+            )
+            ringStroke(c, r * 1.22f, Color(0xFF38BDF8), r * 0.10f, alpha = 0.16f + 0.10f * pulse(p, 3))
+            embers(c, r, p, count = 10, salt = 871, color = Color(0xFF7DD3FC), cycles = 2)
+            bolt(scratch, pt(c, r * 1.72f, -90f), -90f, r * 0.30f, Color(0xFFBAE6FD), 0.55f + 0.45f * pulse(p, 4))
+        }
+
+        "bulan_purnama" -> {
+            // Fase bulan mengelilingi foto: delapan bulan kecil berubah
+            // fase bergiliran, bulan sabit besar berayun di kanan atas.
+            metallicRing(scratch, c, r, p, Color(0xFF334155), Color(0xFFCBD5E1), Color.White, width = 0.034f, shineCycles = 0)
+            dashedRing(c, r * 1.62f, Color(0xFF94A3B8), r * 0.014f, r * 0.10f, r * 0.08f, p * r * 0.72f, alpha = 0.45f)
+            for (i in 0 until 8) {
+                val deg = i * 45f + 14f * sin(twoPi * p)
+                val pos = pt(c, r * 1.62f, deg)
+                val phaseShift = fract(p + i / 8f)
+                drawCircle(Color(0xFF1E293B), r * 0.115f, pos, alpha = 0.95f)
+                drawCircle(Color(0xFFF1F5F9), r * 0.115f, Offset(pos.x + (phaseShift - 0.5f) * r * 0.16f, pos.y), alpha = 0.95f)
+                ringStroke(pos, r * 0.115f, Color(0xFFE2E8F0), r * 0.014f, alpha = 0.80f)
+            }
+            val moon = pt(c, r * 1.78f, -46f + 7f * sin(twoPi * p))
+            drawArc(
+                color = Color(0xFFFDE68A), startAngle = 48f, sweepAngle = 264f, useCenter = false,
+                topLeft = Offset(moon.x - r * 0.20f, moon.y - r * 0.20f),
+                size = Size(r * 0.40f, r * 0.40f), alpha = 0.98f,
+                style = Stroke(r * 0.115f, cap = StrokeCap.Round),
+            )
+            sparkle(scratch, pt(c, r * 1.85f, -118f), r * 0.15f, Color.White, 0.55f + 0.45f * pulse(p, 3), rotDeg = 60f * p)
+            starField(scratch, c, r, p, count = 8, salt = 881, color = Color(0xFFE2E8F0))
+        }
+
+        "abad_cahaya" -> {
+            // Pendamping streak maksimum: sayap cahaya PUTIH raksasa
+            // mengepak sangat perlahan, pilar sinar turun, gelombang
+            // cahaya mengembang, bulu cahaya jatuh — lebih agung dari Divine.
+            val flap = 3f * sin(twoPi * p)
+            wingLayered(scratch, c, r, -1, Color(0xFFD6C48A), Color(0xFFF5E7BC), Color.White, flapDeg = flap, scale = 1.16f, veinColor = Color(0xFFB45309))
+            wingLayered(scratch, c, r, 1, Color(0xFFD6C48A), Color(0xFFF5E7BC), Color.White, flapDeg = flap, scale = 1.16f, veinColor = Color(0xFFB45309))
+            for (i in -2..2) {
+                val top = Offset(c.x + i * r * 0.62f, c.y - r * 2.05f)
+                val bottom = pt(c, r * 1.28f, -90f + i * 19f)
+                drawLine(
+                    Color(0xFFFFF7CC), top, bottom, r * 0.10f, StrokeCap.Round,
+                    alpha = 0.13f + 0.11f * pulse(p, 1, i * 0.17f),
+                )
+            }
+            metallicRing(scratch, c, r, p, Color(0xFF92400E), Color(0xFFF6E2A0), Color.White, width = 0.042f, double = true, shineCycles = 1)
+            shockwave(c, r, p, cycles = 1, color = Color(0xFFFDE68A), width = 0.022f)
+            haloGold(c, r, p, Color(0xFFF59E0B), Color(0xFFFFF7CC))
+            runeRing(scratch, c, r, p, Color(0xFFFFF7CC), count = 16)
+            for (i in 0 until 4) {
+                val life = fract(p + hash01(i, 891))
+                val side = if (i % 2 == 0) 1f else -1f
+                val pos = Offset(
+                    c.x + side * r * (1.55f + 0.14f * sin(twoPi * (2f * life + i))),
+                    c.y - r * 1.45f + life * r * 2.90f,
+                )
+                feather(
+                    scratch, pos, 90f + side * (16f + 22f * sin(twoPi * 2f * life)),
+                    len = r * 0.36f, width = r * 0.13f,
+                    color = Color.White, alpha = sin((PI * life).toFloat()) * 0.60f,
+                    veinColor = Color(0xFFF59E0B),
+                )
+            }
+            gemDiamond(scratch, c, r, 90f, r * 0.12f, Color(0xFFFFF7CC))
+        }
+
+        // ---- Tambahan khusus developer ----
+        "naga_emas_agung" -> {
+            // Naga emas MELINGKARI foto: badan bersegmen berenang mengelilingi
+            // ring dengan kepala bermanik di depan, sayap naga emas mengepak,
+            // koin cahaya berpendar bergiliran.
+            val gold = Color(0xFFF59E0B)
+            val goldLight = Color(0xFFFDE68A)
+            val flap = 4.5f * sin(twoPi * 2f * p)
+            dragonWing(scratch, c, r, -1, Color(0xFF92400E), gold, goldLight, flapDeg = flap, alpha = 0.92f)
+            dragonWing(scratch, c, r, 1, Color(0xFF92400E), gold, goldLight, flapDeg = flap, alpha = 0.92f)
+            metallicRing(scratch, c, r, p, Color(0xFF713F12), gold, goldLight, width = 0.040f, double = true, shineCycles = 1)
+            val headDeg = 360f * p - 90f
+            for (i in 0 until 16) {
+                val deg = headDeg - i * 11f
+                val rad = r * (1.62f + 0.10f * sin(twoPi * (2f * p) - i * 0.55f))
+                val pos = pt(c, rad, deg)
+                val segR = r * (0.105f - i * 0.0045f)
+                drawCircle(if (i % 2 == 0) gold else Color(0xFFD97706), segR, pos, alpha = 0.96f)
+                drawCircle(goldLight, segR * 0.45f, Offset(pos.x - segR * 0.3f, pos.y - segR * 0.3f), alpha = 0.85f)
+                if (i % 3 == 0) {
+                    val fin = pt(c, rad + r * 0.17f, deg)
+                    drawLine(goldLight, pos, fin, r * 0.030f, StrokeCap.Round, alpha = 0.85f)
+                }
+            }
+            val head = pt(c, r * 1.62f, headDeg)
+            drawCircle(gold, r * 0.17f, head)
+            drawCircle(goldLight, r * 0.12f, Offset(head.x - r * 0.03f, head.y - r * 0.03f))
+            val snout = pt(c, r * 1.62f, headDeg + 13f)
+            drawCircle(gold, r * 0.10f, snout)
+            drawCircle(Color(0xFFDC2626), r * 0.035f, Offset(head.x, head.y - r * 0.05f))
+            for (hornSide in intArrayOf(-1, 1)) {
+                val hornBase = Offset(head.x + hornSide * r * 0.09f, head.y - r * 0.12f)
+                drawLine(goldLight, hornBase, Offset(hornBase.x + hornSide * r * 0.10f, hornBase.y - r * 0.22f), r * 0.035f, StrokeCap.Round)
+            }
+            for (i in 0 until 8) {
+                val deg = i * 45f + 22f
+                val pos = pt(c, r * 1.95f, deg)
+                val glow = pulse(p, 2, -i / 8f)
+                drawCircle(gold, r * (0.070f + 0.025f * glow), pos, alpha = 0.55f + 0.40f * glow)
+                sparkle(scratch, pos, r * 0.09f, goldLight, glow, rotDeg = 90f * p + i * 40f)
+            }
+            embers(c, r, p, count = 8, salt = 901, color = goldLight, cycles = 2)
+        }
+
+        "phoenix_abadi" -> {
+            // Phoenix: sayap api berbulu mengepak lebih cepat, ekor api
+            // menjilat di dasar, kepala phoenix bangkit di puncak dengan
+            // gelombang panas mengembang berkala.
+            val flap = 6f * sin(twoPi * 3f * p)
+            wingLayered(scratch, c, r, -1, Color(0xFF7C2D12), Color(0xFFEA580C), Color(0xFFFDE68A), flapDeg = flap, scale = 1.13f, veinColor = Color(0xFFFFEDD5))
+            wingLayered(scratch, c, r, 1, Color(0xFF7C2D12), Color(0xFFEA580C), Color(0xFFFDE68A), flapDeg = flap, scale = 1.13f, veinColor = Color(0xFFFFEDD5))
+            metallicRing(scratch, c, r, p, Color(0xFF431407), Color(0xFFF97316), Color(0xFFFFEDD5), width = 0.040f, double = true, shineCycles = 2)
+            flameArc(
+                scratch, c, r, p, fromDeg = 18f, toDeg = 162f, count = 11,
+                outer = Color(0xFF991B1B), mid = Color(0xFFF97316), inner = Color(0xFFFDE68A), maxLen = 0.34f,
+            )
+            val rise = 0.5f + 0.5f * sin(twoPi * p)
+            val headY = c.y - r * (1.52f + 0.22f * rise)
+            flame(
+                scratch, Offset(c.x, headY + r * 0.30f), -90f,
+                len = r * (0.52f + 0.16f * rise), width = r * 0.30f,
+                outer = Color(0xFFF97316), inner = Color(0xFFFDE68A), alpha = 0.97f,
+                sway = r * 0.05f * sin(twoPi * 3f * p),
+            )
+            for (sideSign in intArrayOf(-1, 1)) {
+                arcSeg(
+                    Offset(c.x + sideSign * r * 0.34f, headY + r * 0.10f), r * 0.34f,
+                    if (sideSign < 0) 150f else -30f, 95f,
+                    Color(0xFFFDBA74), r * 0.055f, alpha = 0.85f,
+                )
+            }
+            drawCircle(Color.White, r * 0.045f, Offset(c.x, headY - r * 0.10f), alpha = 0.95f)
+            shockwave(c, r, p, cycles = 2, color = Color(0xFFFB923C), width = 0.026f)
+            embers(c, r, p, count = 12, salt = 911, color = Color(0xFFFDBA74), cycles = 2)
+        }
+
+        "gerbang_void" -> {
+            // Portal void: tiga ring putus-putus berputar BERLAWANAN arah
+            // beda kecepatan, partikel tersedot spiral ke dalam, retakan
+            // dimensi menyambar keluar berganti tiap kuantum fase.
+            ringStroke(c, r * 1.30f, Color(0xFF7C3AED), r * 0.34f, alpha = 0.16f + 0.08f * pulse(p, 2))
+            metallicRing(scratch, c, r, p, Color(0xFF2E1065), Color(0xFF8B5CF6), Color(0xFFEDE9FE), width = 0.038f, double = true, shineCycles = 0)
+            dashedRing(c, r * 1.42f, Color(0xFFA78BFA), r * 0.045f, r * 0.30f, r * 0.16f, -p * r * 1.84f, alpha = 0.90f)
+            dashedRing(c, r * 1.68f, Color(0xFF22D3EE), r * 0.032f, r * 0.22f, r * 0.20f, p * r * 1.68f, alpha = 0.75f)
+            dashedRing(c, r * 1.96f, Color(0xFFF472B6), r * 0.024f, r * 0.16f, r * 0.24f, -p * r * 1.20f, alpha = 0.60f)
+            for (i in 0 until 14) {
+                val life = fract(p + hash01(i, 921))
+                val deg = hash01(i, 922) * 360f + life * 210f
+                val pos = pt(c, r * (2.05f - life * 0.78f), deg)
+                drawCircle(
+                    if (i % 3 == 0) Color(0xFFF472B6) else Color(0xFFC4B5FD),
+                    r * (0.055f - life * 0.030f), pos,
+                    alpha = sin((PI * life).toFloat()).coerceIn(0f, 1f) * 0.95f,
+                )
+            }
+            val q = floor(p * 8f).toInt()
+            for (k in 0 until 3) {
+                val deg = hash01(q * 3 + k, 923) * 360f
+                jaggedBolt(
+                    scratch, pt(c, r * 1.28f, deg), pt(c, r * 2.12f, deg + 18f),
+                    seed = q * 11 + k, jitter = r * 0.16f,
+                    color = if (k == 0) Color(0xFF22D3EE) else Color(0xFFC4B5FD),
+                    width = r * 0.020f, alpha = 0.90f,
+                )
+            }
+            gemDiamond(scratch, c, r, -90f, r * 0.12f, Color(0xFFA78BFA))
+            gemDiamond(scratch, c, r, 90f, r * 0.12f, Color(0xFF22D3EE))
+        }
+
+        "mahkota_langit" -> {
+            // Mahkota emas besar MELAYANG naik-turun di atas foto, sinar
+            // langit berputar perlahan di belakang, permata berorbit,
+            // sayap putih kecil di sisi, halo emas di puncak.
+            val gold = Color(0xFFF59E0B)
+            val goldLight = Color(0xFFFDE68A)
+            for (i in 0 until 12) {
+                val deg = i * 30f + 24f * sin(twoPi * p)
+                val len = r * (1.72f + 0.30f * pulse(p, 2, i / 12f))
+                drawLine(
+                    goldLight, pt(c, r * 1.30f, deg), pt(c, len, deg),
+                    r * 0.045f, StrokeCap.Round, alpha = 0.20f + 0.16f * pulse(p, 2, i / 12f),
+                )
+            }
+            wingLayered(scratch, c, r, -1, Color(0xFFD6C48A), Color(0xFFF5E7BC), Color.White, flapDeg = 3.5f * sin(twoPi * 2f * p), scale = 0.92f, veinColor = Color(0xFFB45309))
+            wingLayered(scratch, c, r, 1, Color(0xFFD6C48A), Color(0xFFF5E7BC), Color.White, flapDeg = 3.5f * sin(twoPi * 2f * p), scale = 0.92f, veinColor = Color(0xFFB45309))
+            metallicRing(scratch, c, r, p, Color(0xFF713F12), gold, goldLight, width = 0.040f, double = true, shineCycles = 1)
+            crownTop(scratch, c, r, p, gold, goldLight, big = true)
+            for (i in 0 until 6) {
+                val deg = -360f * p + i * 60f
+                val pos = pt(c, r * 1.66f, deg)
+                val cols = arrayOf(Color(0xFFDC2626), Color(0xFF2563EB), Color(0xFF059669), Color(0xFF9333EA), Color(0xFFF59E0B), Color(0xFFDB2777))
+                drawCircle(cols[i], r * 0.075f, pos, alpha = 0.95f)
+                drawCircle(Color.White, r * 0.028f, Offset(pos.x - r * 0.025f, pos.y - r * 0.025f), alpha = 0.90f)
+                sparkle(scratch, pos, r * 0.11f, cols[i], 0.35f + 0.55f * pulse(p, 3, i / 6f), rotDeg = 90f * p + i * 35f)
+            }
+            haloGold(c, r, p, gold, goldLight)
+            starField(scratch, c, r, p, count = 7, salt = 931, color = goldLight)
+        }
     }
+    signatureMotion(scratch, c, r, p, id)
     }
 }

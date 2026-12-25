@@ -1077,7 +1077,7 @@ fun StreakDetailModalDialog(
                 }
 
                 // Hadiah border per milestone streak (katalog yang sama
-                // dengan picker border): 3/7/14/30/100 hari.
+                // dengan picker border): 3/7/14/21/30/60/100 hari.
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = com.antidop.music.utils.AppLocaleManager.localized(
@@ -1088,7 +1088,7 @@ fun StreakDetailModalDialog(
                     color = titleColor
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                listOf(3, 7, 14, 30, 100).forEach { days ->
+                listOf(3, 7, 14, 21, 30, 60, 100).forEach { days ->
                     val defs = ProfileBorders.all.filter { it.minStreak == days }
                     if (defs.isNotEmpty()) {
                         BorderRewardRow(

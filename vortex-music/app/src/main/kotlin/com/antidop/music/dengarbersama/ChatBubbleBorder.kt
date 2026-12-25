@@ -79,10 +79,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,6 +102,7 @@ enum class ChatMotion {
     TORCH, CONSTELLATION, AURA, DIVINE, ECLIPSE, CENTURY_FLAME,
     ETERNAL_CROWN,
     APOCALYPSE, DRAGON_STORM, GOLD_DRAGON, VOID, RED_STORM,
+    CELESTIAL_BLADE, FATE_WHEEL, IMPERIAL_KOI,
 }
 
 class ChatBubbleStyle(
@@ -202,7 +205,7 @@ object ChatBubbleStyles {
         streak("gerhana", "Gerhana", 0xFF101018, 0xFF2A2A3D, 0xFFFFC38A, ChatMotion.ECLIPSE, 60),
         streak("abad_api", "Abad Api", 0xFF330A05, 0xFF8F1E0E, 0xFFFFB35C, ChatMotion.CENTURY_FLAME, 100),
         streak("mahkota_abadi", "Mahkota Abadi", 0xFF2E2408, 0xFF7A6214, 0xFFFFE9A8, ChatMotion.ETERNAL_CROWN, 100),
-        // --- Developer (5): paling mewah dan ramai ---
+        // --- Developer (8): paling mewah dan ramai ---
         dev(
             "apocalypse", "Apocalypse",
             listOf(0xFF2A0505, 0xFF6E0E14, 0xFFB3541E), 0xFFFFB35C, ChatMotion.APOCALYPSE,
@@ -222,6 +225,18 @@ object ChatBubbleStyles {
         dev(
             "badai_merah", "Badai Petir Merah",
             listOf(0xFF1A0508, 0xFF4A0A12, 0xFF8F1226), 0xFFFF6B6B, ChatMotion.RED_STORM,
+        ),
+        dev(
+            "pedang_langit", "Pedang Langit",
+            listOf(0xFF0A1230, 0xFF1D2E7A, 0xFF0E6E7E), 0xFFA8E8FF, ChatMotion.CELESTIAL_BLADE,
+        ),
+        dev(
+            "roda_takdir", "Roda Takdir",
+            listOf(0xFF0A2018, 0xFF14503C, 0xFF6E5410), 0xFFE8C877, ChatMotion.FATE_WHEEL,
+        ),
+        dev(
+            "koi_kaisar", "Koi Kaisar",
+            listOf(0xFF06222B, 0xFF0B4A56, 0xFF8F2A1E), 0xFFFF9A6B, ChatMotion.IMPERIAL_KOI,
         ),
     )
 
@@ -988,6 +1003,181 @@ private fun DrawScope.drawChatMotion(style: ChatBubbleStyle, phase: Float) {
             lightningStrikes(a, Color.White, phase, u, count = if (mini) 2 else 4, seed = 36)
             rainFall(a, soft, phase, u, n + 3, seed = 37)
         }
+        ChatMotion.CELESTIAL_BLADE -> {
+            // Pedang langit: melayang di atas tengah, berkala MENGHUJAM
+            // turun ke tepi atas balon lalu terpental naik; saat menghantam,
+            // gelombang kejut elips melebar menyusuri tepi atas, serpihan
+            // cahaya beterbangan menyamping, pilar cahaya menyala sesaat.
+            // Bahasa geraknya vertikal menghujam — bukan melintas/berputar.
+            val cx = w / 2f
+            val cycle = fract(phase * 3f)
+            val plunge = when {
+                cycle < 0.55f -> 0f
+                cycle < 0.68f -> {
+                    val t = (cycle - 0.55f) / 0.13f
+                    t * t
+                }
+                cycle < 0.76f -> 1f
+                cycle < 0.92f -> {
+                    val t = (cycle - 0.76f) / 0.16f
+                    (1f - t) * (1f - t)
+                }
+                else -> 0f
+            }
+            val bob = sin(phase * 6f * PI.toFloat()) * u * 0.1f * (1f - plunge)
+            val tipY = lerpF(-u * 0.32f + bob, u * 0.1f, plunge)
+            // Pilar cahaya sesaat sesudah hantaman.
+            if (cycle in 0.66f..0.9f) {
+                val flash = 1f - (cycle - 0.66f) / 0.24f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        listOf(a.copy(alpha = 0f), a.copy(alpha = 0.32f * flash)),
+                        startY = -u * 2.1f, endY = u * 0.15f,
+                    ),
+                    topLeft = Offset(cx - u * 0.55f, -u * 2.1f),
+                    size = Size(u * 1.1f, u * 2.25f),
+                )
+            }
+            // Gelombang kejut + serpihan menyamping sesudah hantaman.
+            if (cycle >= 0.68f) {
+                val s = (cycle - 0.68f) / 0.32f
+                for (ring in 0..1) {
+                    val rs = (s - ring * 0.22f).coerceIn(0f, 1f)
+                    if (rs <= 0f || rs >= 1f) continue
+                    val ringW = lerpF(u * 2.2f, min(w * 0.98f, u * 15f), rs)
+                    drawOval(
+                        a.copy(alpha = (1f - rs) * 0.85f),
+                        topLeft = Offset(cx - ringW / 2f, -u * (0.28f + rs * 0.55f)),
+                        size = Size(ringW, u * (0.56f + rs * 1.1f)),
+                        style = Stroke(width = 2.8f - ring * 0.8f),
+                    )
+                }
+                for (i in 0 until 8) {
+                    val dir = if (i % 2 == 0) -1f else 1f
+                    val speed = 1.8f + hash01(i, 38) * 2.6f
+                    val sx = cx + dir * (u * 0.5f + s * u * speed)
+                    val sy = -s * u * (0.5f + hash01(i, 39) * 0.9f) + s * s * u * 0.85f
+                    drawLine(
+                        soft.copy(alpha = (1f - s) * 0.95f),
+                        Offset(sx, sy), Offset(sx - dir * u * 0.55f, sy + u * 0.14f),
+                        strokeWidth = 2.6f, cap = StrokeCap.Round,
+                    )
+                }
+            }
+            drawCelestialBlade(Offset(cx, tipY), u, a, soft, plunge)
+            // Dua permata kecil mengorbit bilah pedang.
+            for (i in 0 until 2) {
+                val ang = (phase * 2f + i * 0.5f) * 2f * PI.toFloat()
+                drawGem(
+                    Offset(cx + cos(ang) * u * 0.95f, tipY - u * 0.62f + sin(ang) * u * 0.42f),
+                    u * 0.3f, if (i == 0) a else soft, 0.95f, phase * 360f + i * 180f,
+                )
+            }
+            drawStar4(Offset(u * 0.35f, -u * 0.5f), u * 0.46f, soft, 0.85f, phase * 180f)
+            drawStar4(Offset(w - u * 0.35f, -u * 0.5f), u * 0.46f, soft, 0.85f, -phase * 180f)
+        }
+        ChatMotion.FATE_WHEEL -> {
+            // Roda takdir: dua roda gigi astrolabe di sudut atas berputar
+            // BERLAWANAN arah saling mengunci, dihubungkan rantai cahaya
+            // yang berjalan di tepi atas; pendulum permata berayun di
+            // bawah balon. Bahasa geraknya mekanik jam — bukan orbit bebas.
+            val gearY = -u * 0.52f
+            val leftC = Offset(u * 0.18f, gearY)
+            val rightC = Offset(w - u * 0.18f, gearY)
+            // Rantai penghubung: garis putus-putus yang mengalir.
+            drawLine(
+                a.copy(alpha = 0.75f), leftC, rightC,
+                strokeWidth = 2.6f, cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(
+                    floatArrayOf(u * 0.42f, u * 0.3f), -phase * u * 14f,
+                ),
+            )
+            drawGear(leftC, u * 0.95f, a, soft, phase * 720f, handDeg = phase * 1080f)
+            drawGear(rightC, u * 0.95f, a, soft, -phase * 720f + 20f, handDeg = null)
+            // Pendulum di bawah tengah balon.
+            val pivot = Offset(w / 2f, h + u * 0.06f)
+            val swing = sin(phase * 6f * PI.toFloat())
+            val angRad = swing * 0.66f
+            val rodLen = u * 0.85f
+            val bobPos = pivot + Offset(sin(angRad) * rodLen, cos(angRad) * rodLen)
+            // Tanda tick jalur ayunan.
+            for (i in -2..2) {
+                val tickAng = i * 0.33f
+                val tickP = pivot + Offset(sin(tickAng) * rodLen, cos(tickAng) * rodLen)
+                drawCircle(a.copy(alpha = 0.4f), u * 0.09f, tickP)
+            }
+            drawLine(soft.copy(alpha = 0.9f), pivot, bobPos, strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawCircle(a.copy(alpha = 0.25f), u * 0.58f, bobPos)
+            drawGem(bobPos, u * 0.38f, a, 0.98f, swing * 26f)
+            // Kilau meletup di ujung ayunan.
+            val extreme = ((abs(swing) - 0.82f) / 0.18f).coerceIn(0f, 1f)
+            if (extreme > 0f) {
+                drawStar4(bobPos, u * (0.3f + extreme * 0.45f), Color.White, extreme, phase * 180f)
+            }
+            drawStar4(Offset(u * 0.3f, h + u * 0.5f), u * 0.42f, soft, 0.8f, phase * 180f)
+            drawStar4(Offset(w - u * 0.3f, h + u * 0.5f), u * 0.42f, soft, 0.8f, -phase * 180f)
+        }
+        ChatMotion.IMPERIAL_KOI -> {
+            // Koi kaisar: sepasang koi (merah & putih-emas) berkejaran
+            // mengelilingi perimeter balon, badan meliuk dan ekor
+            // mengibas mengikuti arah renang; riak air mengembang di
+            // sudut-sudut, gelembung kecil naik di sisi. Bahasa geraknya
+            // renang melingkar organik — bukan benda kaku di perimeter.
+            val corners = listOf(
+                Offset(-u * 0.45f, -u * 0.45f), Offset(w + u * 0.45f, -u * 0.45f),
+                Offset(w + u * 0.45f, h + u * 0.45f), Offset(-u * 0.45f, h + u * 0.45f),
+            )
+            for ((ci, corner) in corners.withIndex()) {
+                val ring = fract(phase * 2f + ci * 0.25f)
+                drawCircle(
+                    a.copy(alpha = (1f - ring) * 0.5f), u * (0.3f + ring * 0.85f),
+                    corner, style = Stroke(width = 2f),
+                )
+            }
+            for (i in 0 until 4) {
+                val rise = fract(phase * 2f + hash01(i, 40))
+                val sideX = if (i % 2 == 0) -u * 0.62f else w + u * 0.62f
+                drawBubbleRing(
+                    Offset(sideX, h + u * 0.4f - rise * (h + 1.8f * u)),
+                    u * (0.26f + hash01(i, 41) * 0.24f), soft, (1f - rise) * 0.75f + 0.1f,
+                )
+            }
+            val speed = if (mini) 2f else 1f
+            for (k in 0 until 2) {
+                val t = fract(phase * speed + k * 0.5f)
+                val p = perimeterPoint(w, h, t)
+                // Arah renang dari tali busur titik sebelum-sesudah:
+                // belokan di sudut balon jadi mulus, tidak menyentak.
+                val behind = perimeterPoint(w, h, t - 0.03f)
+                val ahead = perimeterPoint(w, h, t + 0.03f)
+                var tx = ahead.x - behind.x
+                var ty = ahead.y - behind.y
+                val tLen = sqrt(tx * tx + ty * ty).toFloat().coerceAtLeast(0.001f)
+                tx /= tLen
+                ty /= tLen
+                // Normal keluar menjauhi pusat balon: koi berenang di
+                // luar tepi, badannya tidak menutupi teks.
+                var nx = -ty
+                var ny = tx
+                if (nx * (p.x - w / 2f) + ny * (p.y - h / 2f) < 0f) {
+                    nx = -nx
+                    ny = -ny
+                }
+                val pos = p + Offset(nx * u * 0.66f, ny * u * 0.66f)
+                val angleDeg = atan2(ty, tx).toFloat() * 180f / PI.toFloat()
+                if (k == 0) {
+                    drawKoi(
+                        pos, u, Color(0xFFFF6B4A), Color(0xFFFFB35C), Color.White,
+                        angleDeg, phase * 14f,
+                    )
+                } else {
+                    drawKoi(
+                        pos, u, Color(0xFFF5EFE0), Color(0xFFFFD97A), Color(0xFFFF6B4A),
+                        angleDeg, phase * 14f + 0.5f,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1607,6 +1797,182 @@ private fun DrawScope.drawWingSide(
             close()
         }
         drawPath(path, color.copy(alpha = (alpha - feather * 0.15f).coerceIn(0.2f, 1f)))
+    }
+}
+
+/** Pedang vertikal: ujung di [tip], bilah naik ke gagang + permata pommel. */
+private fun DrawScope.drawCelestialBlade(
+    tip: Offset, u: Float, a: Color, soft: Color, glow: Float,
+) {
+    val gold = Color(0xFFFFD97A)
+    if (glow > 0.02f) {
+        drawCircle(a.copy(alpha = 0.3f * glow), u * 0.85f, tip)
+    }
+    // Bilah: runcing di ujung, melebar ke pangkal.
+    val guardY = tip.y - u * 1.05f
+    val blade = Path().apply {
+        moveTo(tip.x, tip.y)
+        lineTo(tip.x - u * 0.3f, tip.y - u * 0.72f)
+        lineTo(tip.x - u * 0.16f, guardY)
+        lineTo(tip.x + u * 0.16f, guardY)
+        lineTo(tip.x + u * 0.3f, tip.y - u * 0.72f)
+        close()
+    }
+    drawPath(blade, soft.copy(alpha = 0.96f))
+    drawPath(blade, a.copy(alpha = 0.9f), style = Stroke(width = 1.8f))
+    // Tulang tengah bilah menyala makin terang saat menghujam.
+    drawLine(
+        a.copy(alpha = 0.55f + glow * 0.45f),
+        Offset(tip.x, tip.y - u * 0.08f), Offset(tip.x, guardY + u * 0.04f),
+        strokeWidth = 2.2f + glow * 1.6f, cap = StrokeCap.Round,
+    )
+    // Pelindung tangan emas melengkung + ujung permata.
+    val guard = Path().apply {
+        moveTo(tip.x - u * 0.82f, guardY - u * 0.16f)
+        quadraticBezierTo(tip.x, guardY + u * 0.22f, tip.x + u * 0.82f, guardY - u * 0.16f)
+        quadraticBezierTo(tip.x, guardY - u * 0.05f, tip.x - u * 0.82f, guardY - u * 0.16f)
+        close()
+    }
+    drawPath(guard, gold.copy(alpha = 0.97f))
+    drawCircle(a, u * 0.14f, Offset(tip.x - u * 0.82f, guardY - u * 0.16f))
+    drawCircle(a, u * 0.14f, Offset(tip.x + u * 0.82f, guardY - u * 0.16f))
+    // Gagang + pommel permata.
+    drawLine(
+        gold.copy(alpha = 0.95f),
+        Offset(tip.x, guardY - u * 0.08f), Offset(tip.x, guardY - u * 0.42f),
+        strokeWidth = u * 0.3f, cap = StrokeCap.Round,
+    )
+    drawGem(Offset(tip.x, guardY - u * 0.62f), u * 0.3f, a, 0.98f, 0f)
+}
+
+/**
+ * Roda gigi astrolabe: gigi mengelilingi rim, jari-jari berputar searah
+ * gigi; [handDeg] non-null = jarum jam menyapu di wajah roda.
+ */
+private fun DrawScope.drawGear(
+    center: Offset, r: Float, a: Color, soft: Color, rotDeg: Float, handDeg: Float?,
+) {
+    val teeth = 9
+    for (i in 0 until teeth) {
+        val ang = (rotDeg + i * 360f / teeth) * PI.toFloat() / 180f
+        drawLine(
+            a.copy(alpha = 0.95f),
+            center + Offset(cos(ang) * r * 0.68f, sin(ang) * r * 0.68f),
+            center + Offset(cos(ang) * r, sin(ang) * r),
+            strokeWidth = r * 0.34f, cap = StrokeCap.Round,
+        )
+    }
+    drawCircle(Color(0xFF0A2018).copy(alpha = 0.92f), r * 0.78f, center)
+    drawCircle(a.copy(alpha = 0.95f), r * 0.78f, center, style = Stroke(width = 2.6f))
+    drawCircle(soft.copy(alpha = 0.55f), r * 0.52f, center, style = Stroke(width = 1.6f))
+    for (i in 0 until 3) {
+        val ang = (rotDeg + i * 120f) * PI.toFloat() / 180f
+        drawLine(
+            soft.copy(alpha = 0.8f), center,
+            center + Offset(cos(ang) * r * 0.72f, sin(ang) * r * 0.72f),
+            strokeWidth = 2.2f, cap = StrokeCap.Round,
+        )
+    }
+    if (handDeg != null) {
+        val minute = (handDeg - 90f) * PI.toFloat() / 180f
+        val hour = (handDeg / 12f - 90f) * PI.toFloat() / 180f
+        drawLine(
+            Color.White.copy(alpha = 0.95f), center,
+            center + Offset(cos(minute) * r * 0.66f, sin(minute) * r * 0.66f),
+            strokeWidth = 2.4f, cap = StrokeCap.Round,
+        )
+        drawLine(
+            soft.copy(alpha = 0.95f), center,
+            center + Offset(cos(hour) * r * 0.42f, sin(hour) * r * 0.42f),
+            strokeWidth = 3f, cap = StrokeCap.Round,
+        )
+    }
+    drawGem(center, r * 0.3f, a, 0.98f, rotDeg)
+}
+
+/**
+ * Koi menghadap +x sebelum dirotasi [angleDeg] ke arah renang; ekor dan
+ * badan meliuk mengikuti [wiggle] (dalam satuan fase PI).
+ */
+private fun DrawScope.drawKoi(
+    center: Offset, u: Float, body: Color, fin: Color, spot: Color,
+    angleDeg: Float, wiggle: Float,
+) {
+    rotate(angleDeg, center) {
+        val tailSway = sin(wiggle * PI.toFloat()) * u * 0.24f
+        // Sirip ekor kipas di belakang, mengibas melawan liukan badan.
+        val tail = Path().apply {
+            moveTo(center.x - u * 0.72f, center.y + tailSway * 0.35f)
+            quadraticBezierTo(
+                center.x - u * 1.25f, center.y - u * 0.62f + tailSway,
+                center.x - u * 1.5f, center.y - u * 0.5f + tailSway,
+            )
+            quadraticBezierTo(
+                center.x - u * 1.18f, center.y + tailSway,
+                center.x - u * 1.5f, center.y + u * 0.5f + tailSway,
+            )
+            quadraticBezierTo(
+                center.x - u * 1.25f, center.y + u * 0.62f + tailSway,
+                center.x - u * 0.72f, center.y + tailSway * 0.35f,
+            )
+            close()
+        }
+        drawPath(tail, fin.copy(alpha = 0.82f))
+        // Sirip samping.
+        for (side in listOf(-1f, 1f)) {
+            val finC = Offset(center.x + u * 0.08f, center.y + side * u * 0.46f)
+            rotate(side * 32f, finC) {
+                drawOval(
+                    fin.copy(alpha = 0.78f),
+                    topLeft = finC - Offset(u * 0.36f, u * 0.17f),
+                    size = Size(u * 0.72f, u * 0.34f),
+                )
+            }
+        }
+        // Badan tetes air meliuk: kepala di +x, ekor menyempit ke -x.
+        val bodyPath = Path().apply {
+            moveTo(center.x + u * 0.98f, center.y)
+            quadraticBezierTo(
+                center.x + u * 0.25f, center.y - u * 0.54f,
+                center.x - u * 0.78f, center.y + tailSway * 0.35f,
+            )
+            quadraticBezierTo(
+                center.x + u * 0.25f, center.y + u * 0.54f,
+                center.x + u * 0.98f, center.y,
+            )
+            close()
+        }
+        drawPath(bodyPath, body.copy(alpha = 0.97f))
+        // Corak bercak khas koi + garis punggung.
+        drawCircle(spot.copy(alpha = 0.9f), u * 0.24f, Offset(center.x + u * 0.34f, center.y - u * 0.14f))
+        drawCircle(spot.copy(alpha = 0.85f), u * 0.17f, Offset(center.x - u * 0.28f, center.y + u * 0.16f))
+        val spine = Path().apply {
+            moveTo(center.x + u * 0.85f, center.y)
+            quadraticBezierTo(
+                center.x, center.y - tailSway * 0.4f,
+                center.x - u * 0.72f, center.y + tailSway * 0.35f,
+            )
+        }
+        drawPath(
+            spine, fin.copy(alpha = 0.55f),
+            style = Stroke(width = u * 0.16f, cap = StrokeCap.Round),
+        )
+        // Mata + kumis koi.
+        drawCircle(Color.White, u * 0.15f, Offset(center.x + u * 0.64f, center.y - u * 0.2f))
+        drawCircle(Color(0xFF14202A), u * 0.08f, Offset(center.x + u * 0.68f, center.y - u * 0.2f))
+        for (side in listOf(-1f, 1f)) {
+            val whisker = Path().apply {
+                moveTo(center.x + u * 0.92f, center.y + side * u * 0.14f)
+                quadraticBezierTo(
+                    center.x + u * 1.22f, center.y + side * u * 0.3f,
+                    center.x + u * 1.3f, center.y + side * u * 0.52f,
+                )
+            }
+            drawPath(
+                whisker, fin.copy(alpha = 0.9f),
+                style = Stroke(width = 1.8f, cap = StrokeCap.Round),
+            )
+        }
     }
 }
 
