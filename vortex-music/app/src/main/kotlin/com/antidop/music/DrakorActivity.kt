@@ -383,7 +383,7 @@ private object DkApi {
     }
 
     private fun itemFromCard(card: Element): DkItem? {
-        val link = card.selectFirst("a[href*="/nonton/"]") ?: return null
+        val link = card.selectFirst("a[href*='/nonton/']") ?: return null
         val slug = slugOf(link.attr("href"))
         if (slug.isBlank()) return null
         val img = card.selectFirst("img")
@@ -403,7 +403,7 @@ private object DkApi {
             .distinctBy { it.slug }
 
     private fun popularRail(doc: Document): List<DkItem> =
-        doc.select("a.right-rail-popular-card[href*="/nonton/"]").mapNotNull { link ->
+        doc.select("a.right-rail-popular-card[href*='/nonton/']").mapNotNull { link ->
             val slug = slugOf(link.attr("href"))
             if (slug.isBlank()) return@mapNotNull null
             val img = link.selectFirst("img")
@@ -416,7 +416,7 @@ private object DkApi {
 
     private fun trendingItems(doc: Document): List<DkItem> =
         doc.select(".trending-card").mapIndexedNotNull { index, card ->
-            val link = card.selectFirst("a[href*="/nonton/"]") ?: return@mapIndexedNotNull null
+            val link = card.selectFirst("a[href*='/nonton/']") ?: return@mapIndexedNotNull null
             val slug = slugOf(link.attr("href"))
             if (slug.isBlank()) return@mapIndexedNotNull null
             val img = card.selectFirst("img")
@@ -431,7 +431,7 @@ private object DkApi {
         }.distinctBy { it.slug }.sortedBy { it.rank ?: Int.MAX_VALUE }
 
     private fun genreItems(doc: Document): List<DkGenre> =
-        doc.select("a.item[href*="/kategori/"]").mapNotNull { link ->
+        doc.select("a.item[href*='/kategori/']").mapNotNull { link ->
             val slug = Regex("""/kategori/([^/"]+)""").find(link.attr("href"))
                 ?.groupValues?.get(1).orEmpty()
             if (slug.isBlank()) return@mapNotNull null
@@ -539,7 +539,7 @@ private object DkApi {
     suspend fun artists(page: Int): List<DkArtist> {
         val doc = fetch("$DK_BASE/artis.html?p=$page").doc
         return doc.select(".artist-list-card").mapNotNull { card ->
-            val link = card.selectFirst("a[href*="artist-detail"]") ?: return@mapNotNull null
+            val link = card.selectFirst("a[href*='artist-detail']") ?: return@mapNotNull null
             val id = Regex("""[?&]id=(\d+)""").find(link.attr("href"))
                 ?.groupValues?.get(1).orEmpty()
             val nameLink = card.selectFirst(".artist-list-card__name")
@@ -581,17 +581,17 @@ private object DkApi {
     suspend fun detail(slug: String): DkDetail {
         val page = fetch("$DK_BASE/nonton/$slug/")
         val doc = page.doc
-        val ogTitle = doc.selectFirst("meta[property="og:title"]")?.attr("content").orEmpty()
+        val ogTitle = doc.selectFirst("meta[property='og:title']")?.attr("content").orEmpty()
         val (title, year, _) = cleanTitle(
             ogTitle.replace(Regex("""\s*Sub Indo.*$""", RegexOption.IGNORE_CASE), "")
         )
         if (title.isBlank()) throw DkException("Detail judul ini tidak bisa dibaca dari server.")
-        val posterImg = doc.select("img[src*="convert.d-cdn"]").firstOrNull {
+        val posterImg = doc.select("img[src*='convert.d-cdn']").firstOrNull {
             it.attr("alt").contains(title.take(12), ignoreCase = true)
-        } ?: doc.selectFirst("img[src*="convert.d-cdn"]")
+        } ?: doc.selectFirst("img[src*='convert.d-cdn']")
         val poster = bigPoster(
             posterImg?.attr("src")?.takeIf { it.isNotBlank() }
-                ?: doc.selectFirst("meta[property="og:image"]")?.attr("content").orEmpty()
+                ?: doc.selectFirst("meta[property='og:image']")?.attr("content").orEmpty()
         )
         val bodyText = doc.body()?.text()?.replace(Regex("""\s+"""), " ").orEmpty()
         val synopsis = extractSynopsis(bodyText, doc)
@@ -599,7 +599,7 @@ private object DkApi {
         val genres = info.firstOrNull { it.first == "Genre" }?.second
             ?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }
             .orEmpty()
-        val cast = doc.select("#list-artists a[href*="/artist/"]").mapNotNull { link ->
+        val cast = doc.select("#list-artists a[href*='/artist/']").mapNotNull { link ->
             val artistId = link.attr("href").trimEnd('/').substringAfterLast('/')
             val name = (link.selectFirst("h5")?.attr("data-original-title")
                 ?.takeIf { it.isNotBlank() }
@@ -644,7 +644,7 @@ private object DkApi {
             val text = rest.substring(0, end).trim()
             if (text.length > 40) return text
         }
-        val og = doc.selectFirst("meta[property="og:description"]")?.attr("content").orEmpty()
+        val og = doc.selectFirst("meta[property='og:description']")?.attr("content").orEmpty()
         return og.replace(Regex("""^Link Nonton[^,]*,\s*"""), "")
             .replace(Regex("""\s*Download Drama Korea.*$"""), "")
             .trim()
@@ -683,7 +683,7 @@ private object DkApi {
             referer = "$DK_BASE/nonton/$slug/",
         )
         val options = mutableListOf<DkStreamOption>()
-        page.doc.select("iframe[src*="bunny"]").forEach { iframe ->
+        page.doc.select("iframe[src*='bunny']").forEach { iframe ->
             val src = iframe.attr("abs:src").ifBlank { iframe.attr("src") }
             val encoded = Regex("""[?&]v=([^&]+)""").find(src)?.groupValues?.get(1)
                 ?: return@forEach
