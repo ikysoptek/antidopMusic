@@ -160,6 +160,12 @@ data class DbProfile(
     val joinedAt: String,
 )
 
+data class DbBlockedUser(
+    val userId: String,
+    val username: String,
+    val avatarUrl: String,
+)
+
 class DbException(message: String) : Exception(message)
 
 // ---------------------------------------------------------------------------
@@ -179,6 +185,53 @@ object DengarBersamaClient {
 
     private const val PREFS = "antidop_dengar_bersama"
     private const val KEY_USER_ID = "user_id"
+    private const val KEY_BLOCKED_USERS = "blocked_users"
+
+    // -- akun yang diblokir (lokal, persisten) ------------------------------
+
+    fun loadBlockedUsers(context: Context): List<DbBlockedUser> {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_BLOCKED_USERS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("user_id")
+                    if (id.isNotBlank()) {
+                        add(DbBlockedUser(id, obj.optString("username"), obj.optString("avatar_url")))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun blockUser(context: Context, user: DbBlockedUser) {
+        val current = loadBlockedUsers(context).filterNot { it.userId == user.userId } + user
+        saveBlockedUsers(context, current)
+    }
+
+    fun unblockUser(context: Context, userId: String) {
+        saveBlockedUsers(context, loadBlockedUsers(context).filterNot { it.userId == userId })
+    }
+
+    private fun saveBlockedUsers(context: Context, users: List<DbBlockedUser>) {
+        val arr = JSONArray()
+        users.forEach { user ->
+            arr.put(
+                JSONObject()
+                    .put("user_id", user.userId)
+                    .put("username", user.username)
+                    .put("avatar_url", user.avatarUrl),
+            )
+        }
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BLOCKED_USERS, arr.toString())
+            .apply()
+    }
 
     // -- util ---------------------------------------------------------------
 

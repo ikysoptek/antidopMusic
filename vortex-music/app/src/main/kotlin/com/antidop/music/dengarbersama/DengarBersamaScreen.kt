@@ -45,6 +45,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -589,6 +591,9 @@ internal fun DbProfileSheet(
     profile: DbProfile?,
     loading: Boolean,
     onDismiss: () -> Unit,
+    isOwnProfile: Boolean = false,
+    isBlocked: Boolean = false,
+    onToggleBlock: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -800,6 +805,42 @@ internal fun DbProfileSheet(
                     }
                 }
             }
+            if (!isOwnProfile && onToggleBlock != null) {
+                Spacer(Modifier.height(22.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFFE8262D).copy(alpha = if (isBlocked) 0.10f else 0.16f))
+                        .border(1.dp, Color(0xFFFF6B6B).copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .clickable { onToggleBlock() }
+                        .padding(vertical = 15.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.Block,
+                            contentDescription = null,
+                            tint = Color(0xFFFF8A8A),
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text(
+                            if (isBlocked) "Buka blokir akun ini" else "Blokir akun ini",
+                            color = Color(0xFFFF8A8A),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Pesan dan ruang dari akun terblokir disembunyikan di perangkat ini.",
+                    color = DbMuted,
+                    fontSize = 12.5.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -939,6 +980,157 @@ internal fun DbInviteSheet(
 }
 
 // ---------------------------------------------------------------------------
+// Sheet aturan obrolan + akun yang diblokir (menu titik tiga header)
+// ---------------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DbRulesSheet(onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF15171C),
+        contentColor = Color.White,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Text("Aturan obrolan", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.height(16.dp))
+            GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                    listOf(
+                        "Bersikap sopan ke sesama pendengar.",
+                        "Jangan spam, promosi berulang, atau membanjiri obrolan.",
+                        "Dilarang SARA, pelecehan, dan ujaran kebencian.",
+                        "Host berhak menutup ruangnya kapan saja.",
+                        "Developer bisa menghapus pesan yang melanggar aturan.",
+                        "Akun yang mengganggu bisa kamu blokir dari kartu profilnya.",
+                    ).forEachIndexed { index, rule ->
+                        Row(
+                            Modifier.padding(vertical = 11.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                "${index + 1}.",
+                                color = DbMuted,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(28.dp),
+                            )
+                            Text(rule, color = Color.White, fontSize = 14.5.sp, lineHeight = 20.sp)
+                        }
+                        if (index < 5) {
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DbBlockedSheet(
+    blocked: List<DbBlockedUser>,
+    onUnblock: (DbBlockedUser) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF15171C),
+        contentColor = Color.White,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Text("Akun yang diblokir", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Pesan dan ruang dari akun ini disembunyikan di perangkatmu.",
+                color = DbMuted,
+                fontSize = 13.5.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            if (blocked.isEmpty()) {
+                GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Block,
+                            contentDescription = null,
+                            tint = DbMuted,
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Belum ada akun yang diblokir. Blokir bisa dari kartu profil pengguna lain.",
+                            color = DbMuted,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            } else {
+                GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        blocked.forEachIndexed { index, user ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                DbAvatar(name = user.username, avatarUrl = user.avatarUrl, size = 42.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    "@${user.username}",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(1.dp, DbStroke, RoundedCornerShape(14.dp))
+                                        .clickable { onUnblock(user) }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                ) {
+                                    Text("Buka blokir", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (index < blocked.lastIndex) {
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Layar utama
 // ---------------------------------------------------------------------------
 
@@ -988,6 +1180,17 @@ fun DengarBersamaScreen(navController: NavController) {
     var profileUserId by remember { mutableStateOf<String?>(null) }
     var profile by remember { mutableStateOf<DbProfile?>(null) }
     var profileLoading by remember { mutableStateOf(false) }
+
+    val blockedUsers = remember { mutableStateListOf<DbBlockedUser>() }
+    var headerMenuOpen by remember { mutableStateOf(false) }
+    var showRulesSheet by remember { mutableStateOf(false) }
+    var showBlockedSheet by remember { mutableStateOf(false) }
+    fun refreshBlocked() {
+        blockedUsers.clear()
+        blockedUsers.addAll(DengarBersamaClient.loadBlockedUsers(context))
+    }
+    LaunchedEffect(Unit) { refreshBlocked() }
+    val blockedIds = blockedUsers.map { it.userId }.toSet()
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
@@ -1224,7 +1427,7 @@ fun DengarBersamaScreen(navController: NavController) {
                 room = roomNow,
                 members = members.toList(),
                 queue = queue.toList(),
-                messages = roomMessages.toList(),
+                messages = roomMessages.filterNot { it.userId in blockedIds },
                 playerConnection = playerConnection,
                 onBack = { viewingRoom = false },
                 onLeave = { leaveActiveRoom() },
@@ -1263,13 +1466,42 @@ fun DengarBersamaScreen(navController: NavController) {
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
-                    GlassSurface(shape = CircleShape) {
-                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.MoreVert,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(21.dp),
+                    Box {
+                        GlassSurface(shape = CircleShape, onClick = { headerMenuOpen = true }) {
+                            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.MoreVert,
+                                    contentDescription = "Menu Dengar Bersama",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = headerMenuOpen,
+                            onDismissRequest = { headerMenuOpen = false },
+                            containerColor = Color(0xFF1B1E25),
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Aturan obrolan", color = Color.White) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Info, contentDescription = null, tint = Color.White)
+                                },
+                                onClick = {
+                                    headerMenuOpen = false
+                                    showRulesSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Akun yang diblokir", color = Color.White) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Block, contentDescription = null, tint = Color.White)
+                                },
+                                onClick = {
+                                    headerMenuOpen = false
+                                    refreshBlocked()
+                                    showBlockedSheet = true
+                                },
                             )
                         }
                     }
@@ -1391,7 +1623,7 @@ fun DengarBersamaScreen(navController: NavController) {
                             }
                         }
                         tab == 0 -> DbRoomsTab(
-                            rooms = rooms.toList(),
+                            rooms = rooms.filterNot { it.hostId in blockedIds },
                             busy = busy,
                             onCreate = { showCreateDialog = true },
                             onJoinCode = { showJoinDialog = true },
@@ -1399,7 +1631,7 @@ fun DengarBersamaScreen(navController: NavController) {
                         )
                         else -> DbGlobalTab(
                             identity = me,
-                            messages = globalMessages.toList(),
+                            messages = globalMessages.filterNot { it.userId in blockedIds },
                             onlineCount = onlineCount,
                             replyTo = replyGlobal,
                             onCancelReply = { replyGlobal = null },
@@ -1568,13 +1800,50 @@ fun DengarBersamaScreen(navController: NavController) {
         )
     }
 
+    if (showRulesSheet) {
+        DbRulesSheet(onDismiss = { showRulesSheet = false })
+    }
+
+    if (showBlockedSheet) {
+        DbBlockedSheet(
+            blocked = blockedUsers.toList(),
+            onUnblock = { user ->
+                DengarBersamaClient.unblockUser(context, user.userId)
+                refreshBlocked()
+                toast(context, "Blokir @${user.username} dibuka.")
+            },
+            onDismiss = { showBlockedSheet = false },
+        )
+    }
+
     if (profileUserId != null) {
+        val targetId = profileUserId
         DbProfileSheet(
             profile = profile,
             loading = profileLoading,
             onDismiss = {
                 profileUserId = null
                 profile = null
+            },
+            isOwnProfile = targetId != null && targetId == identity?.userId,
+            isBlocked = targetId != null && targetId in blockedIds,
+            onToggleBlock = {
+                val target = profile
+                if (target != null) {
+                    if (target.userId in blockedIds) {
+                        DengarBersamaClient.unblockUser(context, target.userId)
+                        toast(context, "Blokir @${target.username} dibuka.")
+                    } else {
+                        DengarBersamaClient.blockUser(
+                            context,
+                            DbBlockedUser(target.userId, target.username, target.avatarUrl),
+                        )
+                        toast(context, "@${target.username} diblokir. Pesan dan ruangnya disembunyikan.")
+                    }
+                    refreshBlocked()
+                    profileUserId = null
+                    profile = null
+                }
             },
         )
     }
