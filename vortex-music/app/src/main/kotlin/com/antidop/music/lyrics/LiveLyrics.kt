@@ -85,7 +85,13 @@ object LiveLyricsRepository {
             val needsFetch = raw.isNullOrBlank() ||
                 raw == LYRICS_NOT_FOUND ||
                 (existingBefore?.provider?.equals("Manual", ignoreCase = true) != true &&
-                    LyricsHelper.fromProviderName(existingBefore?.provider) != preferredProvider)
+                    LyricsHelper.fromProviderName(existingBefore?.provider) != preferredProvider) ||
+                // Cache lama bisa berisi lirik versi lain (dulu judul
+                // "(Remix)" dibuang + durasi provider 0): rentang
+                // timestamp yang jelas tidak cocok durasi lagu dipaksa
+                // fetch ulang sekali dengan pencocokan yang sudah benar.
+                (existingBefore?.provider?.equals("Manual", ignoreCase = true) != true &&
+                    LyricsUtils.lyricsTimingMismatch(raw, durationSec))
             if (needsFetch) {
                 val songWithArtists = database.song(mediaId).firstOrNull()
                 val metadata = if (songWithArtists != null) {
@@ -164,12 +170,14 @@ object LiveLyricsRepository {
                             rawWords.isNotEmpty() -> rawWords.maxOf { it.endMs }
                             else -> -1L
                         }
-                        // Waktu mulai baris = kata pertama dinyanyikan (bukan awal jeda), supaya
-                        // lirik tidak muncul/bergerak saat masih musik pembuka.
-                        val firstWordStart = rawWords.firstOrNull()?.startMs
-                        val start = if (firstWordStart != null && firstWordStart > entry.time &&
-                            firstWordStart - entry.time <= 2000L
-                        ) firstWordStart else entry.time
+                        // Waktu mulai baris = entry.time PERSIS seperti
+                        // pemutar/Klasik/Kaca/cover. Dulu digeser ke kata
+                        // pertama (sampai 2 detik lebih lambat), sehingga
+                        // Island/Ambient/lockscreen selalu tertinggal satu
+                        // napas dari permukaan pemutar untuk lagu yang sama.
+                        // Sorotan kata tetap mulai di timing kata aslinya
+                        // lewat sungCharPosition, jadi tidak menyala dini.
+                        val start = entry.time
                         // Teks tampil = teks baris utuh dari provider utama.
                         // Pengecualian sempit: bila teks baris terpotong per
                         // suku kata TAPI tanda spasi token membuktikan kata
@@ -225,14 +233,8 @@ private fun normalizeForMatch(s: String): String =
 const val LYRIC_LEAD_MS = 0L
 
 /** Indeks baris yang sedang dinyanyikan (-1 sebelum baris pertama). */
-fun List<LiveLine>.activeIndexAt(posMs: Long): Int {
-    val pos = posMs + LYRIC_LEAD_MS
-    // Pencarian dari belakang; daftar sudah terurut menurut waktu mulai.
-    for (i in indices.reversed()) {
-        if (this[i].startMs <= pos) return i
-    }
-    return -1
-}
+fun List<LiveLine>.activeIndexAt(posMs: Long): Int =
+    syncActiveIndex(posMs + LYRIC_LEAD_MS)
 
 /**
  * Progres pengisian karaoke (0..1) yang stabil dan tidak terlalu cepat:

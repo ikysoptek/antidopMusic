@@ -63,6 +63,7 @@ import com.antidop.music.constants.DynamicIslandUseDynamicBgKey
 import com.antidop.music.extensions.togglePlayPause
 import com.antidop.music.extensions.toggleRepeatMode
 import com.antidop.music.lyrics.LiveLyricsRepository
+import com.antidop.music.lyrics.rememberLyricsClockProvider
 import com.antidop.music.playback.MusicService
 import com.antidop.music.ui.theme.AntidopMusicTheme
 import com.antidop.music.utils.dataStore
@@ -425,9 +426,12 @@ private fun SystemDynamicIslandContent(
     val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
     // Posisi lirik dibaca per frame oleh teks karaoke saja (provider), bukan state
     // 16 ms di level kapsul yang me-recompose seluruh island 60x/detik.
-    val lyricPositionProvider = remember(service, lyricsOffsetMs) {
-        { (service.player.currentPosition + lyricsOffsetMs).coerceAtLeast(0L) }
-    }
+    val lyricPositionProvider = rememberLyricsClockProvider(
+        samplePositionMs = { service.player.currentPosition },
+        sampleIsPlaying = { service.player.isPlaying },
+        offsetMs = lyricsOffsetMs,
+        sampleSpeed = { runCatching { service.player.playbackParameters.speed }.getOrDefault(1f) },
+    )
 
     val isLiked = currentSong?.song?.liked == true
     val displayTitle = metadata?.title ?: "Antidop Musik"

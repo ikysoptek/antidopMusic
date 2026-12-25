@@ -142,12 +142,25 @@ constructor(
 
         val cleanedTitle = LyricsUtils.cleanTitleForSearch(mediaMetadata.title)
         val artistString = mediaMetadata.artists.joinToString { it.name }
-        val durationSeconds = if (mediaMetadata.duration > 0) mediaMetadata.duration / 1000 else mediaMetadata.duration
+        // MediaMetadata.duration adalah DETIK (bukti: island mengalikannya
+        // 1000 untuk ms, MusicService meneruskannya sebagai durationSec).
+        // Dulu dibagi 1000 lagi sehingga provider selalu menerima durasi 0
+        // dan pencocokan versi lagu (original vs remix) tidak pernah jalan.
+        // Guard: nilai sangat besar berarti ms, baru dibagi.
+        val durationSeconds = when {
+            mediaMetadata.duration > 10_000 -> mediaMetadata.duration / 1000
+            else -> mediaMetadata.duration
+        }
 
         Timber.tag(TAG).d("Searching lyrics for: '$cleanedTitle' by '$artistString'")
         Timber.tag(TAG).d("Providers in order: ${providersToTry.joinToString { it.name }}")
 
         return withTimeoutOrNull(MAX_LYRICS_FETCH_MS) {
+            // Kandidat yang rentang timestamp-nya jelas versi lain
+            // (mis. lirik original untuk lagu remix): jangan langsung
+            // menang, coba provider berikutnya; dipakai hanya bila
+            // tidak ada kandidat yang cocok durasinya.
+            var mismatchFallback: LyricsWithProvider? = null
             for (provider in providersToTry) {
                 Timber.tag(TAG).d("Trying provider: ${provider.name}")
                 val providerResult = try {
@@ -171,14 +184,28 @@ constructor(
                 if (providerResult != null && providerResult.isSuccess) {
                     val lyrics = providerResult.getOrNull()
                     if (isValidLyricsContent(lyrics)) {
-                        Timber.tag(TAG).i("Got lyrics from ${provider.name}")
-                        return@withTimeoutOrNull LyricsWithProvider(lyrics!!, provider.name)
+                        if (LyricsUtils.lyricsTimingMismatch(lyrics, durationSeconds)) {
+                            Timber.tag(TAG).w(
+                                "${provider.name} lyrics timing mismatch vs duration " +
+                                    "${durationSeconds}s (kemungkinan versi lain), coba provider berikut"
+                            )
+                            if (mismatchFallback == null) {
+                                mismatchFallback = LyricsWithProvider(lyrics!!, provider.name)
+                            }
+                        } else {
+                            Timber.tag(TAG).i("Got lyrics from ${provider.name}")
+                            return@withTimeoutOrNull LyricsWithProvider(lyrics!!, provider.name)
+                        }
                     }
                     Timber.tag(TAG).w("${provider.name} returned success with empty/NOT_FOUND body")
                 } else {
                     val errorMsg = providerResult?.exceptionOrNull()?.message ?: "timeout or no result"
                     Timber.tag(TAG).w("${provider.name} failed: $errorMsg")
                 }
+            }
+            if (mismatchFallback != null) {
+                Timber.tag(TAG).w("Semua kandidat mismatch durasi, pakai kandidat pertama")
+                return@withTimeoutOrNull mismatchFallback
             }
             Timber.tag(TAG).w("All providers failed for '${mediaMetadata.title}'")
             LyricsWithProvider(LYRICS_NOT_FOUND, PROVIDER_NONE)

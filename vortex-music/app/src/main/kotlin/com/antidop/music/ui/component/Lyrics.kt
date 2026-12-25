@@ -183,6 +183,7 @@ import com.antidop.music.lyrics.LyricsUtils.romanizeCyrillic
 import com.antidop.music.lyrics.LyricsUtils.romanizeJapanese
 import com.antidop.music.lyrics.LyricsUtils.romanizeKorean
 import com.antidop.music.lyrics.LyricsTranslationHelper
+import com.antidop.music.lyrics.rememberLyricsClockProvider
 import com.antidop.music.ui.component.shimmer.ShimmerHost
 import com.antidop.music.ui.component.shimmer.TextPlaceholder
 import com.antidop.music.ui.screens.settings.LyricsPosition
@@ -808,6 +809,15 @@ fun OriginalLyrics(
         selectedIndices.clear()
     }
 
+    // Satu jam bersama (offset ditambah di syncOnce seperti sebelumnya).
+    val lyricClock = rememberLyricsClockProvider(
+        samplePositionMs = { sliderPositionProvider() ?: playerConnection.player.currentPosition },
+        sampleIsPlaying = { isPlaying || sliderPositionProvider() != null },
+        offsetMs = 0L,
+        sampleSpeed = {
+            runCatching { playerConnection.player.playbackParameters.speed }.getOrDefault(1f)
+        },
+    )
     LaunchedEffect(lyrics, showLyrics, isPlaying, isAppMinimized) {
         if (lyrics.isNullOrEmpty() || !lyrics.startsWith("[")) {
             currentLineIndex = -1
@@ -816,7 +826,7 @@ fun OriginalLyrics(
         val syncOnce = {
             val sliderPosition = sliderPositionProvider()
             isSeeking = sliderPosition != null
-            val position = sliderPosition ?: playerConnection.player.currentPosition
+            val position = lyricClock()
             currentPlaybackPosition = position
             val lyricsOffset = currentSong?.song?.lyricsOffset ?: 0
             currentLineIndex = findCurrentLineIndex(displayLines, position + lyricsOffset)

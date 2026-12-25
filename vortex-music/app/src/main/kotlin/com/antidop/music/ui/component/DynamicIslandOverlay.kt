@@ -166,6 +166,7 @@ import com.antidop.music.extensions.toggleRepeatMode
 import com.antidop.music.lyrics.LiveLine
 import com.antidop.music.lyrics.LiveLyricsRepository
 import com.antidop.music.lyrics.activeIndexAt
+import com.antidop.music.lyrics.rememberLyricsClockProvider
 import com.antidop.music.lyrics.karaokeFill
 import com.antidop.music.lyrics.sungCharPosition
 import com.antidop.music.ui.utils.frostedGlassSurface
@@ -551,13 +552,14 @@ fun DynamicIslandOverlay(
     val liveLyrics by LiveLyricsRepository.state.collectAsState()
     val islandLyricLines = if (liveLyrics.mediaId == metadata?.id) liveLyrics.lines else emptyList()
     val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
-    val lyricPositionProvider = remember(playerConnection, lyricsOffsetMs) {
-        {
-            val pos = runCatching { playerConnection?.player?.currentPosition }
-                .getOrNull() ?: 0L
-            (pos + lyricsOffsetMs).coerceAtLeast(0L)
-        }
-    }
+    val lyricPositionProvider = rememberLyricsClockProvider(
+        samplePositionMs = { playerConnection?.player?.currentPosition ?: 0L },
+        sampleIsPlaying = { playerConnection?.player?.isPlaying == true },
+        offsetMs = lyricsOffsetMs,
+        sampleSpeed = {
+            runCatching { playerConnection?.player?.playbackParameters?.speed }.getOrNull() ?: 1f
+        },
+    )
 
     val topStatusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 

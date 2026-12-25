@@ -17,8 +17,47 @@ object LyricsUtils {
     val TIME_REGEX = "\\[(\\d\\d):(\\d\\d)\\.(\\d{2,3})\\]".toRegex()
     
     // Clean title for search - removes extra info like (Official Video), [Audio], etc.
+    // Kata penanda versi yang mengubah timing lirik secara nyata.
+    // Membuang "(Remix)" membuat pencarian mengambil lirik versi
+    // original (durasi & timing beda jauh dari remix-nya).
+    private val VERSION_KEYWORDS = listOf(
+        "remix", "live", "acoustic", "sped up", "slowed", "instrumental",
+        "remaster", "radio edit", "extended", "version", "edit", "mix",
+        "demo", "cover", "reprise", "unplugged", "nightcore", "8d",
+    )
+
     fun cleanTitleForSearch(title: String): String {
-        return title.replace(Regex("\\s*[(\\[].*?[)\\]]"), "").trim()
+        val kept = mutableListOf<String>()
+        val cleaned = title.replace(Regex("\\s*[(\\[]([^)\\]]*)[)\\]]")) { match ->
+            val inner = match.groupValues[1].trim()
+            val lower = inner.lowercase()
+            // Pertahankan penanda versi (tanpa tanda kurung) agar provider
+            // mencocokkan versi persis; buang feat./prod./tahun dll.
+            if (VERSION_KEYWORDS.any { lower.contains(it) }) kept += inner
+            ""
+        }.trim().replace(Regex("\\s+"), " ")
+        return (listOf(cleaned) + kept).joinToString(" ").trim()
+    }
+
+    /**
+     * True bila rentang timestamp lirik jelas tidak cocok dengan durasi
+     * lagu (kemungkinan besar lirik versi lain: original vs remix/live).
+     * Konservatif: hanya menandai yang pasti meleset, bukan lagu dengan
+     * outro instrumental panjang yang wajar.
+     */
+    fun lyricsTimingMismatch(lyrics: String?, durationSec: Int): Boolean {
+        if (lyrics.isNullOrBlank() || durationSec <= 60) return false
+        val stamps = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?\\]")
+            .findAll(lyrics)
+            .map { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+            .toList()
+        if (stamps.size < 4) return false
+        val last = stamps.max()
+        val first = stamps.min()
+        if (first > durationSec) return true
+        if (last > durationSec + 12) return true
+        if (last < durationSec / 2 && last < durationSec - 90) return true
+        return false
     }
 
     // Regex for rich sync format: [MM:SS.mm]<MM:SS.mm> word <MM:SS.mm> word ...
@@ -796,14 +835,7 @@ object LyricsUtils {
     fun findCurrentLineIndex(
         lines: List<LyricsEntry>,
         position: Long,
-    ): Int {
-        for (index in lines.indices) {
-            if (lines[index].time > position) {
-                return index - 1
-            }
-        }
-        return lines.lastIndex
-    }
+    ): Int = lines.syncActiveIndex(position)
 
     // TODO: Will be useful if we let the user pick the language, useless for now
     /* enum class CyrillicLanguage {

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.antidop.music.lyrics.LyricsEntry
 import com.antidop.music.lyrics.WordTimestamp
+import com.antidop.music.lyrics.rememberLyricsClockProvider
 import com.antidop.music.playback.PlayerConnection
 import com.antidop.music.ui.screens.settings.LyricsPosition
 import kotlinx.coroutines.isActive
@@ -355,26 +356,21 @@ private fun WordLevelLyrics(
     }
 
     var smoothPosition by remember { mutableLongStateOf(currentPositionState + lyricsOffset) }
+    // Satu jam bersama untuk sapuan kata baris aktif.
+    val lyricClock = rememberLyricsClockProvider(
+        samplePositionMs = { playerConnection.player.currentPosition },
+        sampleIsPlaying = { playerConnection.player.isPlaying },
+        offsetMs = lyricsOffset,
+        sampleSpeed = {
+            runCatching { playerConnection.player.playbackParameters.speed }.getOrDefault(1f)
+        },
+    )
 
-    // lyricsOffset ikut kunci: geseran offset saat baris aktif harus
-    // langsung berlaku, bukan menunggu baris berganti.
-    LaunchedEffect(isActiveLine, lyricsOffset) {
+    LaunchedEffect(isActiveLine) {
         if (isActiveLine) {
-            var lastPlayerPos = playerConnection.player.currentPosition
-            var lastUpdateTime = System.currentTimeMillis()
             while (isActive) {
                 withFrameMillis {
-                    val now = System.currentTimeMillis()
-                    val playerPos = playerConnection.player.currentPosition
-                    if (playerPos != lastPlayerPos) {
-                        lastPlayerPos = playerPos
-                        lastUpdateTime = now
-                    }
-                    // Interpolasi dibatasi 90 ms agar tidak lari mendahului
-                    // posisi asli saat posisi stall (buffering/underrun);
-                    // beku saat pause/buffering, reset saat seek.
-                    val elapsed = (now - lastUpdateTime).coerceAtMost(90L)
-                    smoothPosition = lastPlayerPos + lyricsOffset + (if (playerConnection.player.isPlaying) elapsed else 0)
+                    smoothPosition = lyricClock()
                 }
             }
         }

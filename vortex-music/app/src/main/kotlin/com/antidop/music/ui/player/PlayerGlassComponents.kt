@@ -93,6 +93,8 @@ import com.antidop.music.R
 import com.antidop.music.extensions.toMediaItem
 import com.antidop.music.lyrics.LyricsEntry
 import com.antidop.music.lyrics.LyricsUtils
+import com.antidop.music.lyrics.rememberLyricsClockProvider
+import com.antidop.music.lyrics.syncActiveIndex
 import com.antidop.music.models.MediaMetadata
 import com.antidop.music.playback.ExoDownloadService
 import com.antidop.music.ui.menu.AddToPlaylistDialog
@@ -485,21 +487,24 @@ fun PlayerActiveLyricLine(
             LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() && !it.isBackground }
         } else emptyList()
     }
-    if (lines.isEmpty()) return
-
-    // Indeks baris cukup diperbarui berkala; sorotan kata memakai frame clock
-    // di dalam KaraokeLyricText lewat positionProvider.
-    var pos by remember { mutableLongStateOf(positionProvider() + lyricsOffsetMs) }
-    LaunchedEffect(lines, lyricsOffsetMs) {
+    // Satu jam bersama: posisi efektif (clock + offset) yang sama dengan
+    // Klasik/Kaca/Island/Ambient/lockscreen.
+    val isPlayingState by pc.isPlaying.collectAsState()
+    val lyricClock = rememberLyricsClockProvider(
+        samplePositionMs = positionProvider,
+        sampleIsPlaying = { isPlayingState },
+        offsetMs = lyricsOffsetMs,
+        sampleSpeed = { runCatching { pc.player.playbackParameters.speed }.getOrDefault(1f) },
+    )
+    var pos by remember { mutableLongStateOf(lyricClock()) }
+    LaunchedEffect(lines) {
         while (true) {
-            // 32 ms: polling lama 100 ms membuat baris aktif portrait
-            // telat sampai 100 ms dari nyanyian. State sama tidak
-            // memicu recompose, jadi rapat di sini murah.
-            pos = positionProvider() + lyricsOffsetMs
-            delay(32)
+            pos = lyricClock()
+            delay(16)
         }
     }
-    val idx = LyricsUtils.findCurrentLineIndex(lines, pos + KARAOKE_LEAD_MS)
+    if (lines.isEmpty()) return
+    val idx = lines.syncActiveIndex(pos + KARAOKE_LEAD_MS)
     if (idx < 0) return
     val line = lines[idx]
     if (!karaokeMode) {
@@ -533,7 +538,7 @@ fun PlayerActiveLyricLine(
     }
     KaraokeLyricText(
         words = words,
-        positionProvider = { positionProvider() + lyricsOffsetMs },
+        positionProvider = lyricClock,
         modifier = modifier,
         fontSize = fontSize,
         lineHeight = fontSize * 1.25f,

@@ -55,7 +55,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -108,6 +107,8 @@ import com.antidop.music.lyrics.LiveWord
 import com.antidop.music.lyrics.LyricsUtils
 import com.antidop.music.lyrics.WordTimestamp
 import com.antidop.music.lyrics.sungCharPosition
+import com.antidop.music.lyrics.rememberLyricsClockProvider
+import com.antidop.music.lyrics.syncActiveIndex
 import com.antidop.music.playback.PlayerConnection
 import com.antidop.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
@@ -241,27 +242,31 @@ fun LockScreenPlayerContent(
         }
     }
 
-    val lyricPositionProvider = remember(playerConnection, lyricsOffsetMs) {
-        {
-            val pos = runCatching { playerConnection?.player?.currentPosition }
-                .getOrNull() ?: 0L
-            (pos + lyricsOffsetMs).coerceAtLeast(0L)
-        }
-    }
-    // Indeks baris aktif: polling rapat saat berputar, state hanya ditulis
-    // saat baris berganti (tidak diam lama lalu loncat, tidak recompose
-    // layar per frame).
-    var currentLineIndex by remember(syncedEntries) { mutableIntStateOf(-1) }
-    val syncedEntriesState = rememberUpdatedState(syncedEntries)
-    LaunchedEffect(playerConnection, isPlaying, lyricsOffsetMs) {
+    // Satu jam bersama dengan Island/cover/Klasik/Kaca/Ambient.
+    val lyricPositionProvider = rememberLyricsClockProvider(
+        samplePositionMs = { playerConnection?.player?.currentPosition ?: 0L },
+        sampleIsPlaying = { playerConnection?.player?.isPlaying == true },
+        offsetMs = lyricsOffsetMs,
+        sampleSpeed = {
+            runCatching { playerConnection?.player?.playbackParameters?.speed }.getOrNull() ?: 1f
+        },
+    )
+    // Indeks baris aktif DITURUNKAN dari tick posisi, bukan state yang
+    // ditulis loop terpisah: loop tick berkunci Unit dan selalu membaca
+    // provider/keadaan terbaru, jadi tidak bisa mati/nyangkut ke
+    // provider basi saat koneksi/offset/lagu berganti (gejala video:
+    // daftar lockscreen diam di satu baris walau lagu jalan + seek,
+    // sementara Island bergerak). Tick 32 ms saat berputar; indeks
+    // hasil turunan hanya berubah saat baris berganti.
+    var lyricTickMs by remember { mutableLongStateOf(lyricPositionProvider()) }
+    val isPlayingState = rememberUpdatedState(isPlaying)
+    LaunchedEffect(Unit) {
         while (isActive) {
-            val entries = syncedEntriesState.value
-            val idx = if (entries.isEmpty()) -1
-            else LyricsUtils.findCurrentLineIndex(entries, lyricPositionProvider())
-            if (idx != currentLineIndex) currentLineIndex = idx
-            delay(if (isPlaying) 32L else 120L)
+            lyricTickMs = lyricPositionProvider()
+            delay(if (isPlayingState.value) 32L else 120L)
         }
     }
+    val currentLineIndex = syncedEntries.syncActiveIndex(lyricTickMs)
 
     // Extract blurred album artwork + ambient color tone
     val defaultLockAmbient = lerp(
@@ -636,22 +641,30 @@ private fun LockScreenKaraokeLyricsList(
     val lyricsFontFamily = resolvedFonts.lyrics.fontFamily
     val listState = rememberLazyListState()
 
-    LaunchedEffect(currentLineIndex) {
+    var lastScrolledIndex by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(currentLineIndex, entries) {
         if (currentLineIndex >= 0 && currentLineIndex < entries.size) {
-            // Keep one previous line visible above the active karaoke line (matching screenshot)
+            // Satu baris sebelumnya tetap terlihat di atas baris aktif.
             val targetIndex = (currentLineIndex - 1).coerceAtLeast(0)
+            val jumped = lastScrolledIndex >= 0 &&
+                kotlin.math.abs(currentLineIndex - lastScrolledIndex) > 2
+            lastScrolledIndex = currentLineIndex
             runCatching {
                 val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
-                if (info != null) {
-                    val delta = info.offset - listState.layoutInfo.beforeContentPadding
-                    if (delta != 0) {
-                        listState.animateScrollBy(
-                            delta.toFloat(),
-                            tween(durationMillis = 560, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                        )
+                when {
+                    // Seek jauh / baris pertama: snap bersih, jangan
+                    // meluncur melewati banyak baris (teks dobel/ghosting).
+                    jumped || info == null ->
+                        listState.scrollToItem(index = targetIndex, scrollOffset = 0)
+                    else -> {
+                        val delta = info.offset - listState.layoutInfo.beforeContentPadding
+                        if (delta != 0) {
+                            listState.animateScrollBy(
+                                delta.toFloat(),
+                                tween(durationMillis = 420, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                            )
+                        }
                     }
-                } else {
-                    listState.animateScrollToItem(index = targetIndex, scrollOffset = 0)
                 }
             }
         }
@@ -663,7 +676,7 @@ private fun LockScreenKaraokeLyricsList(
         contentPadding = PaddingValues(top = 12.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        itemsIndexed(entries) { index, entry ->
+        itemsIndexed(entries, key = { index, entry -> "lock-$index-${entry.time}" }) { index, entry ->
             val isActive = index == currentLineIndex
             val nextEntryTime = entries.getOrNull(index + 1)?.time ?: (entry.time + 3600L)
 
@@ -689,8 +702,11 @@ private fun LockScreenKaraokeLyricsList(
                     text = entry.text,
                     style = TextStyle(
                         fontFamily = lyricsFontFamily,
-                        fontSize = 27.sp,
-                        lineHeight = 35.sp,
+                        // Ukuran sama dengan baris aktif: dulu 27 vs 30sp
+                        // membuat tinggi item berubah tiap baris aktif
+                        // berganti, daftar melompat dan teks terlihat dobel.
+                        fontSize = 28.sp,
+                        lineHeight = 36.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White.copy(alpha = lineAlpha),
                         shadow = Shadow(
@@ -766,13 +782,15 @@ private fun KaraokeActiveLineText(
     // posisi asli player + offset: highlight kata berjalan rapat mengikuti
     // nyanyian, beku saat pause/buffering, lompat bersih saat seek.
     var posMs by remember(entry) { mutableLongStateOf(positionProvider()) }
-    LaunchedEffect(entry, positionProvider, isPlaying) {
+    val isPlayingUpdated = rememberUpdatedState(isPlaying)
+    LaunchedEffect(entry, positionProvider) {
+        // Delay-based, bukan withFrameMillis: frame clock bisa berhenti
+        // di layar kunci (doze/refresh diturunkan) dan highlight membeku
+        // walau lagu jalan. 32 ms cukup rapat untuk sapuan kata.
         while (isActive) {
-            withFrameMillis {
-                val pos = positionProvider()
-                if (pos - posMs >= 16L || pos < posMs) posMs = pos
-            }
-            if (!isPlaying) delay(120L)
+            val pos = positionProvider()
+            if (pos != posMs) posMs = pos
+            delay(if (isPlayingUpdated.value) 32L else 120L)
         }
     }
 
@@ -787,8 +805,8 @@ private fun KaraokeActiveLineText(
         text = annotated,
         style = TextStyle(
             fontFamily = fontFamily,
-            fontSize = 30.sp,
-            lineHeight = 38.sp,
+            fontSize = 28.sp,
+            lineHeight = 36.sp,
             fontWeight = FontWeight.ExtraBold,
             shadow = Shadow(
                 color = Color.Black.copy(alpha = 0.35f),

@@ -2658,7 +2658,14 @@ fun InlineLyricsView(
             com.antidop.music.lyrics.LyricsHelper.fromProviderName(existingProvider) == preferredLyricsProvider
         val alreadyAttemptedForThisProvider = resolvedProviderBySong[meta.id] == preferredLyricsProvider
 
-        if (currentLyrics == null || (!isManual && !matchesPreferred && !alreadyAttemptedForThisProvider)) {
+        // Cache lirik versi lain (rentang timestamp tidak cocok durasi,
+        // mis. original untuk remix) juga dipaksa fetch ulang sekali.
+        val cachedTimingMismatch = !isManual && !alreadyAttemptedForThisProvider &&
+            com.antidop.music.lyrics.LyricsUtils.lyricsTimingMismatch(
+                currentLyrics?.lyrics, meta.duration,
+            )
+        if (currentLyrics == null || cachedTimingMismatch ||
+            (!isManual && !matchesPreferred && !alreadyAttemptedForThisProvider)) {
             if (currentLyrics == null) {
                 delay(300)
             }

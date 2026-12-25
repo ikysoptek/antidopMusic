@@ -85,6 +85,8 @@ import com.antidop.music.R
 import com.antidop.music.lyrics.AmbientModeState
 import com.antidop.music.lyrics.LiveLine
 import com.antidop.music.lyrics.LiveLyricsRepository
+import com.antidop.music.lyrics.rememberLyricsClockProvider
+import com.antidop.music.lyrics.syncActiveIndex
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -142,23 +144,27 @@ fun AmbientModeOverlay(
     // jadi Ambient mendahului nyanyian dan mengabaikan geseran Antidop AI).
     val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
     val linesState = rememberUpdatedState(lines)
-    val lyricsOffsetState = rememberUpdatedState(lyricsOffsetMs)
     // Indeks aktif state tersendiri: diperbarui tiap 16 ms saat berputar
     // (polling lama 50 ms membuat baris telat sampai 50 ms) tapi hanya
     // ditulis saat berubah; jam & progress cukup diperbarui berkala
     // supaya layar tidak recompose 60x/detik. Posisi asli player apa
     // adanya: beku saat pause/buffering, lompat bersih saat seek.
     var activeIndex by remember { mutableIntStateOf(-1) }
+    val lyricClock = rememberLyricsClockProvider(
+        samplePositionMs = { playerConnection?.player?.currentPosition ?: positionMs },
+        sampleIsPlaying = { playerConnection?.player?.isPlaying == true },
+        offsetMs = lyricsOffsetMs,
+        sampleSpeed = {
+            runCatching { playerConnection?.player?.playbackParameters?.speed }.getOrNull() ?: 1f
+        },
+    )
     LaunchedEffect(Unit) {
         var lastSlowAt = 0L
         while (true) {
             val pl = playerConnection?.player
             val now = System.currentTimeMillis()
             if (pl != null) {
-                val idx = linesState.value.indexOfLast {
-                    it.startMs <= pl.currentPosition.coerceAtLeast(0L) +
-                        lyricsOffsetState.value
-                }
+                val idx = linesState.value.syncActiveIndex(lyricClock())
                 if (idx != activeIndex) activeIndex = idx
             }
             if (now - lastSlowAt >= 100L) {
@@ -275,7 +281,7 @@ fun AmbientModeOverlay(
                             Spacer(Modifier.height(16.dp))
                             AmbientTitleRow(songTitle, artistName, isLiked, onLike = { playerConnection?.toggleLike() }, center = true)
                             Spacer(Modifier.height(8.dp))
-                            AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().heightIn(min = 32.dp))
+                            AmbientLyricLine(lines, activeIndex, lyricClock, Modifier.fillMaxWidth().heightIn(min = 32.dp))
                             Spacer(Modifier.height(6.dp))
                             seekUi()
                             Spacer(Modifier.height(6.dp))
@@ -348,7 +354,7 @@ fun AmbientModeOverlay(
                             ) {
                                 AmbientTitleRow(songTitle, artistName, isLiked, onLike = {}, center = false, showLike = false)
                                 Spacer(Modifier.height(4.dp))
-                                AmbientLyricLine(lines, activeIndex, { (playerConnection?.player?.currentPosition ?: positionMs) + lyricsOffsetMs }, Modifier.fillMaxWidth().heightIn(min = 30.dp), center = false)
+                                AmbientLyricLine(lines, activeIndex, lyricClock, Modifier.fillMaxWidth().heightIn(min = 30.dp), center = false)
                                 Spacer(Modifier.height(2.dp))
                                 seekUi()
                                 AmbientControls(isPlaying, onPrev, onPlayPause, onNext, compact = true)

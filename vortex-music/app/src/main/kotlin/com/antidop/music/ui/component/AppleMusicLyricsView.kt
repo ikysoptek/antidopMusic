@@ -124,6 +124,7 @@ import com.antidop.music.lyrics.LyricsTranslationHelper
 import com.antidop.music.lyrics.WordTimestamp
 import com.antidop.music.lyrics.findActiveLineIndices
 import com.antidop.music.lyrics.lyricsTextLooksSynced
+import com.antidop.music.lyrics.rememberLyricsClockProvider
 import com.antidop.music.ui.theme.PlayerColorExtractor
 import com.antidop.music.ui.utils.fadingEdge
 import com.antidop.music.utils.rememberPreference
@@ -295,46 +296,29 @@ fun AppleMusicLyricsView(
     var currentPositionState by remember { mutableLongStateOf(0L) }
     var activeLineIndices by remember { mutableStateOf(emptySet<Int>()) }
 
-    // 60fps smooth playback sync loop
+    // Satu jam bersama: ekstrapolasi monoton dari sampel player yang
+    // sama dengan semua permukaan (dulu interpolasi sendiri +90 ms
+    // dengan wall-clock, fase beda dari Island/lockscreen/cover).
+    val lyricClock = rememberLyricsClockProvider(
+        samplePositionMs = { sliderPositionProvider() ?: playerConnection.player.currentPosition },
+        sampleIsPlaying = { playerConnection.player.isPlaying || sliderPositionProvider() != null },
+        offsetMs = 0L,
+        sampleSpeed = {
+            runCatching { playerConnection.player.playbackParameters.speed }.getOrDefault(1f)
+        },
+    )
     LaunchedEffect(lyrics, lines) {
         if (lyrics.isNullOrEmpty() || lines.isEmpty()) {
             activeLineIndices = emptySet()
             return@LaunchedEffect
         }
-
-        var lastPlayerPos = playerConnection.player.currentPosition
-        var lastUpdateTime = System.currentTimeMillis()
-
         while (isActive) {
             delay(16)
-            val now = System.currentTimeMillis()
-            val sliderPosition = sliderPositionProvider()
-
-            val position = if (sliderPosition != null) {
-                sliderPosition
-            } else {
-                val playerPos = playerConnection.player.currentPosition
-                if (playerPos != lastPlayerPos) {
-                    lastPlayerPos = playerPos
-                    lastUpdateTime = now
-                }
-                // Interpolasi antar-update posisi dibatasi 90 ms: hanya
-                // menjembatani granularitas currentPosition yang kasar, tidak
-                // boleh lari mendahului posisi asli saat posisi stall
-                // (buffering/underrun) — dulu elapsed tanpa batas membuat
-                // lirik melaju sendiri lalu melompat balik. Beku saat
-                // pause/buffering (isPlaying false), reset bersih saat seek
-                // karena playerPos berubah.
-                val elapsed = (now - lastUpdateTime).coerceAtMost(90L)
-                lastPlayerPos + (if (playerConnection.player.isPlaying) elapsed else 0)
-            }
-
+            val position = lyricClock()
             currentPositionState = position
             val lyricsOffset = currentSong?.song?.lyricsOffset ?: 0
             val effectivePosition = position + lyricsOffset
-
-            val initialActiveIndices = findActiveLineIndices(lines, effectivePosition)
-            activeLineIndices = initialActiveIndices
+            activeLineIndices = findActiveLineIndices(lines, effectivePosition)
         }
     }
 

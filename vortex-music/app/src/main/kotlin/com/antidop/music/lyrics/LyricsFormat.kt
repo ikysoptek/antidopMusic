@@ -22,41 +22,39 @@ fun lyricsTextLooksSynced(lyrics: String?): Boolean {
 }
 
 /**
- * Returns the set of line indices that are currently active (being sung).
- * A line is active if playback position >= line.time AND position <= line end time.
- * Line end time = the last word's endTime if word timings exist, otherwise the next line's start time.
- * Supports simultaneous singers whose lines overlap in time.
+ * Himpunan indeks baris aktif pada [position], semantik yang SAMA dengan
+ * permukaan lain (Island/Ambient/lockscreen/cover/Kaca):
+ * - Baris utama aktif = baris non-background terakhir yang sudah mulai,
+ *   dan BERTAHAN sampai baris utama berikutnya mulai, termasuk jeda
+ *   antarbaris. Dulu baris word-timing mati begitu kata terakhir selesai,
+ *   sehingga Klasik/Enhanced tidak punya baris aktif di jeda sementara
+ *   permukaan lain masih menyorot baris yang sama -> terlihat beda baris.
+ * - Baris background (vokal latar) aktif hanya di jendela waktunya sendiri
+ *   (mulai sampai kata terakhir/baris berikutnya), boleh bersamaan.
  */
 fun findActiveLineIndices(
     lines: List<LyricsEntry>,
     position: Long,
 ): Set<Int> {
     val active = mutableSetOf<Int>()
-    val hasWordTimings = lines.any { !it.words.isNullOrEmpty() }
-
+    var mainActive = -1
     for (index in lines.indices) {
         val line = lines[index]
         if (line.time > position) break
-
-        val lineEndMs: Long = if (!line.words.isNullOrEmpty()) {
-            (line.words.last().endTime * 1000).toLong()
+        if (line.isBackground) {
+            val lineEndMs = if (!line.words.isNullOrEmpty()) {
+                (line.words.last().endTime * 1000).toLong()
+            } else if (index + 1 < lines.size) {
+                lines[index + 1].time
+            } else {
+                Long.MAX_VALUE
+            }
+            if (position <= lineEndMs) active.add(index)
         } else {
-            if (index + 1 < lines.size) lines[index + 1].time else Long.MAX_VALUE
-        }
-
-        if (position <= lineEndMs) {
-            active.add(index)
+            mainActive = index
         }
     }
-
-    if (!hasWordTimings && active.size > 1) {
-        val mainActive = active.filter { !lines[it].isBackground }
-        if (mainActive.size > 1) {
-            val maxTime = mainActive.maxOf { lines[it].time }
-            active.removeAll { it in mainActive && lines[it].time < maxTime }
-        }
-    }
-
+    if (mainActive >= 0) active.add(mainActive)
     return active
 }
 

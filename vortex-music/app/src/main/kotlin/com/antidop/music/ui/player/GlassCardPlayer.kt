@@ -86,6 +86,8 @@ import com.antidop.music.lyrics.LyricsEntry
 import com.antidop.music.constants.PlayerBackgroundStyle
 import com.antidop.music.constants.PlayerBackgroundStyleKey
 import com.antidop.music.lyrics.LyricsUtils
+import com.antidop.music.lyrics.rememberLyricsClockProvider
+import com.antidop.music.lyrics.syncActiveIndex
 import com.antidop.music.utils.rememberEnumPreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -171,12 +173,17 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(1L) }
     var active by remember { mutableIntStateOf(0) }
-    LaunchedEffect(meta?.id, lines, lyricsOffsetMs) {
+    val lyricClock = rememberLyricsClockProvider(
+        samplePositionMs = { connection.player.currentPosition },
+        sampleIsPlaying = { connection.player.isPlaying },
+        offsetMs = lyricsOffsetMs,
+        sampleSpeed = { runCatching { connection.player.playbackParameters.speed }.getOrDefault(1f) },
+    )
+    LaunchedEffect(meta?.id, lines) {
         var lastProgressAt = 0L
         while (true) {
             val pos = connection.player.currentPosition
-            val idx = lines.indexOfLast { it.time <= pos + lyricsOffsetMs }
-                .coerceAtLeast(0)
+            val idx = lines.syncActiveIndex(lyricClock()).coerceAtLeast(0)
             if (idx != active) active = idx
             val now = System.currentTimeMillis()
             if (now - lastProgressAt >= 50L) {
@@ -1079,9 +1086,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                         } else {
                             depthFactor
                         },
-                        positionProvider = {
-                            connection.player.currentPosition + lyricsOffsetMs
-                        },
+                        positionProvider = lyricClock,
                         onLineClick = { i ->
                             connection.player.seekTo(
                                 (lines[i].time - lyricsOffsetMs).coerceAtLeast(0L)
