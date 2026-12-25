@@ -22,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -486,19 +487,36 @@ internal fun DengarBersamaRoomScreen(
         val shownMembers = orderedMembers.take(7)
         val extraMembers = members.size - shownMembers.size
         val memberSlots = shownMembers.size + if (extraMembers > 0) 1 else 0
-        Row(
+        // Kolom member TIDAK boleh di-clip: artwork border avatar meluap
+        // jauh keluar footprint (ujung sayap sekitar 1,05x foto dari pusat)
+        // dan dulu kepotong tepi kolom 56dp + tepi layar. Member sedikit:
+        // kolom lebar 76dp (nama muat, sayap utuh). Member ramai: avatar
+        // mengecil mengikuti lebar slot supaya kanvas border member pertama
+        // tetap muat dari tepi layar, bukan kepotong.
+        BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.Top,
         ) {
+            val slots = memberSlots.coerceAtLeast(1)
+            val slotWidth = (maxWidth - 4.dp * (slots - 1)) / slots
+            val wideColumns = memberSlots in 1..4 &&
+                maxWidth >= 76.dp * memberSlots + 4.dp * (memberSlots - 1)
+            val avatarSize = if (wideColumns) {
+                42.dp
+            } else {
+                minOf(42.dp, (slotWidth / 2 + 12.dp) / 1.1f)
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
             shownMembers.forEach { member ->
                 val isRoomHost = member.userId == room.hostId
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = (if (memberSlots > 5) Modifier.weight(1f) else Modifier.width(56.dp))
-                        .clip(RoundedCornerShape(14.dp))
+                    modifier = (if (wideColumns) Modifier.width(76.dp) else Modifier.weight(1f))
                         .clickable { showMembers = true }
                         .padding(vertical = 2.dp),
                 ) {
@@ -510,7 +528,7 @@ internal fun DengarBersamaRoomScreen(
                             } else {
                                 member.avatarUrl
                             },
-                            size = 42.dp,
+                            size = avatarSize,
                             borderId = borderIds[member.userId].orEmpty(),
                             onClick = { showMembers = true },
                         )
@@ -562,20 +580,19 @@ internal fun DengarBersamaRoomScreen(
             if (extraMembers > 0) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = (if (memberSlots > 5) Modifier.weight(1f) else Modifier.width(56.dp))
-                        .clip(RoundedCornerShape(14.dp))
+                    modifier = (if (wideColumns) Modifier.width(76.dp) else Modifier.weight(1f))
                         .clickable { showMembers = true }
                         .padding(vertical = 2.dp),
                 ) {
-                    // Lingkaran +N seukuran lingkaran avatar (42dp), di
+                    // Lingkaran +N seukuran lingkaran avatar, di
                     // tengah kotak setinggi area avatar DbAvatar.
                     Box(
-                        Modifier.size(55.dp),
+                        Modifier.size(avatarSize * 1.62f),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             Modifier
-                                .size(42.dp)
+                                .size(avatarSize)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.16f))
                                 .border(1.dp, DbStroke, CircleShape),
@@ -584,7 +601,7 @@ internal fun DengarBersamaRoomScreen(
                             Text(
                                 "+$extraMembers",
                                 color = Color.White,
-                                fontSize = 13.sp,
+                                fontSize = if (avatarSize < 42.dp) 11.sp else 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
@@ -611,6 +628,7 @@ internal fun DengarBersamaRoomScreen(
                     fontSize = 13.5.sp,
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
+            }
             }
         }
 
@@ -641,11 +659,13 @@ internal fun DengarBersamaRoomScreen(
             )
         }
 
-        // Obrolan ruang
+        // Obrolan ruang. Padding kiri 38dp = ruang aman pill mode melayang
+        // tepi kiri (26dp) supaya heading tidak tertimpa pill; akses pemilih
+        // mode tetap ada, pill-nya tidak dihilangkan/digeser.
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(start = 38.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -718,14 +738,17 @@ internal fun DengarBersamaRoomScreen(
                     "Belum ada obrolan di ruang ini.",
                     color = DbMuted,
                     fontSize = 13.5.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    // Kiri 38dp: sejajar heading, aman dari pill mode melayang.
+                    modifier = Modifier.padding(start = 38.dp, end = 18.dp, top = 14.dp, bottom = 14.dp),
                 )
             }
         } else {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(vertical = 6.dp),
+                // 16dp atas/bawah: artwork border avatar pesan pertama &
+                // terakhir tidak kepotong batas LazyColumn.
+                contentPadding = PaddingValues(vertical = 16.dp),
             ) {
                 items(messages, key = { it.id }) { message ->
                     val ownMessage = message.userId == identity.userId
@@ -1046,15 +1069,19 @@ internal fun DbMembersSheet(
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 540.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
-                    contentPadding = PaddingValues(bottom = 6.dp),
+                    // Padding atas/bawah menampung luapan artwork border
+                    // avatar baris pertama & terakhir (tidak kepotong
+                    // batas LazyColumn).
+                    contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp),
                 ) {
                     items(ordered, key = { it.userId }) { member ->
+                        // Row TIDAK di-clip: clip lama memotong artwork
+                        // border yang meluap keluar footprint avatar.
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
                                 .clickable { onProfileClick(member.userId) }
-                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             DbAvatar(

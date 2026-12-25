@@ -206,7 +206,15 @@ internal fun DbAvatar(
             null
         }
     }
-    Box(Modifier.size(size * 1.32f), contentAlignment = Alignment.Center) {
+    // Footprint layout harus menampung sebagian besar luapan artwork border
+    // (kanvas 2,2x foto, ujung sayap/ornamen sekitar 1,05x foto dari pusat).
+    // Dulu footprint cuma 1,32x: luapan 0,44x per sisi gampang kepotong tepi
+    // layar/clip parent (member ruang, sheet Anggota, bubble chat). Dengan
+    // border footprint 1,62x (luapan tinggal 0,29x per sisi, ditampung
+    // padding tepi tiap layar); tanpa border tetap 1,32x seperti semula
+    // supaya baris polos (peminta lagu, daftar blokir) tidak berubah.
+    val footprint = if (borderId.isNotBlank()) size * 1.62f else size * 1.32f
+    Box(Modifier.size(footprint), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .size(size)
@@ -344,7 +352,9 @@ internal fun DbMessageBubble(
                 borderId = borderId,
                 onClick = { onProfileClick(message.userId) },
             )
-            Spacer(Modifier.width(4.dp))
+            // 12dp: ujung artwork border (sekitar 1,05x foto dari pusat)
+            // tidak tertutup latar bubble yang digambar sesudah avatar.
+            Spacer(Modifier.width(12.dp))
         } else {
             Spacer(Modifier.weight(1f))
         }
@@ -493,7 +503,8 @@ internal fun DbMessageBubble(
             Spacer(Modifier.weight(1f))
         } else {
             // Avatar sendiri + border terpasang, kelihatan di chat.
-            Spacer(Modifier.width(4.dp))
+            // 12dp sama seperti sisi orang lain: artwork tidak tertutup bubble.
+            Spacer(Modifier.width(12.dp))
             DbAvatar(
                 name = ownName.ifBlank { message.username },
                 avatarUrl = ownAvatarUrl.ifBlank { message.avatarUrl },
@@ -958,7 +969,9 @@ internal fun DbProfileSheet(
                 size = 104.dp,
                 borderId = profile.borderId,
             )
-            Spacer(Modifier.height(16.dp))
+            // Luapan artwork bawah sekitar 30dp dari footprint: beri ruang
+            // supaya ujung border tidak menimpa nama di bawahnya.
+            Spacer(Modifier.height(28.dp))
             Text(
                 profile.displayName.ifBlank { profile.username },
                 color = Color.White,
@@ -2498,6 +2511,9 @@ internal fun DbRoomsTab(
                 color = Color.White,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
+                // Ruang aman pill mode melayang tepi kiri (26dp): heading
+                // tidak tertimpa pill saat posisinya sejajar tengah layar.
+                modifier = Modifier.padding(start = 22.dp),
             )
         }
         if (rooms.isEmpty()) {
@@ -2634,7 +2650,9 @@ internal fun DbGlobalTab(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(vertical = 8.dp),
+                // 16dp atas/bawah: artwork border avatar pesan pertama &
+                // terakhir tidak kepotong batas LazyColumn.
+                contentPadding = PaddingValues(vertical = 16.dp),
             ) {
                 items(messages, key = { it.id }) { message ->
                     val ownMessage = identity != null && message.userId == identity.userId
