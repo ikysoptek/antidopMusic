@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget Antidop Lirik: latar cover blur gelap, baris aktif bold besar,
+     baris berikutnya redup, footer judul lengkap + artis kecil. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_antidop_lyrics_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_antidop_widget_clip"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/widget_antidop_lyrics_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:contentDescription="@null" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_antidop_widget_scrim" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="20dp"
+        android:paddingBottom="14dp">
+
+        <TextView
+            android:id="@+id/widget_antidop_lyrics_active"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="2"
+            android:text="@string/widget_lyrics_empty_title"
+            android:textColor="#FFFFFFFF"
+            android:textSize="23sp"
+            android:textStyle="bold"
+            android:lineSpacingMultiplier="1.12"
+            android:shadowColor="#99000000"
+            android:shadowDy="1"
+            android:shadowRadius="5" />
+
+        <TextView
+            android:id="@+id/widget_antidop_lyrics_next"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="2"
+            android:text="@string/widget_lyrics_empty_sub"
+            android:textColor="#B3FFFFFF"
+            android:textSize="16sp"
+            android:lineSpacingMultiplier="1.12"
+            android:shadowColor="#80000000"
+            android:shadowDy="1"
+            android:shadowRadius="4" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/widget_antidop_lyrics_footer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/widget_lyrics_name"
+            android:textColor="#99FFFFFF"
+            android:textSize="10.5sp" />
+    </LinearLayout>
+</FrameLayout>
