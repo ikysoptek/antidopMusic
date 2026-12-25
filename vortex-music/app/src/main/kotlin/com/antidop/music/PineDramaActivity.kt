@@ -1019,7 +1019,7 @@ private fun DramaBadges(drama: Drama, modifier: Modifier = Modifier) {
         modifier.padding(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (drama.hot) Badge("🔥 HOT", background = HotRed, foreground = Color.White)
+        if (drama.hot) Badge("HOT", background = HotRed, foreground = Color.White)
         if (drama.isNew) Badge("NEW", background = NewTeal, foreground = Ink)
         // LIMITED FREE hanya di hero/cover awal, bukan di kartu katalog.
     }
@@ -1300,14 +1300,28 @@ private fun HomeScreen(
                 Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "PINE◎DRAMA",
+                Row(
                     Modifier.weight(1f),
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Gold.copy(alpha = 0.14f))
+                            .border(1.dp, Gold.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("P", color = Gold, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "PINE", color = Color.White, fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp,
+                    )
+                    Text(
+                        "DRAMA", color = Gold, fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp,
+                    )
+                }
                 TextButton(onClick = { reloadKey++ }, enabled = !loading) {
                     Text("⟳ Muat ulang", color = Gold, fontSize = 12.sp)
                 }
@@ -1440,7 +1454,7 @@ private fun HomeScreen(
 
         if (browsing && trending.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Shelf("🔥 TRENDING NOW", trending, numbered = true, open = open)
+                Shelf("TRENDING NOW", trending, numbered = true, open = open)
             }
         }
         if (browsing) {
@@ -1618,7 +1632,7 @@ private fun Hero(drama: Drama, open: () -> Unit) {
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Badge("#1 TRENDING")
-                if (drama.hot) Badge("🔥 HOT", background = HotRed, foreground = Color.White)
+                if (drama.hot) Badge("HOT", background = HotRed, foreground = Color.White)
                 if (drama.isNew) Badge("NEW", background = NewTeal, foreground = Ink)
                 if (drama.limitedFree) Badge("LIMITED FREE")
             }
@@ -1864,7 +1878,7 @@ private fun DetailScreen(
                 Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (drama.hot) {
-                            Badge("🔥 HOT", background = HotRed, foreground = Color.White)
+                            Badge("HOT", background = HotRed, foreground = Color.White)
                         }
                         if (drama.isNew) Badge("NEW", background = NewTeal, foreground = Ink)
                         if (drama.limitedFree) Badge("LIMITED FREE")

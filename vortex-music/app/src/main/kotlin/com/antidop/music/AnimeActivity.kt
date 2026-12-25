@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,11 +38,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,11 +71,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -103,7 +111,7 @@ import okhttp3.Request
 import org.jsoup.Jsoup
 import java.util.concurrent.TimeUnit
 
-private val Ink = Color(0xFF0B0C10)
+private val Ink = Color(0xFF07090C)
 private val Card = Color(0xFF171A21)
 private val Accent = Color(0xFF0ECB81)
 private val Muted = Color(0xFF9AA3B2)
@@ -223,33 +231,100 @@ private fun CatalogScreen(
     onRetry: () -> Unit,
     onOpen: (SokujaClient.Anime) -> Unit,
 ) {
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        // Liquid-glass ambient: artwork hero di-blur sekali (satu layer statis,
+        // bukan backdrop-blur per kartu) lalu ditimpa gradien gelap.
+        val ambientCover = (state as? LoadState.Ready)?.value?.firstOrNull()?.cover
+        if (!ambientCover.isNullOrEmpty()) {
+            AsyncImage(
+                ambientCover, null,
+                Modifier.fillMaxSize().blur(72.dp),
+                contentScale = ContentScale.Crop, alpha = 0.55f,
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Ink.copy(alpha = 0.35f), Ink.copy(alpha = 0.82f), Ink)
+                )
+            )
+        )
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("SOKUJA", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
-            Text("  ANIME", color = Accent, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
+            // Logo baru: mark cincin kaca + segitiga play, wordmark sans modern.
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Accent.copy(alpha = 0.65f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "sokuja", color = Color.White, fontSize = 27.sp,
+                fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "ANIME",
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(Accent.copy(alpha = 0.16f))
+                    .border(1.dp, Accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp,
+            )
             Spacer(Modifier.weight(1f))
-            Text("Sub Indo", color = Muted, fontSize = 12.sp)
+            Text(
+                "Sub Indo",
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+            )
         }
         Row(
             Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
-                value = keyword,
-                onValueChange = onKeyword,
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                placeholder = { Text("Cari anime…", color = Muted) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                shape = RoundedCornerShape(12.dp),
-            )
-            Button(onClick = onSearch, shape = RoundedCornerShape(12.dp)) {
-                Text("Cari", color = Ink, fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Search, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                BasicTextField(
+                    value = keyword,
+                    onValueChange = onKeyword,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    cursorBrush = SolidColor(Accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                    decorationBox = { inner ->
+                        if (keyword.isEmpty()) {
+                            Text("Cari anime…", color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp)
+                        }
+                        inner()
+                    },
+                )
+            }
+            Box(
+                Modifier.height(52.dp).clip(RoundedCornerShape(26.dp))
+                    .background(Accent).clickable { onSearch() }
+                    .padding(horizontal = 22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Cari", color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
             if (searching) TextButton(onClick = onClearSearch) { Text("Reset") }
         }
@@ -259,13 +334,35 @@ private fun CatalogScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SokujaClient.Tab.entries.forEach { item ->
-                FilterChip(
-                    selected = !searching && tab == item,
-                    onClick = { onTab(item) },
-                    label = { Text(item.label) },
-                )
+                val active = !searching && tab == item
+                Box(
+                    Modifier.clip(RoundedCornerShape(50))
+                        .background(if (active) Accent else Color.White.copy(alpha = 0.08f))
+                        .border(
+                            1.dp,
+                            if (active) Accent else Color.White.copy(alpha = 0.14f),
+                            RoundedCornerShape(50),
+                        )
+                        .clickable { onTab(item) }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        item.label,
+                        color = if (active) Ink else Color.White.copy(alpha = 0.88f),
+                        fontSize = 14.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    )
+                }
             }
-            if (searching) FilterChip(selected = true, onClick = onClearSearch, label = { Text("Hasil pencarian ✕") })
+            if (searching) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(Accent)
+                        .clickable { onClearSearch() }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                ) {
+                    Text("Hasil pencarian ✕", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
         when (state) {
             is LoadState.Loading -> CenterMessage { CircularProgressIndicator(color = Accent) }
@@ -293,6 +390,7 @@ private fun CatalogScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -315,31 +413,57 @@ private fun HomeContent(list: List<SokujaClient.Anime>, onOpen: (SokujaClient.An
         val hero = list.first()
         item {
             Box(
-                Modifier.fillMaxWidth().height(420.dp).clickable { onOpen(hero) },
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(400.dp)
+                    .shadow(24.dp, RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(28.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
+                    .clickable { onOpen(hero) },
             ) {
                 AsyncImage(hero.cover, hero.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(
-                    Modifier.fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Ink))),
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.88f))
+                        )
+                    ),
                 )
-                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    Text("#1 TRENDING DI SOKUJA", color = Accent, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "#1 TRENDING",
+                    Modifier.align(Alignment.TopStart).padding(14.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    color = Color.White, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold,
+                )
+                Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
                     Text(
-                        hero.title.uppercase(), color = Color.White, fontSize = 30.sp, lineHeight = 34.sp,
-                        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 3,
+                        hero.title.uppercase(), color = Color.White, fontSize = 28.sp, lineHeight = 32.sp,
+                        fontWeight = FontWeight.ExtraBold, maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (hero.meta.isNotEmpty()) Text(hero.meta, color = Muted, fontSize = 13.sp, maxLines = 1)
-                    Spacer(Modifier.height(10.dp))
-                    Button(onClick = { onOpen(hero) }, shape = RoundedCornerShape(10.dp)) {
-                        Text("▶  Tonton Sekarang", color = Ink, fontWeight = FontWeight.Bold)
+                    if (hero.meta.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(hero.meta, color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp, maxLines = 1)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.94f))
+                            .clickable { onOpen(hero) }
+                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null, tint = Ink, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tonton Sekarang", color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
             }
         }
         item {
             Column {
-                SectionTitle("🔥 Trending")
+                SectionTitle("Trending")
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -349,14 +473,18 @@ private fun HomeContent(list: List<SokujaClient.Anime>, onOpen: (SokujaClient.An
                             Box {
                                 AsyncImage(
                                     anime.cover, anime.title,
-                                    Modifier.size(118.dp, 166.dp).clip(RoundedCornerShape(10.dp)),
+                                    Modifier.size(118.dp, 166.dp).clip(RoundedCornerShape(16.dp))
+                                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp)),
                                     contentScale = ContentScale.Crop,
                                 )
                                 Text(
-                                    "%02d".format(index + 1),
-                                    Modifier.align(Alignment.BottomStart).padding(6.dp),
-                                    color = Color.White, fontSize = 30.sp,
-                                    fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
+                                    "#${index + 1}",
+                                    Modifier.align(Alignment.TopStart).padding(7.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
@@ -383,10 +511,16 @@ private fun HomeContent(list: List<SokujaClient.Anime>, onOpen: (SokujaClient.An
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(
-        text, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif,
-    )
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(4.dp).height(20.dp).clip(RoundedCornerShape(4.dp)).background(Accent)
+        )
+        Spacer(Modifier.width(9.dp))
+        Text(text, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+    }
 }
 
 @Composable
@@ -408,15 +542,16 @@ private fun PosterCard(anime: SokujaClient.Anime, onClick: () -> Unit) {
         Box {
             AsyncImage(
                 anime.cover, anime.title,
-                Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(10.dp))
-                    .background(Card),
+                Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(16.dp))
+                    .background(Card)
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp)),
                 contentScale = ContentScale.Crop,
             )
             if (anime.meta.isNotEmpty()) {
                 Text(
                     anime.meta.take(18),
                     Modifier.align(Alignment.BottomStart).padding(6.dp)
-                        .background(Ink.copy(alpha = 0.82f), RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(50))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     color = Accent, fontSize = 10.sp, maxLines = 1,
                 )
@@ -518,7 +653,7 @@ private fun DetailScreen(
                             Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                                 Text(
                                     detail.title.uppercase(), color = Color.White, fontSize = 27.sp, lineHeight = 31.sp,
-                                    fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 3,
+                                    fontWeight = FontWeight.Bold, maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (detail.info.isNotEmpty()) Text(detail.info, color = Accent, fontSize = 13.sp)
@@ -583,7 +718,7 @@ private fun DetailScreen(
                         ) {
                             Text(
                                 "Episode (${detail.episodes.size})", color = Color.White, fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
                             )
                             Spacer(Modifier.weight(1f))
                             detail.episodes.firstOrNull()?.let { first ->
@@ -918,7 +1053,7 @@ private fun PlayerScreen(
             Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(detail.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif)
+            Text(detail.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(
                 "${episode.label} · Subtitle Indonesia" +
                     (mirror?.let { " · ${it.server} ${it.quality}" } ?: ""),

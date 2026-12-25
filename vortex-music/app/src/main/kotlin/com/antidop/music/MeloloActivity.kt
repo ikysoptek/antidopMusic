@@ -78,13 +78,13 @@ private val MELOLO_SEARCH_PATHS = listOf(
     "/", "/search", "/category/romance", "/category/revenge", "/category/fantasy"
 )
 
-// Melolo's own visual language: deep plum night + rose/peach neon.
-private val MeloloPlum = Color(0xFF160A1E)
-private val MeloloPlumCard = Color(0xFF241031)
-private val MeloloRose = Color(0xFFFF4D7E)
-private val MeloloPeach = Color(0xFFFFB25E)
-private val MeloloViolet = Color(0xFF8B5CF6)
-private val MeloloMist = Color(0xFFCBB8DC)
+// Melolo: gelap sinematik premium, aksen rose dewasa, permukaan kaca netral.
+private val MeloloPlum = Color(0xFF09090B)
+private val MeloloPlumCard = Color(0xFF151518)
+private val MeloloRose = Color(0xFFE14B6E)
+private val MeloloPeach = Color(0xFFF0B7C3)
+private val MeloloViolet = Color(0xFF2E2E35)
+private val MeloloMist = Color(0xFFA7A7B3)
 
 private class MeloloDrama(val slug: String, val title: String, val cover: String)
 
@@ -399,15 +399,7 @@ private fun MeloloApp() {
     }
 
     Box(Modifier.fillMaxSize().background(MeloloPlum)) {
-        // ambient glow blobs behind everything
-        Box(
-            Modifier.size(320.dp).offset(x = (-90).dp, y = (-110).dp)
-                .background(Brush.radialGradient(listOf(MeloloRose.copy(alpha = 0.35f), Color.Transparent)), CircleShape)
-        )
-        Box(
-            Modifier.size(300.dp).align(Alignment.TopEnd).offset(x = 100.dp, y = 60.dp)
-                .background(Brush.radialGradient(listOf(MeloloViolet.copy(alpha = 0.30f), Color.Transparent)), CircleShape)
-        )
+        // Latar sinematik polos; kedalaman datang dari hero full-bleed.
 
         val home = data
         val hero = home?.trending?.firstOrNull() ?: home?.home?.firstOrNull()
@@ -452,7 +444,7 @@ private fun MeloloApp() {
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         shape = RoundedCornerShape(50),
-                        placeholder = { Text("Cari CEO, balas dendam, rebirth…", color = MeloloMist) },
+                        placeholder = { Text("Cari drama…", color = MeloloMist) },
                         leadingIcon = { Icon(Icons.Filled.Search, null, tint = MeloloRose) },
                         trailingIcon = if (keyword.isNotEmpty()) {
                             {
@@ -465,15 +457,16 @@ private fun MeloloApp() {
                         keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                            focusedBorderColor = MeloloRose, unfocusedBorderColor = MeloloViolet.copy(alpha = 0.6f),
-                            focusedContainerColor = MeloloPlumCard, unfocusedContainerColor = MeloloPlumCard
+                            focusedBorderColor = MeloloRose, unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedContainerColor = Color.White.copy(alpha = 0.07f),
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.06f)
                         )
                     )
                     Button(
                         onClick = { runSearch() },
                         shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = MeloloRose)
-                    ) { Text("CARI", color = Color.White, fontWeight = FontWeight.Bold) }
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                    ) { Text("Cari", color = MeloloPlum, fontWeight = FontWeight.Bold) }
                 }
             }
 
@@ -496,15 +489,15 @@ private fun MeloloApp() {
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MeloloRose,
-                                selectedLabelColor = Color.White,
-                                containerColor = MeloloPlumCard,
-                                labelColor = MeloloMist
+                                selectedContainerColor = Color.White,
+                                selectedLabelColor = MeloloPlum,
+                                containerColor = Color.White.copy(alpha = 0.06f),
+                                labelColor = Color.White.copy(alpha = 0.85f)
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true, selected = active,
-                                borderColor = MeloloViolet.copy(alpha = 0.5f),
-                                selectedBorderColor = MeloloRose
+                                borderColor = Color.White.copy(alpha = 0.13f),
+                                selectedBorderColor = Color.White
                             )
                         )
                     }
@@ -537,10 +530,7 @@ private fun MeloloApp() {
                 }
             } else if (results != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    MeloloSectionHeader(
-                        "Hasil Pencarian", "“${keyword.trim()}” • ${results.size} drama ditemukan",
-                        Icons.Filled.Search
-                    )
+                    MeloloSectionHeader("Hasil Pencarian")
                 }
                 if (searchError != null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -563,22 +553,14 @@ private fun MeloloApp() {
                 if (home.trending.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column {
-                            MeloloSectionHeader("Trending", "Paling ramai dicari di Melolo", Icons.Filled.Whatshot)
+                            MeloloSectionHeader("Trending")
                             MeloloShelf(home.trending.take(12), numbered = true) { selected = it }
                         }
                     }
                 }
 
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    MeloloSectionHeader(
-                        meloloHumanize(category),
-                        when {
-                            categoryLoading -> "Memuat kategori…"
-                            categoryError != null -> "Gagal memuat kategori ini"
-                            else -> "${categoryList.size} drama • ketuk poster untuk detail & episode"
-                        },
-                        Icons.Filled.Movie
-                    )
+                    MeloloSectionHeader(meloloHumanize(category))
                 }
                 if (categoryLoading && categoryList.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -604,7 +586,7 @@ private fun MeloloApp() {
                 if (home.rankings.isNotEmpty() || home.guideTitles.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column {
-                            MeloloSectionHeader("Rankings", "Panduan & peringkat dari Melolo", Icons.Filled.EmojiEvents)
+                            MeloloSectionHeader("Rankings")
                             if (home.rankings.isNotEmpty()) {
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -623,11 +605,17 @@ private fun MeloloApp() {
                                                 .background(MeloloPlumCard).padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                "${index + 1}", color = MeloloPeach,
-                                                fontSize = 22.sp, fontWeight = FontWeight.Black,
-                                                fontFamily = FontFamily.Serif
-                                            )
+                                            Box(
+                                                Modifier.size(30.dp).clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.06f))
+                                                    .border(1.dp, MeloloRose.copy(alpha = 0.55f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    "${index + 1}", color = MeloloPeach,
+                                                    fontSize = 13.sp, fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
                                             Spacer(Modifier.width(12.dp))
                                             Text(title, color = Color.White, fontSize = 14.sp, maxLines = 2)
                                         }
@@ -641,7 +629,7 @@ private fun MeloloApp() {
                 if (home.novels.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column {
-                            MeloloSectionHeader("Novel Pilihan", "Baca ceritanya di Melolo", Icons.Filled.MenuBook)
+                            MeloloSectionHeader("Novel Pilihan")
                             MeloloShelf(home.novels.take(12), badge = "NOVEL") { novel ->
                                 notice = "“${novel.title}” adalah novel Melolo — mode ini fokus ke drama video, " +
                                     "jadi novelnya belum bisa dibuka di sini."
@@ -666,94 +654,83 @@ private fun MeloloHeader() {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(MeloloRose, MeloloViolet))),
+            Modifier.size(42.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.05f))
+                .border(1.dp, MeloloRose.copy(alpha = 0.65f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp))
+            Text("m", color = MeloloRose, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "MELOLO", color = Color.White, fontSize = 26.sp,
-                fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif, letterSpacing = 3.sp
-            )
-        }
-        Icon(Icons.Filled.Favorite, null, tint = MeloloRose, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(11.dp))
+        Text(
+            "melolo", color = Color.White, fontSize = 28.sp,
+            fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
 @Composable
 private fun MeloloHero(drama: MeloloDrama, onOpen: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().height(400.dp)
-            .clip(RoundedCornerShape(26.dp))
-            .border(1.dp, MeloloRose.copy(alpha = 0.45f), RoundedCornerShape(26.dp))
+        Modifier.fillMaxWidth().height(460.dp)
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
             .clickable { onOpen() }
     ) {
         if (drama.cover.isNotEmpty()) {
             AsyncImage(drama.cover, drama.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(MeloloViolet, MeloloRose))))
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(MeloloPlumCard, MeloloRose.copy(alpha = 0.55f)))))
         }
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    listOf(Color.Transparent, MeloloPlum.copy(alpha = 0.55f), MeloloPlum)
+                    listOf(Color.Transparent, MeloloPlum.copy(alpha = 0.35f), MeloloPlum)
                 )
             )
         )
-        Row(
+        Text(
+            "#1 TRENDING",
             Modifier.align(Alignment.TopStart).padding(14.dp)
-                .clip(RoundedCornerShape(50)).background(MeloloRose)
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.4f))
+                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
                 .padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Filled.Whatshot, null, tint = Color.White, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("#1 TRENDING", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-        }
+            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp
+        )
         Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
             Text(
                 drama.title, color = Color.White, fontSize = 30.sp, lineHeight = 34.sp,
-                fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif, maxLines = 3,
+                fontWeight = FontWeight.ExtraBold, maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = onOpen, shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = MeloloRose)
+            Row(
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.95f))
+                    .clickable { onOpen() }
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
+                Icon(Icons.Filled.PlayArrow, null, tint = MeloloPlum, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("TONTON SEKARANG", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Tonton Sekarang", color = MeloloPlum, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
     }
 }
 
 @Composable
-private fun MeloloSectionHeader(
-    title: String, subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector, inset: Dp = 0.dp
-) {
+private fun MeloloSectionHeader(title: String, inset: Dp = 0.dp) {
     Row(
-        Modifier.fillMaxWidth().padding(start = inset, end = inset, top = 6.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().padding(start = inset, end = inset, top = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.width(4.dp).height(34.dp).clip(RoundedCornerShape(4.dp))
-                .background(Brush.verticalGradient(listOf(MeloloPeach, MeloloRose)))
+            Modifier.width(4.dp).height(20.dp).clip(RoundedCornerShape(4.dp)).background(MeloloRose)
         )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title, color = Color.White, fontSize = 20.sp,
-                fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif
-            )
-            Text(subtitle, color = MeloloMist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(icon, null, tint = MeloloPeach, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(9.dp))
+        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
 
@@ -761,9 +738,9 @@ private fun MeloloSectionHeader(
 private fun MeloloPosterCard(drama: MeloloDrama, modifier: Modifier = Modifier, onOpen: () -> Unit) {
     Column(modifier.clickable { onOpen() }) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(16.dp))
+            Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(18.dp))
                 .background(MeloloPlumCard)
-                .border(1.dp, MeloloViolet.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(18.dp))
         ) {
             if (drama.cover.isNotEmpty()) {
                 AsyncImage(drama.cover, drama.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -778,7 +755,8 @@ private fun MeloloPosterCard(drama: MeloloDrama, modifier: Modifier = Modifier, 
             }
             Box(
                 Modifier.align(Alignment.BottomEnd).padding(6.dp).size(26.dp)
-                    .clip(CircleShape).background(MeloloRose),
+                    .clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+                    .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -808,9 +786,9 @@ private fun MeloloShelf(
         itemsIndexed(dramas, key = { _, d -> d.slug }) { index, drama ->
             Column(Modifier.width(128.dp).clickable { onOpen(drama) }) {
                 Box(
-                    Modifier.size(128.dp, 182.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.size(128.dp, 182.dp).clip(RoundedCornerShape(18.dp))
                         .background(MeloloPlumCard)
-                        .border(1.dp, MeloloViolet.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(18.dp))
                 ) {
                     if (drama.cover.isNotEmpty()) {
                         AsyncImage(drama.cover, drama.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -825,22 +803,24 @@ private fun MeloloShelf(
                     }
                     if (numbered) {
                         Text(
-                            "${index + 1}",
-                            Modifier.align(Alignment.BottomStart).padding(start = 8.dp),
-                            color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Serif,
-                            style = LocalTextStyle.current.copy(
-                                shadow = Shadow(MeloloRose, Offset(2f, 2f), 6f)
-                            )
+                            "#${index + 1}",
+                            Modifier.align(Alignment.TopStart).padding(7.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold
                         )
                     }
                     if (badge != null) {
                         Text(
                             badge,
-                            Modifier.align(Alignment.TopStart).padding(6.dp)
-                                .clip(RoundedCornerShape(6.dp)).background(MeloloPeach)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            color = MeloloPlum, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp
+                            Modifier.align(Alignment.TopStart).padding(7.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp
                         )
                     }
                 }
@@ -863,10 +843,15 @@ private fun MeloloRankRow(rank: Int, drama: MeloloDrama, onOpen: () -> Unit) {
             .clickable { onOpen() }.padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            "$rank", color = MeloloPeach, fontSize = 30.sp, fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Serif, modifier = Modifier.width(38.dp), textAlign = TextAlign.Center
-        )
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, MeloloRose.copy(alpha = 0.55f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("$rank", color = MeloloPeach, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        Spacer(Modifier.width(12.dp))
         if (drama.cover.isNotEmpty()) {
             AsyncImage(
                 drama.cover, drama.title,
@@ -976,7 +961,7 @@ private fun MeloloDetailScreen(drama: MeloloDrama, onBack: () -> Unit, onOpenRel
                         Text(
                             d?.title ?: drama.title, color = Color.White, fontSize = 30.sp,
                             lineHeight = 35.sp, fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Serif, maxLines = 3, overflow = TextOverflow.Ellipsis
+                            maxLines = 3, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1055,7 +1040,7 @@ private fun MeloloDetailScreen(drama: MeloloDrama, onBack: () -> Unit, onOpenRel
                 if (d.related.isNotEmpty()) {
                     item {
                         Column {
-                            MeloloSectionHeader("Drama Terkait", "Masih dari halaman yang sama", Icons.Filled.Favorite, inset = 16.dp)
+                            MeloloSectionHeader("Drama Terkait", inset = 16.dp)
                             MeloloShelf(d.related.take(12), inset = 16.dp) { onOpenRelated(it) }
                         }
                     }
@@ -1089,7 +1074,7 @@ private fun MeloloTag(text: String) {
 @Composable
 private fun MeloloSectionHeaderPlain(title: String, subtitle: String) {
     Column(Modifier.padding(bottom = 10.dp)) {
-        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Serif)
+        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
         Text(subtitle, color = MeloloMist, fontSize = 12.sp)
     }
 }
