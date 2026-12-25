@@ -348,7 +348,7 @@ private object DkApi {
                         throw DkException("Halaman tidak bisa dibuka (HTTP ${response.code}).")
                     }
                     if (html.isBlank()) throw DkException("Server mengembalikan halaman kosong.")
-                    val setCookie = response.headers("Set-Cookie")
+                    val setCookie = response.headers.values("Set-Cookie")
                         .joinToString("; ") { it.substringBefore(';') }
                     return@withContext Page(Jsoup.parse(html, DK_BASE), html, setCookie)
                 }

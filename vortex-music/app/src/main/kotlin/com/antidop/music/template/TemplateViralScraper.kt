@@ -389,15 +389,35 @@ object TemplateViralScraper {
         serverPublic = pubFromRaw(byteArrayOf(4) + x + y)
     }
 
-    private suspend fun fetchServerKey(force: Boolean) = withContext(Dispatchers.IO) {
-        if (serverPublic != null && !force) return@withContext
-        val req = Request.Builder().url("$BASE/api/watermark/key")
-            .header("User-Agent", browserUserAgent()).header("x-tv-proto", "2").header("cookie", cookieHeader()).build()
-        http.newCall(req).execute().use { r ->
-            storeCookies(r)
-            val text = r.body?.string().orEmpty().trim()
-            if (!r.isSuccessful || !text.contains('.')) throw IllegalStateException(plainErrorMessage(r.code))
-            setServerKey(text)
+    private suspend fun fetchServerKey(force: Boolean) {
+        if (serverPublic != null && !force) return
+        // Jalur utama: fetch same-origin dari WebView sesi (HTTP mentah
+        // ditolak 403 gerbang anti-bot server, termasuk endpoint kunci ini
+        // — itulah akar error "Server template sedang menolak" di Lacak
+        // Preset). Jalur mentah hanya fallback bila sesi WebView absen.
+        val viaWeb = runCatching {
+            val raw = TemplateWebSession.fetchRaw(
+                "/api/watermark/key", "GET", mapOf("x-tv-proto" to "2"), null,
+            )
+            val text = String(
+                Base64.getDecoder().decode(raw.bodyBase64), Charsets.UTF_8
+            ).trim()
+            if (raw.status !in 200..299 || !text.contains('.')) {
+                throw IllegalStateException(plainErrorMessage(raw.status))
+            }
+            text
+        }
+        viaWeb.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        viaWeb.onSuccess { setServerKey(it); return }
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url("$BASE/api/watermark/key")
+                .header("User-Agent", browserUserAgent()).header("x-tv-proto", "2").header("cookie", cookieHeader()).build()
+            http.newCall(req).execute().use { r ->
+                storeCookies(r)
+                val text = r.body?.string().orEmpty().trim()
+                if (!r.isSuccessful || !text.contains('.')) throw IllegalStateException(plainErrorMessage(r.code))
+                setServerKey(text)
+            }
         }
     }
 
@@ -437,21 +457,57 @@ object TemplateViralScraper {
             payload = seal(aadText.toByteArray(), body.toString().toByteArray())
             rb.post(payload.toRequestBody("application/octet-stream".toMediaType()))
         }
-        val r = http.newCall(rb.build()).execute()
-        storeCookies(r)
-        setServerKey(r.header("x-tv-key"))
-        val bytes = r.body?.bytes() ?: ByteArray(0)
-        val type = (r.header("Content-Type") ?: "").substringBefore(';')
-        r.close()
-        if ((r.code == 409 || (r.code == 403 && type.isEmpty())) && attempt < 2) {
+        // Transport utama: fetch biner same-origin dari WebView sesi.
+        // HTTP mentah ke endpoint terenkripsi ini ditolak 403 kosong oleh
+        // gerbang anti-bot server (terbukti live), jadi jalur mentah di
+        // bawah hanya fallback bila sesi WebView tidak tersedia.
+        data class ApiResponse(val code: Int, val type: String, val bytes: ByteArray)
+        val webResult = runCatching {
+            val headers = linkedMapOf(
+                "x-tv-proto" to "2",
+                "x-tv-reply" to replyId,
+                "x-tv-request" to requestId,
+                "x-tv-compress" to "gzip",
+            )
+            if (body != null) {
+                headers["x-tv-key"] = serverKeyId
+                headers["content-type"] = "application/octet-stream"
+            }
+            val raw = TemplateWebSession.fetchRaw(
+                path, method, headers,
+                payload?.let { Base64.getEncoder().encodeToString(it) },
+            )
+            setServerKey(raw.tvKey)
+            val bytes = runCatching { Base64.getDecoder().decode(raw.bodyBase64) }
+                .getOrDefault(ByteArray(0))
+            ApiResponse(raw.status, raw.contentType.substringBefore(';'), bytes)
+        }
+        webResult.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        val webResponse = webResult.getOrNull()
+        val response = if (webResponse != null && webResponse.status >= 0) {
+            webResponse
+        } else {
+            val r = http.newCall(rb.build()).execute()
+            storeCookies(r)
+            setServerKey(r.header("x-tv-key"))
+            val bytes = r.body?.bytes() ?: ByteArray(0)
+            val type = (r.header("Content-Type") ?: "").substringBefore(';')
+            val code = r.code
+            r.close()
+            ApiResponse(code, type, bytes)
+        }
+        val rCode = response.code
+        val type = response.type
+        val bytes = response.bytes
+        if ((rCode == 409 || (rCode == 403 && type.isEmpty())) && attempt < 2) {
             fetchServerKey(true); return@withContext api(path, body, attempt + 1)
         }
-        if (type != "application/octet-stream" || bytes.size < 82) throw IllegalStateException(plainErrorMessage(r.code))
-        val plain = open("$aadText|${r.code}".toByteArray(), bytes)
+        if (type != "application/octet-stream" || bytes.size < 82) throw IllegalStateException(plainErrorMessage(rCode))
+        val plain = open("$aadText|$rCode".toByteArray(), bytes)
         val json = if (plain.size > 2 && plain[0] == 31.toByte() && plain[1] == 139.toByte())
             java.util.zip.GZIPInputStream(plain.inputStream()).readBytes() else plain
         val data = JSONObject(json.decodeToString())
-        if (!r.isSuccessful) throw IllegalStateException(humanize(data.optString("error"), plainErrorMessage(r.code)))
+        if (rCode !in 200..299) throw IllegalStateException(humanize(data.optString("error"), plainErrorMessage(rCode)))
         data
     }
 
@@ -733,36 +789,192 @@ object TemplateViralScraper {
     }
 
     /**
-     * POST /api/resolve-link (jalur HPKE lama; tidak ada padanan plain) — tempel link TikTok/YouTube, dapat preset CapCut/Alight Motion.
-     * Tidak melempar: kegagalan server/jaringan dikembalikan sebagai [ResolvedPreset.ok] = false
-     * dengan pesan aslinya, supaya UI jujur menampilkan sebabnya.
+     * Normalisasi tempelan pengguna jadi satu URL TikTok/YouTube bersih:
+     * teks share TikTok biasanya berisi caption + link di tengahnya, link
+     * kadang tanpa skema, dan tanda baca nempel di ujung. Null bila tidak
+     * ada link TikTok/YouTube yang dikenali di teks itu.
+     */
+    private fun normalizeSocialLink(input: String): String? {
+        val pattern = Regex(
+            "(?i)(https?://[^\\s<>\"'()\\[\\]]+|" +
+                "(?:vt|vm|www|m)\\.tiktok\\.com/[^\\s<>\"'()\\[\\]]+|" +
+                "(?:www\\.|m\\.)?(?:youtube\\.com|youtu\\.be)/[^\\s<>\"'()\\[\\]]+)"
+        )
+        val found = pattern.find(input)?.value ?: return null
+        var link = found.trim().trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
+        if (!link.startsWith("http://", ignoreCase = true) &&
+            !link.startsWith("https://", ignoreCase = true)
+        ) {
+            link = "https://$link"
+        }
+        val host = runCatching { java.net.URI(link).host?.lowercase().orEmpty() }
+            .getOrDefault("")
+        val known = host == "tiktok.com" || host.endsWith(".tiktok.com") ||
+            host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtu.be"
+        return if (known) link else null
+    }
+
+    /**
+     * Shortlink vt/vm.tiktok.com di-resolve dulu ke URL video kanonis
+     * (www.tiktok.com/@user/video/<id>, tanpa query tracking) supaya
+     * server preset menerima bentuk yang sama seperti dari web-nya.
+     * Gagal resolve = link asli tetap dikirim, server yang memutuskan.
+     */
+    private suspend fun resolveShortLink(link: String): String {
+        val host = runCatching { java.net.URI(link).host?.lowercase().orEmpty() }
+            .getOrDefault("")
+        if (host != "vt.tiktok.com" && host != "vm.tiktok.com") return link
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url(link)
+                    .header("User-Agent", browserUserAgent())
+                    .header("Accept-Language", "id-ID,id;q=0.9")
+                    .build()
+                http.newCall(req).execute().use { r ->
+                    val finalUrl = r.request.url
+                    val clean = finalUrl.newBuilder().query(null).fragment(null).build()
+                    clean.toString()
+                }
+            }.getOrDefault(link)
+        }
+    }
+
+    /**
+     * POST /api/resolve-link — tempel link TikTok/YouTube, dapat preset
+     * CapCut/Alight Motion. Payload + bentuk respons mengikuti web-nya:
+     * kirim {url, key: uuid-tanpa-strip}, terima {presets: [{link,
+     * found_in, awaiting_review, existing_template}], post: {...}}.
+     * Transport lewat WebView same-origin (lihat api()); HTTP mentah
+     * ditolak 403 gerbang anti-bot. Tidak melempar: kegagalan
+     * dikembalikan sebagai [ResolvedPreset.ok] = false dengan pesan
+     * spesifik penyebabnya.
      */
     suspend fun resolveLink(url: String): ResolvedPreset {
-        val link = url.trim()
-        if (!link.startsWith("http://") && !link.startsWith("https://")) {
-            return ResolvedPreset(false, "", "", "", null, "", "", "Link tidak valid — tempel link TikTok atau YouTube yang utuh.")
-        }
-        return runCatching {
-            val o = api("/api/resolve-link", JSONObject().put("url", link))
-            val presetUrl = o.pick(
-                "preset_url", "presetUrl", "capcut_url", "alight_url", "deeplink", "deep_link",
-                "open_url", "link", "url",
+        val normalized = normalizeSocialLink(url)
+            ?: return ResolvedPreset(
+                false, "", "", "", null, "", "",
+                "Link tidak dikenali — tempel link TikTok atau YouTube yang utuh " +
+                    "(boleh beserta teks share-nya).",
             )
-            val id = o.pick("template_id", "templateId", "id").filter { it.isDigit() }.ifEmpty { null }
-            ResolvedPreset(
-                ok = presetUrl.isNotEmpty() || id != null,
-                title = o.pick("title", "name"),
-                app = o.pick("app", "platform", "engine"),
-                presetUrl = presetUrl,
+        val link = resolveShortLink(normalized)
+        var lastFailure: ResolvedPreset? = null
+        // Satu retry wajar untuk 429/5xx (pesan server sibuk/bermasalah).
+        for (attempt in 0 until 2) {
+            if (attempt > 0) delay(1_500L)
+            val result = runCatching {
+                val body = JSONObject()
+                    .put("url", link)
+                    .put("key", UUID.randomUUID().toString().replace("-", ""))
+                val o = api("/api/resolve-link", body)
+                parseResolvedPreset(o)
+            }.getOrElse { e ->
+                if (e is CancellationException) throw e
+                val raw = e.message.orEmpty()
+                val specific = when {
+                    raw.contains("menolak", ignoreCase = true) ->
+                        "Server preset menolak permintaan dari aplikasi (gerbang anti-bot). " +
+                            "Tutup-buka mode Template lalu coba lagi; bila tetap ditolak, " +
+                            "server sedang membatasi permintaan."
+                    raw.contains("tidak ditemukan", ignoreCase = true) ->
+                        "Preset tidak ditemukan untuk link itu. Video ini mungkin belum " +
+                            "terindeks atau tidak memakai preset CapCut/Alight Motion."
+                    else -> humanize(
+                        raw,
+                        "Layanan lacak preset sedang tidak bisa dihubungi. Coba lagi sebentar lagi.",
+                    )
+                }
+                ResolvedPreset(false, "", "", "", null, "", "", specific)
+            }
+            if (result.ok) return result
+            lastFailure = result
+            val retryable = result.message.contains("Terlalu banyak") ||
+                result.message.contains("sedang bermasalah")
+            if (!retryable) return result
+        }
+        return lastFailure ?: ResolvedPreset(
+            false, "", "", "", null, "", "",
+            "Layanan lacak preset sedang tidak bisa dihubungi. Coba lagi sebentar lagi.",
+        )
+    }
+
+    /** Tafsirkan respons resolve-link bentuk web ({presets, post}) + bentuk lama. */
+    private fun parseResolvedPreset(o: JSONObject): ResolvedPreset {
+        val post = o.optJSONObject("post")
+        val presets = o.optJSONArray("presets")
+        if (presets != null) {
+            val list = (0 until presets.length()).mapNotNull { presets.optJSONObject(it) }
+            val usable = list.filter { !it.optBoolean("awaiting_review", false) }
+            if (usable.isEmpty()) {
+                val message = when {
+                    list.isNotEmpty() ->
+                        "Preset untuk link ini ditemukan tapi masih menunggu peninjauan " +
+                            "server. Coba lagi nanti."
+                    else -> humanize(
+                        o.pick("error", "message", "note"),
+                        "Preset tidak ditemukan untuk link itu. Video ini mungkin belum " +
+                            "terindeks atau tidak memakai preset CapCut/Alight Motion.",
+                    )
+                }
+                return ResolvedPreset(false, "", "", "", null, "", "", message)
+            }
+            val preset = usable.first()
+            val existing = preset.optJSONObject("existing_template")
+            val id = (existing?.str("id")?.filter { it.isDigit() }
+                ?: preset.str("template_id").filter { it.isDigit() })
+                .ifEmpty { null }
+            val presetLink = preset.str("link").ifBlank {
+                preset.str("preset_url").ifBlank { preset.str("url") }
+            }
+            val app = preset.str("app").ifBlank { o.pick("app", "platform", "engine") }
+                .ifBlank {
+                    when {
+                        presetLink.contains("capcut", ignoreCase = true) -> "capcut"
+                        presetLink.contains("alight", ignoreCase = true) -> "alightmotion"
+                        else -> ""
+                    }
+                }
+            val title = existing?.str("title")?.takeIf { it.isNotBlank() }
+                ?: post?.str("title")?.takeIf { it.isNotBlank() }
+                ?: o.pick("title", "name")
+            val author = post?.str("author").orEmpty()
+            val notes = mutableListOf<String>()
+            if (usable.size > 1) notes += "Ditemukan ${usable.size} preset, menampilkan yang pertama."
+            if (author.isNotBlank()) notes += "dari @$author"
+            return ResolvedPreset(
+                ok = presetLink.isNotEmpty() || id != null,
+                title = title,
+                app = app,
+                presetUrl = presetLink,
                 templateId = id,
-                coverUrl = o.pick("cover_url", "cover", "thumbnail", "thumb"),
-                pageUrl = o.pick("page_url", "pageUrl").ifEmpty { id?.let { "$BASE/t/$it" } ?: "" },
-                message = humanize(o.pick("message", "note", "error"), ""),
+                coverUrl = o.pick("cover_url", "cover", "thumbnail", "thumb")
+                    .ifEmpty { id?.let { "$BASE/api/t/$it/cover" } ?: "" },
+                pageUrl = id?.let { "$BASE/t/$it" } ?: "",
+                message = notes.joinToString(" • "),
             )
-        }.getOrElse { e ->
-            if (e is CancellationException) throw e
-            ResolvedPreset(false, "", "", "", null, "", "", humanize(e.message, "Layanan lacak preset sedang tidak bisa dihubungi. Coba lagi sebentar lagi."))
         }
+        // Bentuk lama (tanpa presets[]): field preset_url/id langsung.
+        val presetUrl = o.pick(
+            "preset_url", "presetUrl", "capcut_url", "alight_url", "deeplink", "deep_link",
+            "open_url", "link", "url",
+        )
+        val id = o.pick("template_id", "templateId", "id").filter { it.isDigit() }.ifEmpty { null }
+        val ok = presetUrl.isNotEmpty() || id != null
+        return ResolvedPreset(
+            ok = ok,
+            title = o.pick("title", "name"),
+            app = o.pick("app", "platform", "engine"),
+            presetUrl = presetUrl,
+            templateId = id,
+            coverUrl = o.pick("cover_url", "cover", "thumbnail", "thumb")
+                .ifEmpty { id?.let { "$BASE/api/t/$it/cover" } ?: "" },
+            pageUrl = o.pick("page_url", "pageUrl").ifEmpty { id?.let { "$BASE/t/$it" } ?: "" },
+            message = humanize(
+                o.pick("message", "note", "error"),
+                if (ok) "" else "Preset tidak ditemukan untuk link itu. Video ini mungkin " +
+                    "belum terindeks atau tidak memakai preset CapCut/Alight Motion.",
+            ),
+        )
     }
 
     /**

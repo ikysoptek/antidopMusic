@@ -80,12 +80,39 @@ object TemplateWebSession {
     private data class Raw(val status: Int, val body: String)
     private val pending = ConcurrentHashMap<String, CancellableContinuation<Raw>>()
 
+    /** Hasil transport biner same-origin (body base64, header penting saja). */
+    data class RawResult(
+        val status: Int,
+        val contentType: String,
+        val tvKey: String?,
+        val bodyBase64: String,
+    )
+
+    private val pendingRaw = ConcurrentHashMap<String, CancellableContinuation<RawResult>>()
+
     private val bridge = object {
         /** Dipanggil dari thread JS bridge; id acak per request. */
         @JavascriptInterface
         fun onResult(id: String, status: Int, body: String) {
             val cont = pending.remove(id) ?: return
             if (cont.isActive) cont.resumeWith(Result.success(Raw(status, body)))
+        }
+
+        /** Hasil fetchRaw: payload JSON {status, ct, key, body(base64)}. */
+        @JavascriptInterface
+        fun onRawResult(id: String, payload: String) {
+            val cont = pendingRaw.remove(id) ?: return
+            if (!cont.isActive) return
+            val parsed = runCatching {
+                val o = JSONObject(payload)
+                RawResult(
+                    status = o.optInt("status", -1),
+                    contentType = o.optString("ct"),
+                    tvKey = o.optString("key").ifBlank { null },
+                    bodyBase64 = o.optString("body"),
+                )
+            }.getOrElse { RawResult(-1, "", null, "") }
+            cont.resumeWith(Result.success(parsed))
         }
     }
 
@@ -188,6 +215,109 @@ object TemplateWebSession {
             else -> throw TemplateWebException(
                 "Server template sedang menolak permintaan. Coba lagi sebentar lagi."
             )
+        }
+    }
+
+    /**
+     * Transport biner same-origin lewat fetch di halaman situs, untuk
+     * endpoint terenkripsi HPKE (resolve-link/job/watermark) yang ditolak
+     * 403 bila dikirim HTTP client mentah. Enkripsi/dekripsi tetap di
+     * Kotlin; di sini hanya badan biner (base64) + header yang lewat.
+     * Satu kali muat-ulang halaman bila ditolak 401/403/gagal jaringan,
+     * sama seperti fetchJson. Melempar [TemplateWebException] bila sesi
+     * tidak tersedia/timeout supaya pemanggil bisa fallback jalur mentah.
+     */
+    suspend fun fetchRaw(
+        pathOrUrl: String,
+        method: String,
+        headers: Map<String, String>,
+        bodyBase64: String?,
+    ): RawResult {
+        val path = normalizePath(pathOrUrl)
+            ?: throw TemplateWebException("Alamat template tidak valid.")
+        if (appContext == null) {
+            throw TemplateWebException("Sesi template belum siap. Coba lagi sebentar lagi.")
+        }
+        val result = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            requestMutex.withLock {
+                ensureReadyOrThrow(forceReload = false)
+                var raw = doFetchRaw(path, method, headers, bodyBase64)
+                if (raw.status == 401 || raw.status == 403 || raw.status < 0) {
+                    ensureReadyOrThrow(forceReload = true)
+                    raw = doFetchRaw(path, method, headers, bodyBase64)
+                }
+                raw
+            }
+        }
+        if (result != null) return result
+        if (!currentCoroutineContext().isActive) throw CancellationException()
+        throw TemplateWebException(
+            "Server template terlalu lama merespons. Periksa koneksi internetmu lalu coba lagi."
+        )
+    }
+
+    /** Jalankan fetch biner same-origin di halaman; hasil via bridge. */
+    private suspend fun doFetchRaw(
+        path: String,
+        method: String,
+        headers: Map<String, String>,
+        bodyBase64: String?,
+    ): RawResult = suspendCancellableCoroutine { cont ->
+        val id = UUID.randomUUID().toString()
+        pendingRaw[id] = cont
+        cont.invokeOnCancellation { pendingRaw.remove(id) }
+        val headersJson = JSONObject().apply {
+            headers.forEach { (k, v) -> put(k, v) }
+        }.toString()
+        val script = """
+            (function(){
+              var id=${JSONObject.quote(id)};
+              var path=${JSONObject.quote(path)};
+              var method=${JSONObject.quote(method)};
+              var headers=$headersJson;
+              var bodyB64=${bodyBase64?.let { JSONObject.quote(it) } ?: "null"};
+              function done(status, ct, key, body) {
+                $BRIDGE.onRawResult(id, JSON.stringify(
+                  {status: status, ct: ct || "", key: key || "", body: body || ""}));
+              }
+              try {
+                var opts = {method: method, credentials: "same-origin", headers: headers};
+                if (bodyB64) {
+                  var bin = atob(bodyB64);
+                  var bytes = new Uint8Array(bin.length);
+                  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                  opts.body = bytes;
+                }
+                fetch(path, opts).then(function(r) {
+                  return r.arrayBuffer().then(function(buf) {
+                    var u8 = new Uint8Array(buf);
+                    var out = "";
+                    var CH = 32768;
+                    for (var i = 0; i < u8.length; i += CH) {
+                      out += String.fromCharCode.apply(
+                        null, u8.subarray(i, Math.min(i + CH, u8.length)));
+                    }
+                    done(r.status, r.headers.get("content-type") || "",
+                      r.headers.get("x-tv-key") || "", btoa(out));
+                  });
+                }).catch(function(e) {
+                  done(-1, "", "", "");
+                });
+              } catch(e) {
+                done(-1, "", "", "");
+              }
+            })();
+        """.trimIndent()
+        mainHandler.post {
+            val wv = webView
+            if (wv == null || !pageReady) {
+                pendingRaw.remove(id)
+                if (cont.isActive) {
+                    cont.resumeWith(Result.success(RawResult(-1, "", null, "")))
+                }
+            } else {
+                wv.evaluateJavascript(script, null)
+            }
         }
     }
 
@@ -370,6 +500,11 @@ object TemplateWebSession {
             val stuck = pending.values.toList()
             pending.clear()
             for (c in stuck) if (c.isActive) c.resumeWith(Result.success(Raw(-1, "render gone")))
+            val stuckRaw = pendingRaw.values.toList()
+            pendingRaw.clear()
+            for (c in stuckRaw) {
+                if (c.isActive) c.resumeWith(Result.success(RawResult(-1, "", null, "")))
+            }
             runCatching { view.destroy() }
             return true
         }

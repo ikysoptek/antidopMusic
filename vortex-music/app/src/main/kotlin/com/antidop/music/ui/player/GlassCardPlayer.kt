@@ -231,6 +231,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             GlassCardMode.customBg = uri.toString()
             GlassCardMode.photoBg = true
+            GlassCardMode.subjectBg = null
+            GlassCardMode.subjectBgFor = null
             GlassCardMode.depthFailedFor = null
             GlassCardMode.depthSkippedFor = null
             GlassCardMode.depthState = GlassDepthState.Idle
@@ -273,7 +275,15 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     // Dispatchers.Default; saat tilt bergerak yang berubah hanya transform
     // graphicsLayer atas bitmap jadi ini, nol blur per frame.
     var bgBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(source, glassy) {
+    // Cutout aktif untuk foto ini: latar WAJIB background subject-removed
+    // (karakter sama tidak boleh tampil dobel blur di belakang cutout).
+    // Bila background-nya gagal dibuat, fallback blur kuat Klasik +
+    // overlay gelap di render, bukan blur tipis Kaca.
+    val cutoutActiveForBg = glassy && depth && usePhoto &&
+        GlassCardMode.cutoutFor == customBg && GlassCardMode.cutout != null
+    val subjectBgReady = cutoutActiveForBg &&
+        GlassCardMode.subjectBgFor == customBg && GlassCardMode.subjectBg != null
+    LaunchedEffect(source, glassy, cutoutActiveForBg, subjectBgReady) {
         if (source == null) {
             bgBitmap = null
             return@LaunchedEffect
@@ -289,8 +299,27 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 palette.getLightVibrantColor(palette.getDominantColor(0xFF444A55.toInt()))
             )
         )
-        bgBitmap = withContext(Dispatchers.Default) {
-            softBlurBitmap(bitmap, sharp = glassy).asImageBitmap()
+        bgBitmap = if (subjectBgReady) {
+            // Subject-removed sudah vivid + lembut dari pembuatnya;
+            // blur tipis tambahan radius kecil menyamakan teksturnya
+            // dengan latar Kaca biasa tanpa mengembalikan siluet.
+            val removed = GlassCardMode.subjectBg
+            if (removed != null) {
+                withContext(Dispatchers.Default) {
+                    softBlurBitmap(removed.asAndroidBitmap(), sharp = true).asImageBitmap()
+                }
+            } else {
+                withContext(Dispatchers.Default) {
+                    softBlurBitmap(bitmap, sharp = false).asImageBitmap()
+                }
+            }
+        } else {
+            withContext(Dispatchers.Default) {
+                // Cutout aktif tapi background subject-removed tidak ada:
+                // blur kuat (jalur Klasik 160px), bukan blur tipis.
+                softBlurBitmap(bitmap, sharp = glassy && !cutoutActiveForBg)
+                    .asImageBitmap()
+            }
         }
     }
     val tint by animateColorAsState(accent, tween(600), label = "accent")
@@ -528,6 +557,14 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     )
                 )
             )
+        }
+        // Fallback anti-dobel: cutout tampil tapi background
+        // subject-removed tidak tersedia -> latar sudah blur kuat dari
+        // effect di atas, ditambah gelap tipis di sini sampai siluet
+        // karakter latar tidak terbaca. Jalur normal (subject-removed
+        // siap) tidak kena overlay ini sama sekali.
+        if (subjectCutout != null && GlassCardMode.subjectBgFor != customBg) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
         }
         // Klasik: penggelapan lokal lama di belakang area lirik +
         // vignette bawah tipis, persis seperti semula. Kaca: TIDAK ada
@@ -1599,6 +1636,11 @@ object GlassCardMode {
     // ditampilkan bila cutoutFor sama dengan foto aktif.
     var cutout by mutableStateOf<ImageBitmap?>(null)
     var cutoutFor by mutableStateOf<String?>(null)
+    // Background foto yang sama TANPA subjek (subject-removed dari mask
+    // segmentasi), supaya karakter cutout tidak tampil dobel di latar.
+    // Hanya dipakai bila subjectBgFor sama dengan foto aktif.
+    var subjectBg by mutableStateOf<ImageBitmap?>(null)
+    var subjectBgFor by mutableStateOf<String?>(null)
     var depthState by mutableStateOf(GlassDepthState.Idle)
     // Foto yang pemisahannya gagal/dilewati tidak dicoba ulang otomatis
     // sampai foto diganti atau efek kedalaman dimatikan-dinyalakan lagi.
@@ -1632,6 +1674,8 @@ private fun resetCustomPhoto(context: Context) {
     GlassCardMode.photoBg = false
     GlassCardMode.cutout = null
     GlassCardMode.cutoutFor = null
+    GlassCardMode.subjectBg = null
+    GlassCardMode.subjectBgFor = null
     GlassCardMode.depthFailedFor = null
     GlassCardMode.depthSkippedFor = null
     GlassCardMode.depthState = GlassDepthState.Idle
@@ -1690,6 +1734,8 @@ fun GlassCardHost() {
         }
         GlassCardMode.customBg = uri.toString()
         GlassCardMode.photoBg = true
+        GlassCardMode.subjectBg = null
+        GlassCardMode.subjectBgFor = null
         GlassCardMode.depthFailedFor = null
         GlassCardMode.depthSkippedFor = null
         GlassCardMode.depthState = GlassDepthState.Idle
@@ -1755,6 +1801,9 @@ fun GlassCardHost() {
                 is GlassSubjectCutout.Result.Success -> {
                     GlassCardMode.cutout = result.bitmap.asImageBitmap()
                     GlassCardMode.cutoutFor = src
+                    GlassCardMode.subjectBg = result.background?.asImageBitmap()
+                    GlassCardMode.subjectBgFor =
+                        if (result.background != null) src else null
                     GlassCardMode.depthState = GlassDepthState.Done
                 }
                 GlassSubjectCutout.Result.NoSubject -> {

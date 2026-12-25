@@ -43,7 +43,19 @@ import kotlin.math.roundToInt
 object GlassSubjectCutout {
 
     sealed interface Result {
-        data class Success(val bitmap: Bitmap, val fromCache: Boolean) : Result
+        /**
+         * [bitmap] = subjek cutout tajam. [background] = foto yang sama
+         * dengan subjek DIHAPUS dari mask segmentasi (area subjek diisi
+         * blur sangat kuat dari sekitarnya), supaya karakter yang sama
+         * tidak tampil dobel di latar belakang pemutar. Null hanya bila
+         * pembuatan background gagal total; pemanggil memakai fallback
+         * blur kuat + gelap.
+         */
+        data class Success(
+            val bitmap: Bitmap,
+            val background: Bitmap?,
+            val fromCache: Boolean,
+        ) : Result
         /** Kedua model jalan tapi tidak menemukan subjek yang masuk akal. */
         data object NoSubject : Result
         /** Model subject belum terunduh dan cadangan pun gagal. */
@@ -53,13 +65,22 @@ object GlassSubjectCutout {
     suspend fun cutout(context: Context, sourceKey: String, source: Bitmap): Result =
         withContext(Dispatchers.Default) {
             val cacheFile = cacheFile(context, sourceKey)
-            if (cacheFile.isFile) {
+            val bgCacheFile = bgCacheFile(context, sourceKey)
+            if (cacheFile.isFile && bgCacheFile.isFile) {
                 val cached = runCatching { BitmapFactory.decodeFile(cacheFile.absolutePath) }
                     .getOrNull()
-                if (cached != null && coverage(cached) in 0.02f..0.95f) {
-                    return@withContext Result.Success(cached, fromCache = true)
+                val cachedBg = runCatching { BitmapFactory.decodeFile(bgCacheFile.absolutePath) }
+                    .getOrNull()
+                if (cached != null && cachedBg != null &&
+                    coverage(cached) in 0.02f..0.95f
+                ) {
+                    return@withContext Result.Success(cached, cachedBg, fromCache = true)
                 }
             }
+            // Cache cutout lama tanpa background subject-removed tidak
+            // dipakai: mask utuhnya sudah terpangkas di cache, jadi
+            // segmentasi diulang sekali untuk membuat background-nya,
+            // sesudah itu keduanya ter-cache bersama.
 
             val input = downscale(source, maxSide = 1280)
             var modelNotReady = false
@@ -107,25 +128,217 @@ object GlassSubjectCutout {
             if (coverage(finished) !in 0.02f..0.95f) {
                 return@withContext Result.NoSubject
             }
+            // Background tanpa subjek dari mask yang sama, sebelum
+            // cutout dipangkas. Gagal buat = fallback blur sangat kuat
+            // + gelap; gagal total = null (pemanggil menggelapkan).
+            val background = runCatching { subjectRemovedBackground(input, raw) }
+                .recoverCatching { strongBlurBackground(input) }
+                .getOrNull()
             runCatching {
                 cacheFile.parentFile?.mkdirs()
                 cacheFile.outputStream().use { out ->
                     finished.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }
+                if (background != null) {
+                    bgCacheFile.outputStream().use { out ->
+                        background.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    }
+                }
             }
-            Result.Success(finished, fromCache = false)
+            Result.Success(finished, background, fromCache = false)
         }
 
-    /** Hapus cache cutout satu foto (dipanggil saat foto dihapus). */
+    /** Hapus cache cutout + background satu foto (saat foto dihapus). */
     fun clearCache(context: Context, sourceKey: String) {
         runCatching { cacheFile(context, sourceKey).delete() }
+        runCatching { bgCacheFile(context, sourceKey).delete() }
     }
 
-    private fun cacheFile(context: Context, sourceKey: String): File {
-        val hash = MessageDigest.getInstance("SHA-256")
+    private fun cacheHash(sourceKey: String): String =
+        MessageDigest.getInstance("SHA-256")
             .digest(sourceKey.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return File(File(context.cacheDir, "glass_cutout"), "$hash.png")
+
+    private fun cacheFile(context: Context, sourceKey: String): File =
+        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}.png")
+
+    private fun bgCacheFile(context: Context, sourceKey: String): File =
+        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-bg.jpg")
+
+    /**
+     * Foto tanpa subjek: mask alpha cutout di-dilate (melebar melewati
+     * tepi subjek supaya sisa siluet/rambut tidak tertinggal), tepinya
+     * di-feather, lalu area mask diisi versi blur sangat kuat dari foto
+     * yang sama (downscale ekstrem lalu upscale) sehingga warnanya
+     * menyambung latar sekitar tapi bentuk karakternya hilang total.
+     * Area di luar mask tetap foto asli; pemanggil memberi blur tipis
+     * pra-render seperti latar Kaca biasa. Sekali per foto, ter-cache.
+     */
+    private fun subjectRemovedBackground(input: Bitmap, rawMask: Bitmap): Bitmap {
+        val src = downscale(input, maxSide = 720)
+        val w = src.width
+        val h = src.height
+        val maskScaled = if (rawMask.width == w && rawMask.height == h) rawMask
+        else Bitmap.createScaledBitmap(rawMask, w, h, true)
+        val maskPixels = IntArray(w * h)
+        maskScaled.getPixels(maskPixels, 0, w, 0, 0, w, h)
+        var alpha = IntArray(maskPixels.size) { maskPixels[it] ushr 24 }
+        val dilateRadius = (minOf(w, h) / 64).coerceIn(7, 16)
+        alpha = dilateAlphaPass(alpha, w, h, dilateRadius, horizontal = true)
+        alpha = dilateAlphaPass(alpha, w, h, dilateRadius, horizontal = false)
+        alpha = blurAlphaPass(alpha, w, h, horizontal = true, radius = 8)
+        alpha = blurAlphaPass(alpha, w, h, horizontal = false, radius = 8)
+
+        // Isian: blur ekstrem dua tahap supaya tidak ada bentuk tersisa.
+        val tinyW = maxOf(8, w / 14)
+        val tinyH = maxOf(8, h / 14)
+        val tiny = Bitmap.createScaledBitmap(src, tinyW, tinyH, true)
+        val fillBitmap = Bitmap.createScaledBitmap(tiny, w, h, true)
+        var fill = IntArray(w * h)
+        fillBitmap.getPixels(fill, 0, w, 0, 0, w, h)
+        fill = colorBlurPass(fill, w, h, radius = 7, horizontal = true)
+        fill = colorBlurPass(fill, w, h, radius = 7, horizontal = false)
+
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val t = (alpha[i] / 255f).coerceIn(0f, 1f)
+            if (t <= 0.001f) continue
+            // Smoothstep: transisi tepi mask melunak, inti mask penuh isi.
+            val k = t * t * (3f - 2f * t)
+            val base = pixels[i]
+            val over = fill[i]
+            val r = (android.graphics.Color.red(base) * (1f - k) +
+                android.graphics.Color.red(over) * k).roundToInt()
+            val g = (android.graphics.Color.green(base) * (1f - k) +
+                android.graphics.Color.green(over) * k).roundToInt()
+            val b = (android.graphics.Color.blue(base) * (1f - k) +
+                android.graphics.Color.blue(over) * k).roundToInt()
+            pixels[i] = android.graphics.Color.rgb(r, g, b)
+        }
+        val composed = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        // Vivid tipis + gelap sangat tipis, menyamai latar pra-blur Kaca.
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val matrix = android.graphics.ColorMatrix().apply {
+            setSaturation(1.18f)
+            postConcat(
+                android.graphics.ColorMatrix(
+                    floatArrayOf(
+                        0.94f, 0f, 0f, 0f, 0f,
+                        0f, 0.94f, 0f, 0f, 0f,
+                        0f, 0f, 0.96f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f,
+                    )
+                )
+            )
+        }
+        val paint = android.graphics.Paint().apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
+            isFilterBitmap = true
+        }
+        android.graphics.Canvas(out).drawBitmap(composed, 0f, 0f, paint)
+        return out
+    }
+
+    /**
+     * Fallback bila subject-removed gagal: seluruh foto di-blur sangat
+     * kuat + digelapkan sampai siluet subjek tidak terbaca lagi.
+     */
+    private fun strongBlurBackground(input: Bitmap): Bitmap {
+        val src = downscale(input, maxSide = 720)
+        val w = src.width
+        val h = src.height
+        val longSide = maxOf(w, h).coerceAtLeast(1)
+        val tinyScale = 44f / longSide
+        val tiny = Bitmap.createScaledBitmap(
+            src,
+            (w * tinyScale).roundToInt().coerceAtLeast(4),
+            (h * tinyScale).roundToInt().coerceAtLeast(4),
+            true,
+        )
+        val up = Bitmap.createScaledBitmap(tiny, w, h, true)
+        var pixels = IntArray(w * h)
+        up.getPixels(pixels, 0, w, 0, 0, w, h)
+        pixels = colorBlurPass(pixels, w, h, radius = 10, horizontal = true)
+        pixels = colorBlurPass(pixels, w, h, radius = 10, horizontal = false)
+        val blurred = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val matrix = android.graphics.ColorMatrix().apply {
+            setSaturation(1.08f)
+            postConcat(
+                android.graphics.ColorMatrix(
+                    floatArrayOf(
+                        0.74f, 0f, 0f, 0f, 0f,
+                        0f, 0.74f, 0f, 0f, 0f,
+                        0f, 0f, 0.78f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f,
+                    )
+                )
+            )
+        }
+        val paint = android.graphics.Paint().apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
+            isFilterBitmap = true
+        }
+        android.graphics.Canvas(out).drawBitmap(blurred, 0f, 0f, paint)
+        return out
+    }
+
+    /** Dilasi mask separable (max filter) supaya area subjek melebar. */
+    private fun dilateAlphaPass(
+        src: IntArray,
+        w: Int,
+        h: Int,
+        radius: Int,
+        horizontal: Boolean,
+    ): IntArray {
+        val out = IntArray(src.size)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                var best = 0
+                for (k in -radius..radius) {
+                    val v = if (horizontal) {
+                        src[y * w + (x + k).coerceIn(0, w - 1)]
+                    } else {
+                        src[(y + k).coerceIn(0, h - 1) * w + x]
+                    }
+                    if (v > best) best = v
+                }
+                out[y * w + x] = best
+            }
+        }
+        return out
+    }
+
+    private fun colorBlurPass(
+        src: IntArray,
+        w: Int,
+        h: Int,
+        radius: Int,
+        horizontal: Boolean,
+    ): IntArray {
+        val window = radius * 2 + 1
+        val out = IntArray(src.size)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                var r = 0
+                var g = 0
+                var b = 0
+                for (k in -radius..radius) {
+                    val px = if (horizontal) {
+                        src[y * w + (x + k).coerceIn(0, w - 1)]
+                    } else {
+                        src[(y + k).coerceIn(0, h - 1) * w + x]
+                    }
+                    r += android.graphics.Color.red(px)
+                    g += android.graphics.Color.green(px)
+                    b += android.graphics.Color.blue(px)
+                }
+                out[y * w + x] =
+                    android.graphics.Color.rgb(r / window, g / window, b / window)
+            }
+        }
+        return out
     }
 
     private suspend fun subjectCutout(input: Bitmap): Bitmap? {
@@ -233,8 +446,13 @@ object GlassSubjectCutout {
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
-    private fun blurAlphaPass(src: IntArray, w: Int, h: Int, horizontal: Boolean): IntArray {
-        val radius = 2
+    private fun blurAlphaPass(
+        src: IntArray,
+        w: Int,
+        h: Int,
+        horizontal: Boolean,
+        radius: Int = 2,
+    ): IntArray {
         val window = radius * 2 + 1
         val out = IntArray(src.size)
         for (y in 0 until h) {
