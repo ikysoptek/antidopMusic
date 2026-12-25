@@ -103,6 +103,7 @@ internal fun DengarBersamaRoomScreen(
     queue: List<DbQueueItem>,
     messages: List<DbMessage>,
     borderIds: Map<String, String> = emptyMap(),
+    chatBorderIds: Map<String, String> = emptyMap(),
     playerConnection: PlayerConnection?,
     onBack: () -> Unit,
     onLeave: () -> Unit,
@@ -334,29 +335,36 @@ internal fun DengarBersamaRoomScreen(
             }
         }
 
-        // Member
-        val shownMembers = members.take(7)
+        // Member: mengelompok rapat (host paling depan), nama di bawah
+        // avatar, host berlabel pill "Host" di bawah namanya.
+        val orderedMembers = members.sortedByDescending { it.userId == room.hostId }
+        val shownMembers = orderedMembers.take(7)
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top,
         ) {
             shownMembers.forEach { member ->
+                val isRoomHost = member.userId == room.hostId
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.width(46.dp),
+                    modifier = Modifier.width(54.dp),
                 ) {
                     Box {
                         DbAvatar(
                             name = member.username,
-                            avatarUrl = member.avatarUrl,
+                            avatarUrl = if (member.userId == identity.userId) {
+                                identity.localAvatarUri.ifBlank { member.avatarUrl }
+                            } else {
+                                member.avatarUrl
+                            },
                             size = 44.dp,
                             borderId = borderIds[member.userId].orEmpty(),
                             onClick = { onProfileClick(member.userId) },
                         )
-                        if (member.userId == room.hostId) {
+                        if (isRoomHost) {
                             Text(
                                 "♛",
                                 color = Color(0xFFFFC94D),
@@ -365,22 +373,44 @@ internal fun DengarBersamaRoomScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         member.username,
-                        color = DbMuted,
+                        color = Color.White,
                         fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                     )
+                    if (isRoomHost) {
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFFFC94D).copy(alpha = 0.18f))
+                                .border(
+                                    1.dp,
+                                    Color(0xFFFFC94D).copy(alpha = 0.55f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                "Host",
+                                color = Color(0xFFFFD97A),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
                 }
             }
             if (members.size > shownMembers.size) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(46.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(54.dp)) {
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(58.dp)
                             .clip(CircleShape)
                             .background(DbGlassStrong)
                             .border(1.dp, DbStroke, CircleShape),
@@ -393,7 +423,7 @@ internal fun DengarBersamaRoomScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text("lainnya", color = DbMuted, fontSize = 11.5.sp)
                 }
             }
@@ -521,13 +551,21 @@ internal fun DengarBersamaRoomScreen(
                 contentPadding = PaddingValues(vertical = 6.dp),
             ) {
                 items(messages, key = { it.id }) { message ->
+                    val ownMessage = message.userId == identity.userId
                     DbMessageBubble(
                         message = message,
-                        isOwn = message.userId == identity.userId,
+                        isOwn = ownMessage,
                         borderId = borderIds[message.userId].orEmpty(),
                         ownName = identity.displayName,
-                        ownAvatarUrl = identity.avatarUrl,
+                        ownAvatarUrl = identity.localAvatarUri.ifBlank { identity.avatarUrl },
                         ownBorderId = identity.borderId.ifBlank { borderIds[identity.userId].orEmpty() },
+                        chatBorderId = if (ownMessage) {
+                            identity.chatBorderId
+                        } else {
+                            chatBorderIds[message.userId].orEmpty()
+                        },
+                        canDelete = ownMessage || identity.isDeveloper,
+                        allowRoomCard = false,
                         onProfileClick = onProfileClick,
                         onReply = { replyTo = it },
                         onDelete = { msg ->

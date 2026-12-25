@@ -9,9 +9,17 @@
 package com.antidop.music.dengarbersama
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import com.antidop.music.auth.AntidopAuthManager
+import com.antidop.music.constants.AccountEmailKey
 import com.antidop.music.constants.AntidopAccountIdKey
 import com.antidop.music.constants.AntidopAccountNameKey
 import com.antidop.music.constants.ProfileLocalAvatarUriV2Key
+import com.antidop.music.constants.ProfileLocalBannerIsVideoKey
+import com.antidop.music.constants.ProfileLocalBannerUriKey
 import com.antidop.music.constants.ProfileLocalBioV2Key
 import com.antidop.music.constants.ProfileLocalHandleV2Key
 import com.antidop.music.constants.ProfileLocalNameV2Key
@@ -37,6 +45,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,9 +64,19 @@ data class DbIdentity(
     val userId: String,
     val username: String,
     val displayName: String,
+    /** Avatar yang bisa dilihat orang lain: URL http atau data URI JPEG kecil. */
     val avatarUrl: String,
     val bio: String,
     val borderId: String,
+    /** URI foto profil lokal asli (content://, file://, path) untuk layar sendiri. */
+    val localAvatarUri: String = "",
+    /** Banner yang bisa dilihat orang lain (URL http / data URI), boleh kosong. */
+    val bannerUrl: String = "",
+    val localBannerUri: String = "",
+    val chatBorderId: String = "",
+    val isDeveloper: Boolean = false,
+    val level: Int = 1,
+    val streakDays: Int = 0,
 )
 
 data class DbSong(
@@ -153,6 +173,8 @@ data class DbProfile(
     val bio: String,
     val avatarUrl: String,
     val borderId: String,
+    val bannerUrl: String = "",
+    val chatBorderId: String = "",
     val streak: Int,
     val minutes30d: Int,
     val playsTotal: Int,
@@ -186,6 +208,18 @@ object DengarBersamaClient {
     private const val PREFS = "antidop_dengar_bersama"
     private const val KEY_USER_ID = "user_id"
     private const val KEY_BLOCKED_USERS = "blocked_users"
+    private const val KEY_CHAT_BORDER = "chat_border_id"
+
+    fun loadChatBorderId(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_CHAT_BORDER, null).orEmpty()
+
+    fun saveChatBorderId(context: Context, id: String) {
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_CHAT_BORDER, id).apply()
+    }
 
     // -- akun yang diblokir (lokal, persisten) ------------------------------
 
@@ -356,12 +390,19 @@ object DengarBersamaClient {
             displayName.lowercase(Locale.US).replace(Regex("[^a-z0-9_]+"), "_")
                 .trim('_').ifBlank { "pendengar" }
         }
+        // Foto profil asli pengguna: yang lokal (content://, file internal)
+        // dikompres kecil jadi data URI supaya orang lain ikut melihat PP
+        // yang sama, bukan ikon generik/inisial.
         val avatarRaw = prefs[ProfileLocalAvatarUriV2Key]?.trim().orEmpty()
-        val avatarUrl = if (avatarRaw.startsWith("http://") || avatarRaw.startsWith("https://")) {
-            avatarRaw
-        } else {
-            ""
-        }
+        val avatarUrl = encodeImageDataUri(app, avatarRaw, maxDim = 192, quality = 68)
+        val bannerRaw = prefs[ProfileLocalBannerUriKey]?.trim().orEmpty()
+        val bannerIsVideo = prefs[ProfileLocalBannerIsVideoKey] ?: false
+        val bannerUrl = if (bannerIsVideo) "" else encodeImageDataUri(app, bannerRaw, maxDim = 720, quality = 60)
+        val isDeveloper = AntidopAuthManager.isDeveloperEmail(accountId) ||
+            AntidopAuthManager.isDeveloperEmail(prefs[AccountEmailKey])
+        runCatching { StreakManager.ensureInitialized(app) }
+        runCatching { MusicJourneyManager.ensureInitialized(app) }
+        val streakDays = runCatching { StreakManager.state.value.currentStreak }.getOrDefault(0)
         return DbIdentity(
             userId = userId,
             username = username,
@@ -369,7 +410,75 @@ object DengarBersamaClient {
             avatarUrl = avatarUrl,
             bio = prefs[ProfileLocalBioV2Key]?.trim().orEmpty(),
             borderId = ProfileBorderStore.get(app).orEmpty(),
+            localAvatarUri = avatarRaw,
+            bannerUrl = bannerUrl,
+            localBannerUri = if (bannerIsVideo) "" else bannerRaw,
+            chatBorderId = loadChatBorderId(app),
+            isDeveloper = isDeveloper,
+            level = runCatching { MusicJourneyManager.state.value.levelSpec.level }.getOrDefault(1),
+            streakDays = if (isDeveloper) maxOf(streakDays, 999) else streakDays,
         )
+    }
+
+    /**
+     * Ubah foto lokal jadi data URI JPEG kecil yang bisa disimpan di kolom
+     * text avatar_url/banner_url dan dilihat pengguna lain. URL http
+     * diteruskan apa adanya; gagal decode = kosong (fallback inisial).
+     */
+    private suspend fun encodeImageDataUri(
+        context: Context,
+        raw: String,
+        maxDim: Int,
+        quality: Int,
+    ): String {
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("data:")) {
+            return raw
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = when {
+                    raw.startsWith("content://") || raw.startsWith("file://") ->
+                        context.contentResolver.openInputStream(Uri.parse(raw))?.use { it.readBytes() }
+                    else -> File(raw).takeIf { it.exists() }?.readBytes()
+                } ?: return@runCatching ""
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching ""
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= maxDim && bounds.outHeight / (sample * 2) >= maxDim) {
+                    sample *= 2
+                }
+                val decoded = BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                ) ?: return@runCatching ""
+                val scale = minOf(1f, maxDim.toFloat() / maxOf(decoded.width, decoded.height))
+                val scaled = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        decoded,
+                        (decoded.width * scale).toInt().coerceAtLeast(1),
+                        (decoded.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                } else {
+                    decoded
+                }
+                var q = quality
+                var encoded = ""
+                while (q >= 35) {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    encoded = "data:image/jpeg;base64," +
+                        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    if (encoded.length <= 140_000) break
+                    q -= 12
+                }
+                if (scaled !== decoded) scaled.recycle()
+                decoded.recycle()
+                encoded.takeIf { it.length <= 160_000 }.orEmpty()
+            }.getOrDefault("")
+        }
     }
 
     /** Publish profil publik + statistik asli. Gagal diam-diam (fitur tetap jalan). */
@@ -414,25 +523,64 @@ object DengarBersamaClient {
                 body,
                 prefer = "resolution=merge-duplicates,return=minimal",
             )
+            // Kolom chat_border_id/banner_url butuh SQL tambahan; kirim
+            // terpisah supaya profil utama tetap ter-publish sebelum SQL
+            // dijalankan pengguna.
+            runCatching {
+                request(
+                    "PATCH",
+                    "profiles_public?user_id=eq.${enc(identity.userId)}",
+                    JSONObject()
+                        .put("chat_border_id", identity.chatBorderId)
+                        .put("banner_url", identity.bannerUrl),
+                    prefer = "return=minimal",
+                )
+            }
         }
     }
 
-    /** Border terpasang tiap pengguna (dari profil publik) untuk avatar chat. */
-    suspend fun fetchBorderIds(userIds: Collection<String>): Map<String, String> {
-        val ids = userIds.filter { it.isNotBlank() }.distinct().take(100)
-        if (ids.isEmpty()) return emptyMap()
-        val list = ids.joinToString(",") { "\"" + it.replace("\"", "") + "\"" }
-        val arr = getArray(
-            "profiles_public?user_id=in.(${enc(list)})&select=user_id,border_id",
-        )
-        return buildMap {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("user_id")
-                val border = obj.optString("border_id")
-                if (id.isNotBlank() && border.isNotBlank()) put(id, border)
-            }
+    /** Publish pilihan border balon chat saja (fallback diam bila kolom belum ada). */
+    suspend fun publishChatBorder(identity: DbIdentity, chatBorderId: String) {
+        runCatching {
+            request(
+                "PATCH",
+                "profiles_public?user_id=eq.${enc(identity.userId)}",
+                JSONObject().put("chat_border_id", chatBorderId),
+                prefer = "return=minimal",
+            )
         }
+    }
+
+    /**
+     * Border avatar + border balon chat tiap pengguna dari profil publik.
+     * Bila kolom chat_border_id belum dibuat (SQL belum dijalankan), jatuh
+     * ke border avatar saja tanpa error.
+     */
+    suspend fun fetchProfileDecor(
+        userIds: Collection<String>,
+    ): Pair<Map<String, String>, Map<String, String>> {
+        val ids = userIds.filter { it.isNotBlank() }.distinct().take(100)
+        if (ids.isEmpty()) return emptyMap<String, String>() to emptyMap()
+        val list = ids.joinToString(",") { "\"" + it.replace("\"", "") + "\"" }
+        val arr = runCatching {
+            getArray(
+                "profiles_public?user_id=in.(${enc(list)})&select=user_id,border_id,chat_border_id",
+            )
+        }.getOrElse {
+            getArray(
+                "profiles_public?user_id=in.(${enc(list)})&select=user_id,border_id",
+            )
+        }
+        val avatarBorders = mutableMapOf<String, String>()
+        val chatBorders = mutableMapOf<String, String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("user_id")
+            if (id.isBlank()) continue
+            obj.optString("border_id").takeIf { it.isNotBlank() }?.let { avatarBorders[id] = it }
+            obj.optString("chat_border_id").takeIf { it.isNotBlank() }?.let { chatBorders[id] = it }
+        }
+        return avatarBorders to chatBorders
     }
 
     suspend fun fetchProfile(userId: String): DbProfile? {
@@ -463,6 +611,8 @@ object DengarBersamaClient {
             bio = obj.optString("bio"),
             avatarUrl = obj.optString("avatar_url"),
             borderId = obj.optString("border_id"),
+            bannerUrl = obj.optString("banner_url"),
+            chatBorderId = obj.optString("chat_border_id"),
             streak = obj.optInt("streak", 0),
             minutes30d = obj.optInt("minutes_30d", 0),
             playsTotal = obj.optInt("plays_total", 0),
@@ -473,7 +623,7 @@ object DengarBersamaClient {
 
     // -- pesan ----------------------------------------------------------------
 
-    private fun parseMessage(obj: JSONObject): DbMessage = DbMessage(
+    private fun parseMessage(obj: JSONObject, roomMessage: Boolean = false): DbMessage = DbMessage(
         id = obj.optString("id"),
         userId = obj.optString("user_id"),
         username = obj.optString("username"),
@@ -482,7 +632,13 @@ object DengarBersamaClient {
         replyTo = obj.optString("reply_to").takeIf { it.isNotBlank() && it != "null" },
         replyUsername = obj.optString("reply_username"),
         replyBody = obj.optString("reply_body"),
-        roomId = obj.optString("room_id").takeIf { it.isNotBlank() && it != "null" },
+        // Pesan obrolan ruang punya kolom room_id sendiri; itu BUKAN kartu
+        // ruang. Kartu Gabung hanya untuk pesan obrolan umum.
+        roomId = if (roomMessage) {
+            null
+        } else {
+            obj.optString("room_id").takeIf { it.isNotBlank() && it != "null" }
+        },
         roomTitle = obj.optString("room_title"),
         roomSong = obj.optString("room_song"),
         roomHost = obj.optString("room_host"),
@@ -519,7 +675,10 @@ object DengarBersamaClient {
                 "room_song",
                 roomCard.currentSong?.let { "${it.title} · ${it.artist}" }.orEmpty(),
             )
-            payload.put("room_host", roomCard.hostName)
+            payload.put(
+                "room_host",
+                if (roomCard.hostId == identity.userId) identity.username else roomCard.hostName,
+            )
         }
         request("POST", "global_messages", payload, prefer = "return=minimal")
     }
@@ -533,7 +692,7 @@ object DengarBersamaClient {
             "room_messages?room_id=eq.${enc(roomId)}&select=*&order=created_at.desc&limit=$limit",
         )
         return buildList {
-            for (i in arr.length() - 1 downTo 0) add(parseMessage(arr.getJSONObject(i)))
+            for (i in arr.length() - 1 downTo 0) add(parseMessage(arr.getJSONObject(i), roomMessage = true))
         }
     }
 
@@ -609,7 +768,7 @@ object DengarBersamaClient {
                     .put("code", generateRoomCode())
                     .put("title", title.ifBlank { "Ruang ${identity.displayName}" }.take(80))
                     .put("host_id", identity.userId)
-                    .put("host_name", identity.displayName)
+                    .put("host_name", identity.username)
                     .put("host_avatar", identity.avatarUrl)
                     .put("position_ms", positionMs)
                     .put("is_playing", isPlaying)

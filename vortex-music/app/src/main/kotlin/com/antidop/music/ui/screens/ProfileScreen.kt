@@ -636,6 +636,8 @@ fun ProfileScreen(
                 loading = ownDbProfileLoading,
                 onDismiss = { showOwnDbProfile = false },
                 isOwnProfile = true,
+                localAvatarUrl = displayAvatarUri,
+                localBannerUrl = if (localBannerIsVideo) "" else localBannerUri,
             )
         }
 
@@ -778,8 +780,10 @@ fun ProfileScreen(
                                             username = me.username,
                                             displayName = me.displayName,
                                             bio = me.bio,
-                                            avatarUrl = me.avatarUrl,
+                                            avatarUrl = me.localAvatarUri.ifBlank { me.avatarUrl },
                                             borderId = me.borderId,
+                                            bannerUrl = me.localBannerUri.ifBlank { me.bannerUrl },
+                                            chatBorderId = me.chatBorderId,
                                             streak = effectiveStreakDays,
                                             minutes30d = 0,
                                             playsTotal = 0,
@@ -4291,11 +4295,14 @@ private fun ListenerLevelsModalDialog(
                         val levelBorderRewards = com.antidop.music.ui.component.ProfileBorders.all
                             .filter { it.minLevel == spec.level && it.minStreak == 0 && !it.developerOnly && it.mission == null && it.id != com.antidop.music.ui.component.ProfileBorders.NONE_ID }
                         if (levelBorderRewards.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            com.antidop.music.ui.component.BorderRewardRow(
-                                defs = levelBorderRewards,
-                                avatarUri = avatarUri,
-                                unlocked = isUnlocked,
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Hadiah: Border " +
+                                    levelBorderRewards.joinToString(" + ") { it.name } +
+                                    if (isUnlocked) " ✓" else "",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isUnlocked) palette.textPrimary else palette.textMuted,
                             )
                         }
 
@@ -4382,17 +4389,25 @@ private fun ListenerLevelsModalDialog(
                         val progress = def.missionProgressLabel(
                             journeyState.totalSongsPlayed, journeyState.totalHours,
                         ).orEmpty()
-                        com.antidop.music.ui.component.BorderRewardRow(
-                            defs = listOf(def),
-                            avatarUri = avatarUri,
-                            unlocked = def.isUnlocked(
-                                journeyState.levelSpec.level,
-                                effectiveStreakDays,
-                                isDeveloper = isDeveloperAccount,
-                                songsPlayed = journeyState.totalSongsPlayed,
-                                listenHours = journeyState.totalHours,
-                            ),
-                            label = "Hadiah: Border ${def.name} — $progress",
+                        val missionUnlocked = def.isUnlocked(
+                            journeyState.levelSpec.level,
+                            effectiveStreakDays,
+                            isDeveloper = isDeveloperAccount,
+                            songsPlayed = journeyState.totalSongsPlayed,
+                            listenHours = journeyState.totalHours,
+                        )
+                        Text(
+                            text = "Hadiah: Border ${def.name} — $progress" +
+                                if (missionUnlocked) " ✓" else "",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (missionUnlocked) palette.textPrimary else palette.textMuted,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.dialogCardBg)
+                                .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                     }

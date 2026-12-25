@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Reply
@@ -91,6 +94,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -178,8 +182,22 @@ internal fun DbAvatar(
     borderId: String = "",
     onClick: (() -> Unit)? = null,
 ) {
-    // Ruang layout sedikit lebih besar dari foto; kanvas border (sayap
-    // artwork) meluap keluar tanpa membengkakkan baris/bubble.
+    // Foto asli pengguna bisa datang sebagai URL http, data URI JPEG kecil
+    // (PP lokal yang dipublish), atau URI lokal content/file untuk layar
+    // sendiri. Gagal muat = inisial, tidak pernah ikon generik.
+    var loadFailed by remember(avatarUrl) { mutableStateOf(false) }
+    val dataBitmap = remember(avatarUrl) {
+        if (avatarUrl.startsWith("data:image")) {
+            runCatching {
+                val base64 = avatarUrl.substringAfter(",", "")
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?.asImageBitmap()
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
     Box(Modifier.size(size * 1.32f), contentAlignment = Alignment.Center) {
         Box(
             Modifier
@@ -193,21 +211,30 @@ internal fun DbAvatar(
                 .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
             contentAlignment = Alignment.Center,
         ) {
-            if (avatarUrl.startsWith("http")) {
-                AsyncImage(
-                    model = avatarUrl,
+            when {
+                dataBitmap != null -> Image(
+                    bitmap = dataBitmap,
                     contentDescription = name,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                 )
-            } else {
-                val initial = name.trim().firstOrNull()?.uppercase() ?: "?"
-                Text(
-                    initial,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = (size.value * 0.42f).sp,
+                avatarUrl.isNotBlank() && !loadFailed -> AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = name,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    onError = { loadFailed = true },
                 )
+                else -> {
+                    val initial = name.trim().firstOrNull()?.uppercase() ?: "?"
+                    Text(
+                        initial,
+                        color = Color.White,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (size.value * 0.42f).sp,
+                    )
+                }
             }
         }
         if (borderId.isNotBlank()) {
@@ -285,6 +312,10 @@ internal fun DbMessageBubble(
     ownName: String = "",
     ownAvatarUrl: String = "",
     ownBorderId: String = "",
+    chatBorderId: String = "",
+    canDelete: Boolean = isOwn,
+    allowRoomCard: Boolean = true,
+    roomCardActionLabel: String = "Gabung",
     onProfileClick: (String) -> Unit,
     onReply: (DbMessage) -> Unit,
     onDelete: ((DbMessage) -> Unit)?,
@@ -327,13 +358,9 @@ internal fun DbMessageBubble(
                 )
             }
             Box {
-                GlassSurface(
-                    shape = RoundedCornerShape(
-                        topStart = 20.dp, topEnd = 20.dp,
-                        bottomStart = if (isOwn) 20.dp else 6.dp,
-                        bottomEnd = if (isOwn) 6.dp else 20.dp,
-                    ),
-                    strong = isOwn,
+                ChatBubbleSurface(
+                    style = ChatBubbleStyles.byId(chatBorderId),
+                    isOwn = isOwn,
                     onClick = { menuOpen = true },
                 ) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -372,7 +399,7 @@ internal fun DbMessageBubble(
                             }
                             Spacer(Modifier.height(7.dp))
                         }
-                        if (message.roomId != null) {
+                        if (allowRoomCard && message.roomId != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     Icons.Rounded.Headphones,
@@ -402,7 +429,7 @@ internal fun DbMessageBubble(
                                 )
                             }
                             Text(
-                                "@${message.roomHost}",
+                                "@${message.roomHost.ifBlank { message.username }}",
                                 color = DbMuted,
                                 fontSize = 12.5.sp,
                                 maxLines = 1,
@@ -422,7 +449,7 @@ internal fun DbMessageBubble(
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("Gabung", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                Text(roomCardActionLabel, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
                             }
                         } else {
                             Text(message.body, color = Color.White, fontSize = 15.sp, lineHeight = 20.sp)
@@ -438,7 +465,7 @@ internal fun DbMessageBubble(
                             onReply(message)
                         },
                     )
-                    if (isOwn && onDelete != null) {
+                    if (canDelete && onDelete != null) {
                         DropdownMenuItem(
                             text = { Text("Hapus") },
                             leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
@@ -634,6 +661,39 @@ internal fun DbErrorBanner(message: String, onRetry: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun DbBannerImage(model: String, name: String) {
+    val dataBitmap = remember(model) {
+        if (model.startsWith("data:image")) {
+            runCatching {
+                val bytes = android.util.Base64.decode(
+                    model.substringAfter(",", ""), android.util.Base64.DEFAULT,
+                )
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?.asImageBitmap()
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+    if (dataBitmap != null) {
+        Image(
+            bitmap = dataBitmap,
+            contentDescription = name,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+    } else {
+        AsyncImage(
+            model = model,
+            contentDescription = name,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 internal fun DbProfileSheet(
     profile: DbProfile?,
     loading: Boolean,
@@ -641,6 +701,8 @@ internal fun DbProfileSheet(
     isOwnProfile: Boolean = false,
     isBlocked: Boolean = false,
     onToggleBlock: (() -> Unit)? = null,
+    localAvatarUrl: String = "",
+    localBannerUrl: String = "",
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -652,6 +714,7 @@ internal fun DbProfileSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -669,10 +732,32 @@ internal fun DbProfileSheet(
                 Spacer(Modifier.height(28.dp))
                 return@Column
             }
+            val bannerModel = localBannerUrl.ifBlank { profile.bannerUrl }
+            if (bannerModel.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(124.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(DbGlassStrong),
+                ) {
+                    DbBannerImage(bannerModel, profile.displayName)
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color(0xFF15171C).copy(alpha = 0.55f)),
+                                ),
+                            ),
+                    )
+                }
+            }
             Spacer(Modifier.height(10.dp))
             DbAvatar(
                 name = profile.displayName.ifBlank { profile.username },
-                avatarUrl = profile.avatarUrl,
+                avatarUrl = localAvatarUrl.ifBlank { profile.avatarUrl },
                 size = 104.dp,
                 borderId = profile.borderId,
             )
@@ -1242,6 +1327,8 @@ fun DengarBersamaScreen(navController: NavController) {
     // Border terpasang tiap pengguna (dari profiles_public) untuk avatar
     // obrolan umum, obrolan ruang, dan baris member.
     val borderIds = remember { mutableStateMapOf<String, String>() }
+    val chatBorderIds = remember { mutableStateMapOf<String, String>() }
+    var showChatBorderPicker by remember { mutableStateOf(false) }
     val borderWantedIds = (
         globalMessages.map { it.userId } + roomMessages.map { it.userId } +
             members.map { it.userId } + listOfNotNull(identity?.userId)
@@ -1249,11 +1336,14 @@ fun DengarBersamaScreen(navController: NavController) {
     LaunchedEffect(borderWantedIds) {
         val missing = borderWantedIds.filter { it !in borderIds }
         if (missing.isNotEmpty()) {
-            runCatching { DengarBersamaClient.fetchBorderIds(missing) }
-                .onSuccess { found ->
+            runCatching { DengarBersamaClient.fetchProfileDecor(missing) }
+                .onSuccess { (avatarBorders, chatBorders) ->
                     // Tandai yang tidak ketemu sebagai kosong agar tidak
                     // diminta berulang-ulang.
-                    missing.forEach { id -> borderIds[id] = found[id].orEmpty() }
+                    missing.forEach { id ->
+                        borderIds[id] = avatarBorders[id].orEmpty()
+                        chatBorderIds[id] = chatBorders[id].orEmpty()
+                    }
                 }
         }
     }
@@ -1523,6 +1613,7 @@ fun DengarBersamaScreen(navController: NavController) {
                 queue = queue.toList(),
                 messages = roomMessages.filterNot { it.userId in blockedIds },
                 borderIds = borderIds,
+                chatBorderIds = chatBorderIds,
                 playerConnection = playerConnection,
                 onBack = { viewingRoom = false },
                 onLeave = { leaveActiveRoom() },
@@ -1585,6 +1676,16 @@ fun DengarBersamaScreen(navController: NavController) {
                                 onClick = {
                                     headerMenuOpen = false
                                     showRulesSheet = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Border chat", color = Color.White) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Palette, contentDescription = null, tint = Color.White)
+                                },
+                                onClick = {
+                                    headerMenuOpen = false
+                                    showChatBorderPicker = true
                                 },
                             )
                             DropdownMenuItem(
@@ -1715,6 +1816,9 @@ fun DengarBersamaScreen(navController: NavController) {
                         else DbGlobalTab(
                             identity = me,
                             borderIds = borderIds,
+                            chatBorderIds = chatBorderIds,
+                            activeRoomId = roomNow?.id,
+                            onOpenActiveRoom = { viewingRoom = true },
                             messages = globalMessages.filterNot { it.userId in blockedIds },
                             onlineCount = onlineCount,
                             replyTo = replyGlobal,
@@ -1900,6 +2004,27 @@ fun DengarBersamaScreen(navController: NavController) {
         )
     }
 
+    if (showChatBorderPicker && me != null) {
+        ChatBubbleStylePicker(
+            currentId = me.chatBorderId.ifBlank { ChatBubbleStyles.NONE_ID },
+            level = me.level,
+            streakDays = me.streakDays,
+            isDeveloper = me.isDeveloper,
+            onDismiss = { showChatBorderPicker = false },
+            onSave = { picked ->
+                showChatBorderPicker = false
+                DengarBersamaClient.saveChatBorderId(context, picked)
+                val updated = me.copy(chatBorderId = picked)
+                identity = updated
+                chatBorderIds[me.userId] = picked
+                scope.launch {
+                    DengarBersamaClient.publishChatBorder(updated, picked)
+                }
+                toast(context, "Border chat diterapkan.")
+            },
+        )
+    }
+
     if (profileUserId != null) {
         val targetId = profileUserId
         DbProfileSheet(
@@ -1910,6 +2035,16 @@ fun DengarBersamaScreen(navController: NavController) {
                 profile = null
             },
             isOwnProfile = targetId != null && targetId == identity?.userId,
+            localAvatarUrl = if (targetId != null && targetId == identity?.userId) {
+                identity?.localAvatarUri.orEmpty()
+            } else {
+                ""
+            },
+            localBannerUrl = if (targetId != null && targetId == identity?.userId) {
+                identity?.localBannerUri.orEmpty()
+            } else {
+                ""
+            },
             isBlocked = targetId != null && targetId in blockedIds,
             onToggleBlock = {
                 val target = profile
@@ -2136,6 +2271,9 @@ internal fun DbRoomsTab(
 internal fun DbGlobalTab(
     identity: DbIdentity?,
     borderIds: Map<String, String> = emptyMap(),
+    chatBorderIds: Map<String, String> = emptyMap(),
+    activeRoomId: String? = null,
+    onOpenActiveRoom: () -> Unit = {},
     messages: List<DbMessage>,
     onlineCount: Int,
     replyTo: DbMessage?,
@@ -2182,18 +2320,39 @@ internal fun DbGlobalTab(
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
                 items(messages, key = { it.id }) { message ->
+                    val ownMessage = identity != null && message.userId == identity.userId
                     DbMessageBubble(
                         message = message,
-                        isOwn = identity != null && message.userId == identity.userId,
+                        isOwn = ownMessage,
                         borderId = borderIds[message.userId].orEmpty(),
                         ownName = identity?.displayName.orEmpty(),
-                        ownAvatarUrl = identity?.avatarUrl.orEmpty(),
+                        ownAvatarUrl = identity?.let { it.localAvatarUri.ifBlank { it.avatarUrl } }
+                            .orEmpty(),
                         ownBorderId = identity?.borderId?.ifBlank { borderIds[identity.userId].orEmpty() }
                             ?: borderIds[message.userId].orEmpty(),
+                        chatBorderId = if (ownMessage) {
+                            identity?.chatBorderId.orEmpty()
+                        } else {
+                            chatBorderIds[message.userId].orEmpty()
+                        },
+                        canDelete = ownMessage || identity?.isDeveloper == true,
+                        roomCardActionLabel = if (
+                            message.roomId != null && message.roomId == activeRoomId
+                        ) {
+                            "Kembali"
+                        } else {
+                            "Gabung"
+                        },
                         onProfileClick = onProfileClick,
                         onReply = onReply,
                         onDelete = onDelete,
-                        onJoinRoom = onJoinRoomCard,
+                        onJoinRoom = { msg ->
+                            if (msg.roomId != null && msg.roomId == activeRoomId) {
+                                onOpenActiveRoom()
+                            } else {
+                                onJoinRoomCard(msg)
+                            }
+                        },
                     )
                 }
             }
