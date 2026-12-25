@@ -1066,7 +1066,10 @@ class MainActivity : ComponentActivity() {
                     shouldShowTopBar = route in topLevelScreens &&
                         route != "settings" &&
                         route != Screens.Search.route &&
-                        route != Screens.Profile.route
+                        route != Screens.Profile.route &&
+                        // Layar Dengar Bersama punya header sendiri; top bar
+                        // global (judul + ikon) menimpanya bila ikut tampil.
+                        route != "listen_together"
                 }
 
                 val coroutineScope = rememberCoroutineScope()

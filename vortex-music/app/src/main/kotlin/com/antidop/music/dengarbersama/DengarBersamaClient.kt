@@ -270,14 +270,25 @@ object DengarBersamaClient {
 
     private fun friendlyError(code: Int, body: String): String {
         val lower = body.lowercase()
+        // Pesan + hint asli server (mis. "permission denied for table rooms"
+        // / "GRANT SELECT ON public.rooms TO anon") ikut ditampilkan ringkas
+        // supaya penyebabnya langsung kelihatan, tidak menebak-nebak.
+        val server = runCatching {
+            val obj = JSONObject(body)
+            listOf(obj.optString("message"), obj.optString("hint"))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .joinToString(" — ")
+        }.getOrDefault("").take(180)
+        val detail = if (server.isBlank()) "" else " $server"
         return when {
             code == 404 || "does not exist" in lower || "could not find the table" in lower ->
-                "Tabel Dengar Bersama belum dibuat di Supabase. Jalankan script SQL-nya dulu di SQL Editor."
+                "Tabel Dengar Bersama belum dibuat di Supabase (HTTP $code).$detail Jalankan script SQL-nya dulu di SQL Editor."
             code == 401 || code == 403 ->
-                "Akses ditolak server. Periksa policy RLS tabel Dengar Bersama di Supabase."
-            code == 429 -> "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi."
-            code >= 500 -> "Server lagi bermasalah. Coba lagi sebentar lagi."
-            else -> "Permintaan gagal (kode $code). Coba lagi."
+                "Akses ditolak server (HTTP $code).$detail Periksa GRANT + policy RLS tabel Dengar Bersama di Supabase."
+            code == 429 -> "Terlalu banyak permintaan (HTTP 429).$detail Tunggu sebentar lalu coba lagi."
+            code >= 500 -> "Server lagi bermasalah (HTTP $code).$detail Coba lagi sebentar lagi."
+            else -> "Permintaan gagal (HTTP $code).$detail Coba lagi."
         }
     }
 

@@ -581,6 +581,32 @@ internal fun DbErrorBox(message: String, onRetry: () -> Unit) {
     }
 }
 
+@Composable
+internal fun DbErrorBanner(message: String, onRetry: () -> Unit) {
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(16.dp),
+        strong = true,
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                message,
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetry) {
+                Text("Coba lagi", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Kartu profil
 // ---------------------------------------------------------------------------
@@ -1319,28 +1345,56 @@ fun DengarBersamaScreen(navController: NavController) {
         }
     }
 
-    // Muat identitas, publish profil, ambil data awal.
-    LaunchedEffect(Unit) {
+    // Muat identitas, publish profil, ambil data awal. Tiap bagian
+    // independen: satu gagal (mis. GRANT belum ada) tidak mengosongkan
+    // bagian lain, dan kerangka tab tetap tampil.
+    fun retryLoad() {
         loading = true
-        runCatching {
-            val me = DengarBersamaClient.loadIdentity(context)
-            identity = me
-            DengarBersamaClient.publishProfile(context, database, me)
-            val freshMessages = DengarBersamaClient.fetchGlobalMessages()
-            globalMessages.clear()
-            globalMessages.addAll(freshMessages)
-            val freshRooms = DengarBersamaClient.fetchActiveRooms()
-            rooms.clear()
-            rooms.addAll(freshRooms)
-            loadError = null
-        }.onFailure { e ->
-            if (e is Exception) {
-                loadError = (e as? DbException)?.message
-                    ?: "Tidak bisa memuat Dengar Bersama. Periksa koneksi internetmu."
+        scope.launch {
+            var firstError: String? = null
+            val me = runCatching { DengarBersamaClient.loadIdentity(context) }
+                .onFailure { e ->
+                    if (e is Exception) firstError = (e as? DbException)?.message
+                        ?: "Tidak bisa memuat Dengar Bersama. Periksa koneksi internetmu."
+                }
+                .getOrNull()
+            if (me != null) {
+                identity = me
+                runCatching { DengarBersamaClient.publishProfile(context, database, me) }
+                    .onFailure { e ->
+                        if (e is Exception && firstError == null) {
+                            firstError = (e as? DbException)?.message
+                        }
+                    }
             }
+            runCatching { DengarBersamaClient.fetchGlobalMessages() }
+                .onSuccess { fresh ->
+                    globalMessages.clear()
+                    globalMessages.addAll(fresh)
+                }
+                .onFailure { e ->
+                    if (e is Exception && firstError == null) {
+                        firstError = (e as? DbException)?.message
+                            ?: "Tidak bisa memuat obrolan umum."
+                    }
+                }
+            runCatching { DengarBersamaClient.fetchActiveRooms() }
+                .onSuccess { fresh ->
+                    rooms.clear()
+                    rooms.addAll(fresh)
+                }
+                .onFailure { e ->
+                    if (e is Exception && firstError == null) {
+                        firstError = (e as? DbException)?.message
+                            ?: "Tidak bisa memuat daftar ruang."
+                    }
+                }
+            loadError = firstError
+            loading = false
         }
-        loading = false
     }
+
+    LaunchedEffect(Unit) { retryLoad() }
 
     // Realtime + presence.
     val me = identity
@@ -1583,53 +1637,41 @@ fun DengarBersamaScreen(navController: NavController) {
                     }
                 }
 
-                Box(Modifier.weight(1f)) {
-                    when {
-                        loading -> {
-                            Column(
-                                Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                CircularProgressIndicator(color = Color.White)
-                                Spacer(Modifier.height(14.dp))
-                                Text("Menghubungkan ke server…", color = DbMuted, fontSize = 14.sp)
-                            }
+                // Kerangka tab SELALU tampil (tombol Buka ruang/Gabung dan
+                // input obrolan bisa dipencet); error/loading jadi banner
+                // kecil di atasnya, bukan layar kosong.
+                Column(Modifier.weight(1f)) {
+                    val currentError = loadError
+                    if (currentError != null) {
+                        DbErrorBanner(currentError) {
+                            loadError = null
+                            retryLoad()
                         }
-                        loadError != null && globalMessages.isEmpty() && rooms.isEmpty() -> {
-                            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                                DbErrorBox(loadError ?: "Terjadi kesalahan.") {
-                                    loading = true
-                                    loadError = null
-                                    scope.launch {
-                                        runCatching {
-                                            val freshMe = identity ?: DengarBersamaClient.loadIdentity(context)
-                                            identity = freshMe
-                                            val freshMessages = DengarBersamaClient.fetchGlobalMessages()
-                                            globalMessages.clear()
-                                            globalMessages.addAll(freshMessages)
-                                            val freshRooms = DengarBersamaClient.fetchActiveRooms()
-                                            rooms.clear()
-                                            rooms.addAll(freshRooms)
-                                        }.onFailure { e ->
-                                            if (e is Exception) {
-                                                loadError = (e as? DbException)?.message
-                                                    ?: "Tidak bisa memuat Dengar Bersama."
-                                            }
-                                        }
-                                        loading = false
-                                    }
-                                }
-                            }
+                    } else if (loading) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Menghubungkan ke server…", color = DbMuted, fontSize = 13.sp)
                         }
-                        tab == 0 -> DbRoomsTab(
+                    }
+                    Box(Modifier.weight(1f)) {
+                        if (tab == 0) DbRoomsTab(
                             rooms = rooms.filterNot { it.hostId in blockedIds },
                             busy = busy,
                             onCreate = { showCreateDialog = true },
                             onJoinCode = { showJoinDialog = true },
                             onOpenRoom = { room -> enterRoom(room) },
                         )
-                        else -> DbGlobalTab(
+                        else DbGlobalTab(
                             identity = me,
                             messages = globalMessages.filterNot { it.userId in blockedIds },
                             onlineCount = onlineCount,

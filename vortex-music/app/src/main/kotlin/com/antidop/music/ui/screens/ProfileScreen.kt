@@ -347,6 +347,9 @@ fun ProfileScreen(
     val playerConnection = LocalPlayerConnection.current
     val database = LocalDatabase.current
     val palette = rememberProfilePalette()
+    var showOwnDbProfile by remember { mutableStateOf(false) }
+    var ownDbProfile by remember { mutableStateOf<com.antidop.music.dengarbersama.DbProfile?>(null) }
+    var ownDbProfileLoading by remember { mutableStateOf(false) }
     val activeLangTag = com.antidop.music.utils.AppLocaleManager.currentLanguageTag
 
     LaunchedEffect(Unit) {
@@ -627,6 +630,15 @@ fun ProfileScreen(
                 )
             }
     ) {
+        if (showOwnDbProfile) {
+            com.antidop.music.dengarbersama.DbProfileSheet(
+                profile = ownDbProfile,
+                loading = ownDbProfileLoading,
+                onDismiss = { showOwnDbProfile = false },
+                isOwnProfile = true,
+            )
+        }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -727,6 +739,112 @@ fun ProfileScreen(
                             ProfileGearIcon(modifier = Modifier.size(20.dp))
                         }
 
+                    }
+                }
+            }
+
+            // Pill kompak ala Auvalys DI ATAS banner: kiri pratinjau profil
+            // sendiri seperti dilihat orang lain, kanan pintu Dengar Bersama.
+            item(key = "profile_dengar_bersama_pills") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(19.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(19.dp))
+                            .clickable {
+                                showOwnDbProfile = true
+                                ownDbProfileLoading = true
+                                coroutineScope.launch {
+                                    val me = runCatching {
+                                        com.antidop.music.dengarbersama.DengarBersamaClient.loadIdentity(context)
+                                    }.getOrNull()
+                                    if (me != null) {
+                                        runCatching {
+                                            com.antidop.music.dengarbersama.DengarBersamaClient
+                                                .publishProfile(context, database, me)
+                                        }
+                                        ownDbProfile = runCatching {
+                                            com.antidop.music.dengarbersama.DengarBersamaClient
+                                                .fetchProfile(me.userId)
+                                        }.getOrNull() ?: com.antidop.music.dengarbersama.DbProfile(
+                                            userId = me.userId,
+                                            username = me.username,
+                                            displayName = me.displayName,
+                                            bio = me.bio,
+                                            avatarUrl = me.avatarUrl,
+                                            borderId = me.borderId,
+                                            streak = effectiveStreakDays,
+                                            minutes30d = 0,
+                                            playsTotal = 0,
+                                            topSongs = emptyList(),
+                                            joinedAt = "",
+                                        )
+                                    }
+                                    ownDbProfileLoading = false
+                                }
+                            }
+                            .semantics { contentDescription = "Pratinjau profil saya" }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text(
+                            text = "∞",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = displayHandle,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(19.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFFE8262D).copy(alpha = 0.38f), Color.White.copy(alpha = 0.09f))
+                                )
+                            )
+                            .border(1.dp, Color(0xFFFF6B6B).copy(alpha = 0.45f), RoundedCornerShape(19.dp))
+                            .clickable { navController.navigate("listen_together") }
+                            .semantics { contentDescription = "Dengar Bersama" }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.speaker_group),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = com.antidop.music.utils.AppLocaleManager.localized("Listen Together", "Dengar Bersama"),
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -1109,80 +1227,6 @@ fun ProfileScreen(
             // =========================================================================
             // 3. LEVEL PENDENGAR CARD (Hexagonal Winged Headphone Emblem + XP Bar)
             // =========================================================================
-            // Pill ala Auvalys di bawah banner: identitas kiri, pintu Dengar Bersama kanan
-            item(key = "profile_dengar_bersama_pills") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.04f))
-                                )
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(26.dp))
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        Text(
-                            text = "∞",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = displayName.uppercase(),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.sp,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1.15f)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFFE8262D).copy(alpha = 0.38f), Color.White.copy(alpha = 0.09f))
-                                )
-                            )
-                            .border(1.dp, Color(0xFFFF6B6B).copy(alpha = 0.45f), RoundedCornerShape(26.dp))
-                            .clickable { navController.navigate("listen_together") }
-                            .semantics { contentDescription = "Dengar Bersama" }
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.speaker_group),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
-                        )
-                        Spacer(modifier = Modifier.width(9.dp))
-                        Text(
-                            text = com.antidop.music.utils.AppLocaleManager.localized("Listen Together", "Dengar Bersama"),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
             item(key = "profile_kamu_section") {
                 ProfileKamuSection(
                     navController = navController,
