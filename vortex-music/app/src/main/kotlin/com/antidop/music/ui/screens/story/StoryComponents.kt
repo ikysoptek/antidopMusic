@@ -394,23 +394,6 @@ fun AppModeSwitcherDialog(
                     },
                 )
 
-                val drakorContext = androidx.compose.ui.platform.LocalContext.current
-                ModeChoiceCard(
-                    title = "DrakorID",
-                    subtitle = "Drama Korea & China sub Indo",
-                    icon = Icons.Rounded.Favorite,
-                    selected = false,
-                    accent = Color(0xFFFF5A5F),
-                    onClick = {
-                        drakorContext.startActivity(
-                            android.content.Intent()
-                                .setClassName(drakorContext, "com.antidop.music.DrakorActivity")
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        )
-                        onDismiss()
-                    },
-                )
-
                 val hatsuContext = androidx.compose.ui.platform.LocalContext.current
                 ModeChoiceCard(
                     title = "Hatsu",

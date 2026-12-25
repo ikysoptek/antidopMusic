@@ -142,6 +142,8 @@ data class ResolvedPreset(
     val coverUrl: String,
     val pageUrl: String,
     val message: String,
+    /** Project lain dari preset yang sama (id to judul), bila server memberi >1. */
+    val alternatives: List<Pair<String, String>> = emptyList(),
 ) {
     val appLabel: String
         get() = when (app.lowercase().replace(" ", "").replace("-", "").replace("_", "")) {
@@ -850,24 +852,40 @@ object TemplateViralScraper {
      * dikembalikan sebagai [ResolvedPreset.ok] = false dengan pesan
      * spesifik penyebabnya.
      */
-    suspend fun resolveLink(url: String): ResolvedPreset {
+    suspend fun resolveLink(
+        url: String,
+        onStatus: (String) -> Unit = {},
+    ): ResolvedPreset {
+        // Link preset CapCut/Alight Motion langsung: impor ke katalog
+        // server supaya bisa diisi foto & export di dalam aplikasi.
+        directPresetLink(url)?.let { presetLink ->
+            val app = if (presetLink.contains("capcut", ignoreCase = true)) {
+                "capcut"
+            } else {
+                "alightmotion"
+            }
+            val base = ResolvedPreset(
+                ok = true, title = "", app = app, presetUrl = presetLink,
+                templateId = null, coverUrl = "", pageUrl = "", message = "",
+            )
+            return importPreset(base, null, onStatus)
+        }
         val normalized = normalizeSocialLink(url)
             ?: return ResolvedPreset(
                 false, "", "", "", null, "", "",
                 "Link tidak dikenali — tempel link TikTok atau YouTube yang utuh " +
-                    "(boleh beserta teks share-nya).",
+                    "(boleh beserta teks share-nya), atau link preset CapCut/Alight Motion.",
             )
         val link = resolveShortLink(normalized)
         var lastFailure: ResolvedPreset? = null
         // Satu retry wajar untuk 429/5xx (pesan server sibuk/bermasalah).
         for (attempt in 0 until 2) {
             if (attempt > 0) delay(1_500L)
-            val result = runCatching {
+            val parsed = runCatching {
                 val body = JSONObject()
                     .put("url", link)
                     .put("key", UUID.randomUUID().toString().replace("-", ""))
-                val o = api("/api/resolve-link", body)
-                parseResolvedPreset(o)
+                parseResolvedPreset(api("/api/resolve-link", body))
             }.getOrElse { e ->
                 if (e is CancellationException) throw e
                 val raw = e.message.orEmpty()
@@ -884,9 +902,20 @@ object TemplateViralScraper {
                         "Layanan lacak preset sedang tidak bisa dihubungi. Coba lagi sebentar lagi.",
                     )
                 }
-                ResolvedPreset(false, "", "", "", null, "", "", specific)
+                ResolvedPreset(false, "", "", "", null, "", "", specific) to null
             }
-            if (result.ok) return result
+            val result = parsed.first
+            if (result.ok) {
+                // Sudah ada template katalog (jalur AM yang terbukti jalan):
+                // langsung isi foto & export. Belum ada (kasus CapCut yang
+                // cuma memberi link capcut.com): impor presetnya ke katalog
+                // server seperti alur web-nya, jangan lempar ke browser.
+                return if (result.templateId != null || result.presetUrl.isBlank()) {
+                    result
+                } else {
+                    importPreset(result, parsed.second, onStatus)
+                }
+            }
             lastFailure = result
             val retryable = result.message.contains("Terlalu banyak") ||
                 result.message.contains("sedang bermasalah")
@@ -898,8 +927,144 @@ object TemplateViralScraper {
         )
     }
 
+    /** Link preset CapCut/Alight Motion yang ditempel langsung, bila ada. */
+    private fun directPresetLink(input: String): String? {
+        val found = Regex(
+            "(?i)(https?://[^\\s<>\"'()\\[\\]]+|" +
+                "(?:www\\.)?(?:capcut\\.com|alightmotion\\.com|alight\\.link)/[^\\s<>\"'()\\[\\]]+)"
+        ).find(input)?.value ?: return null
+        var link = found.trim().trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
+        if (!link.startsWith("http://", ignoreCase = true) &&
+            !link.startsWith("https://", ignoreCase = true)
+        ) {
+            link = "https://$link"
+        }
+        val host = runCatching { java.net.URI(link).host?.lowercase().orEmpty() }
+            .getOrDefault("")
+        val known = host == "capcut.com" || host.endsWith(".capcut.com") ||
+            host == "alightmotion.com" || host.endsWith(".alightmotion.com") ||
+            host == "alight.link" || host.endsWith(".alight.link")
+        return if (known) link else null
+    }
+
+    /**
+     * Impor preset eksternal ke katalog server (POST /api/imports, alur
+     * yang sama dengan web-nya): status "exists" = template sudah ada,
+     * selain itu masuk antrean pembuatan dan di-poll GET /api/imports/<id>
+     * tiap 2,5 detik (maks ~2 menit) sampai "done"/"exists" memberi id
+     * template katalog yang bisa diisi foto & export di aplikasi.
+     * Gagal/antrean kelamaan = pesan spesifik, presetUrl tetap disimpan
+     * untuk tombol eksternal sekunder di UI.
+     */
+    private suspend fun importPreset(
+        base: ResolvedPreset,
+        sourcePost: JSONObject?,
+        onStatus: (String) -> Unit,
+    ): ResolvedPreset {
+        onStatus("Preset ketemu — menyiapkan template di aplikasi…")
+        val first = runCatching {
+            val body = JSONObject().put("url", base.presetUrl)
+            if (sourcePost != null) body.put("source_post", sourcePost)
+            api("/api/imports", body)
+        }.getOrElse { e ->
+            if (e is CancellationException) throw e
+            return base.copy(
+                message = humanize(
+                    e.message,
+                    "Preset ketemu, tapi server belum bisa mengimpornya jadi " +
+                        "template di aplikasi. Coba lacak lagi sebentar lagi.",
+                ),
+            )
+        }
+        parseImportResult(base, first)?.let { return it }
+        val importId = first.str("id").ifBlank { first.str("import_id") }
+        if (importId.isBlank()) {
+            return base.copy(
+                message = "Preset ketemu, tapi server tidak memberi antrean impor " +
+                    "untuk template ini. Coba lacak lagi sebentar lagi.",
+            )
+        }
+        // Antrean pembuatan template di server.
+        repeat(48) { tick ->
+            val position = first.optInt("position", 0)
+            onStatus(
+                if (tick == 0 && position > 0) {
+                    "Template sedang dibuat di server — antrean ke-$position…"
+                } else {
+                    "Template sedang dibuat di server…"
+                }
+            )
+            delay(2_500L)
+            val status = runCatching { api("/api/imports/${enc(importId)}") }
+                .getOrElse { e ->
+                    if (e is CancellationException) throw e
+                    null
+                } ?: return@repeat
+            parseImportResult(base, status)?.let { return it }
+            if (status.str("status").equals("error", ignoreCase = true)) {
+                return base.copy(
+                    message = humanize(
+                        status.str("error"),
+                        "Server gagal membuat template dari preset ini. " +
+                            "Preset asalnya tetap bisa dibuka lewat tombol di bawah.",
+                    ),
+                )
+            }
+        }
+        return base.copy(
+            message = "Preset ketemu, tapi template-nya masih dibuat di server " +
+                "(antrean impor). Tunggu sebentar lalu lacak lagi — hasilnya " +
+                "akan langsung bisa diisi foto & export di sini.",
+        )
+    }
+
+    /**
+     * Tafsirkan respons impor: null = masih antre/proses (poll lanjut),
+     * selain itu [ResolvedPreset] final bertemplateId katalog.
+     */
+    private fun parseImportResult(base: ResolvedPreset, o: JSONObject): ResolvedPreset? {
+        val status = o.str("status").lowercase()
+        val templates = mutableListOf<Pair<String, String>>()
+        o.optJSONArray("templates")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                when (val v = arr.opt(i)) {
+                    is JSONObject -> {
+                        val tid = v.str("id").filter { it.isDigit() }
+                        if (tid.isNotEmpty()) {
+                            templates += tid to v.str("title").ifBlank { base.title }
+                        }
+                    }
+                    is Number -> templates += v.toLong().toString() to base.title
+                    is String -> v.filter { it.isDigit() }
+                        .takeIf { it.isNotEmpty() }?.let { templates += it to base.title }
+                    else -> Unit
+                }
+            }
+        }
+        val mainId = o.str("template").filter { it.isDigit() }
+            .ifEmpty { templates.firstOrNull()?.first.orEmpty() }
+        if ((status != "exists" && status != "done") || mainId.isEmpty()) return null
+        val title = o.str("title").ifBlank { base.title }
+        val app = o.str("app").ifBlank { base.app }
+        val notes = mutableListOf<String>()
+        if (base.message.isNotBlank()) notes += base.message
+        if (templates.size > 1) {
+            notes += "Ditemukan ${templates.size} project, pilih yang mau diedit."
+        }
+        return base.copy(
+            ok = true,
+            title = title,
+            app = app,
+            templateId = mainId,
+            coverUrl = base.coverUrl.ifEmpty { "$BASE/api/t/$mainId/cover" },
+            pageUrl = "$BASE/t/$mainId",
+            message = notes.joinToString(" • "),
+            alternatives = templates.filter { it.first != mainId },
+        )
+    }
+
     /** Tafsirkan respons resolve-link bentuk web ({presets, post}) + bentuk lama. */
-    private fun parseResolvedPreset(o: JSONObject): ResolvedPreset {
+    private fun parseResolvedPreset(o: JSONObject): Pair<ResolvedPreset, JSONObject?> {
         val post = o.optJSONObject("post")
         val presets = o.optJSONArray("presets")
         if (presets != null) {
@@ -916,7 +1081,7 @@ object TemplateViralScraper {
                             "terindeks atau tidak memakai preset CapCut/Alight Motion.",
                     )
                 }
-                return ResolvedPreset(false, "", "", "", null, "", "", message)
+                return ResolvedPreset(false, "", "", "", null, "", "", message) to null
             }
             val preset = usable.first()
             val existing = preset.optJSONObject("existing_template")
@@ -941,6 +1106,14 @@ object TemplateViralScraper {
             val notes = mutableListOf<String>()
             if (usable.size > 1) notes += "Ditemukan ${usable.size} preset, menampilkan yang pertama."
             if (author.isNotBlank()) notes += "dari @$author"
+            val sourcePost = post?.let { p ->
+                JSONObject()
+                    .put("url", p.str("url"))
+                    .put("platform", p.str("platform"))
+                    .put("author", p.str("author"))
+                    .put("title", p.str("title"))
+                    .put("found_in", preset.str("found_in"))
+            }
             return ResolvedPreset(
                 ok = presetLink.isNotEmpty() || id != null,
                 title = title,
@@ -951,7 +1124,7 @@ object TemplateViralScraper {
                     .ifEmpty { id?.let { "$BASE/api/t/$it/cover" } ?: "" },
                 pageUrl = id?.let { "$BASE/t/$it" } ?: "",
                 message = notes.joinToString(" • "),
-            )
+            ) to sourcePost
         }
         // Bentuk lama (tanpa presets[]): field preset_url/id langsung.
         val presetUrl = o.pick(
@@ -974,7 +1147,7 @@ object TemplateViralScraper {
                 if (ok) "" else "Preset tidak ditemukan untuk link itu. Video ini mungkin " +
                     "belum terindeks atau tidak memakai preset CapCut/Alight Motion.",
             ),
-        )
+        ) to null
     }
 
     /**

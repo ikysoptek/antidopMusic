@@ -233,8 +233,18 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String,
     val clipboard = LocalClipboardManager.current
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var busyStatus by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<ResolvedPreset?>(null) }
     val scope = rememberCoroutineScope()
+    fun runResolve() {
+        if (busy || link.isBlank()) return
+        busy = true; result = null; busyStatus = "Menghubungi server preset…"
+        scope.launch {
+            TemplateViralScraper.init(context)
+            result = TemplateViralScraper.resolveLink(link) { busyStatus = it }
+            busy = false
+        }
+    }
 
     Column(
         Modifier.fillMaxWidth()
@@ -301,20 +311,13 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String,
             label = if (busy) "Melacak…" else "Lacak preset",
             enabled = !busy && link.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            busy = true; result = null
-            scope.launch {
-                TemplateViralScraper.init(context)
-                result = TemplateViralScraper.resolveLink(link)
-                busy = false
-            }
-        }
+        ) { runResolve() }
         if (busy) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = Tpl.Red, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
-                TplLabel("Menghubungi server preset…")
+                TplLabel(busyStatus.ifBlank { "Menghubungi server preset…" })
             }
         }
         result?.let { r ->
@@ -343,15 +346,35 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String,
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val tid = r.templateId ?: templateIdFromUrl(r.pageUrl)
-                    if (tid != null) {
+                val tid = r.templateId ?: templateIdFromUrl(r.pageUrl)
+                if (tid != null) {
+                    // Template katalog ketemu (termasuk hasil impor preset
+                    // CapCut): render langsung di editor dalam aplikasi.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TplButton("Isi foto & export", modifier = Modifier.weight(1f)) { onOpenEditor(tid, r.title) }
                         TplButton("Lihat detail", filled = false, modifier = Modifier.weight(1f)) { onOpenDetail(tid) }
-                    } else if (r.presetUrl.isNotEmpty()) {
-                        // Preset CapCut/Alight Motion memang dibuka di aplikasi asalnya.
+                    }
+                    r.alternatives.forEach { (altId, altTitle) ->
+                        Spacer(Modifier.height(8.dp))
                         TplButton(
-                            if (r.appLabel == "Preset") "Buka preset" else "Buka di ${r.appLabel}",
+                            "Isi foto & export: ${altTitle.ifBlank { "project lain" }}",
+                            filled = false,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { onOpenEditor(altId, altTitle) }
+                    }
+                } else if (r.presetUrl.isNotEmpty()) {
+                    // Preset ketemu tapi template katalognya belum jadi
+                    // (antrean impor/gagal impor): pesan spesifiknya sudah
+                    // di kartu hasil; eksternal hanya pilihan sekunder.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TplButton("Lacak lagi", modifier = Modifier.weight(1f)) { runResolve() }
+                        TplButton(
+                            if (r.appLabel == "Preset") {
+                                "Buka preset (web)"
+                            } else {
+                                "Buka di ${r.appLabel} (web)"
+                            },
+                            filled = false,
                             modifier = Modifier.weight(1f),
                         ) { openExternal(context, r.presetUrl) }
                     }

@@ -45,8 +45,8 @@ object GlassSubjectCutout {
     sealed interface Result {
         /**
          * [bitmap] = subjek cutout tajam. [background] = foto yang sama
-         * dengan subjek DIHAPUS dari mask segmentasi (area subjek diisi
-         * blur sangat kuat dari sekitarnya), supaya karakter yang sama
+         * dengan subjek DIHAPUS dari mask segmentasi (area subjek di-inpaint
+         * dari pemandangan sekitarnya), supaya karakter yang sama
          * tidak tampil dobel di latar belakang pemutar. Null hanya bila
          * pembuatan background gagal total; pemanggil memakai fallback
          * blur kuat + gelap.
@@ -152,6 +152,11 @@ object GlassSubjectCutout {
     fun clearCache(context: Context, sourceKey: String) {
         runCatching { cacheFile(context, sourceKey).delete() }
         runCatching { bgCacheFile(context, sourceKey).delete() }
+        // Cache background versi lama (fill blur, masih blob siluet).
+        runCatching {
+            File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-bg.jpg")
+                .delete()
+        }
     }
 
     private fun cacheHash(sourceKey: String): String =
@@ -162,17 +167,19 @@ object GlassSubjectCutout {
     private fun cacheFile(context: Context, sourceKey: String): File =
         File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}.png")
 
+    // -bg2 = inpaint push-pull dari sekitar mask. Nama lama (-bg) sengaja
+    // tidak dipakai lagi supaya hasil blob siluet versi fill-blur tidak
+    // pernah terambil dari cache untuk foto yang sama.
     private fun bgCacheFile(context: Context, sourceKey: String): File =
-        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-bg.jpg")
+        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-bg2.jpg")
 
     /**
-     * Foto tanpa subjek: mask alpha cutout di-dilate (melebar melewati
-     * tepi subjek supaya sisa siluet/rambut tidak tertinggal), tepinya
-     * di-feather, lalu area mask diisi versi blur sangat kuat dari foto
-     * yang sama (downscale ekstrem lalu upscale) sehingga warnanya
-     * menyambung latar sekitar tapi bentuk karakternya hilang total.
-     * Area di luar mask tetap foto asli; pemanggil memberi blur tipis
-     * pra-render seperti latar Kaca biasa. Sekali per foto, ter-cache.
+     * Foto tanpa subjek, inpaint sungguhan dari area SEKITAR mask
+     * (push-pull multi-skala): piksel subjek dikeluarkan total dari
+     * semua level piramida, jadi warna/bentuk siluetnya tidak ikut
+     * menyebar jadi blob blur seperti fill-blur versi lama. Area mask
+     * diisi difusi warna pemandangan di sekelilingnya (langit, laut,
+     * kota), area luar mask tetap foto asli. Sekali per foto, ter-cache.
      */
     private fun subjectRemovedBackground(input: Bitmap, rawMask: Bitmap): Bitmap {
         val src = downscale(input, maxSide = 720)
@@ -183,24 +190,19 @@ object GlassSubjectCutout {
         val maskPixels = IntArray(w * h)
         maskScaled.getPixels(maskPixels, 0, w, 0, 0, w, h)
         var alpha = IntArray(maskPixels.size) { maskPixels[it] ushr 24 }
-        val dilateRadius = (minOf(w, h) / 64).coerceIn(7, 16)
+        // Dilate cukup lebar menutup halo rambut/tepi subjek, lalu
+        // feather untuk komposit akhir.
+        val dilateRadius = (minOf(w, h) / 48).coerceIn(8, 20)
         alpha = dilateAlphaPass(alpha, w, h, dilateRadius, horizontal = true)
         alpha = dilateAlphaPass(alpha, w, h, dilateRadius, horizontal = false)
-        alpha = blurAlphaPass(alpha, w, h, horizontal = true, radius = 8)
-        alpha = blurAlphaPass(alpha, w, h, horizontal = false, radius = 8)
-
-        // Isian: blur ekstrem dua tahap supaya tidak ada bentuk tersisa.
-        val tinyW = maxOf(8, w / 14)
-        val tinyH = maxOf(8, h / 14)
-        val tiny = Bitmap.createScaledBitmap(src, tinyW, tinyH, true)
-        val fillBitmap = Bitmap.createScaledBitmap(tiny, w, h, true)
-        var fill = IntArray(w * h)
-        fillBitmap.getPixels(fill, 0, w, 0, 0, w, h)
-        fill = colorBlurPass(fill, w, h, radius = 7, horizontal = true)
-        fill = colorBlurPass(fill, w, h, radius = 7, horizontal = false)
+        val unknown = BooleanArray(alpha.size) { alpha[it] > 32 }
+        alpha = blurAlphaPass(alpha, w, h, horizontal = true, radius = 6)
+        alpha = blurAlphaPass(alpha, w, h, horizontal = false, radius = 6)
 
         val pixels = IntArray(w * h)
         src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val fill = pushPullInpaint(pixels, unknown, w, h)
+
         for (i in pixels.indices) {
             val t = (alpha[i] / 255f).coerceIn(0f, 1f)
             if (t <= 0.001f) continue
@@ -238,6 +240,146 @@ object GlassSubjectCutout {
         }
         android.graphics.Canvas(out).drawBitmap(composed, 0f, 0f, paint)
         return out
+    }
+
+    /** Satu level piramida inpaint: warna rata-rata piksel dikenal + bobotnya. */
+    private class InpaintLevel(
+        val w: Int,
+        val h: Int,
+        val r: FloatArray,
+        val g: FloatArray,
+        val b: FloatArray,
+        val weight: FloatArray,
+    )
+
+    /**
+     * Inpaint push-pull: bangun piramida turun yang hanya merata-rata
+     * piksel DI LUAR mask (push), lalu tarik warna level kasar ke level
+     * halus untuk mengisi area tak dikenal (pull). Warna subjek tidak
+     * pernah masuk hitungan, jadi tidak ada siluet/blob tersisa; isian
+     * mengikuti gradasi pemandangan di sekitar subjek.
+     */
+    private fun pushPullInpaint(pixels: IntArray, unknown: BooleanArray, w: Int, h: Int): IntArray {
+        val base = InpaintLevel(
+            w, h,
+            FloatArray(w * h), FloatArray(w * h), FloatArray(w * h), FloatArray(w * h),
+        )
+        for (i in pixels.indices) {
+            if (unknown[i]) continue
+            base.r[i] = android.graphics.Color.red(pixels[i]).toFloat()
+            base.g[i] = android.graphics.Color.green(pixels[i]).toFloat()
+            base.b[i] = android.graphics.Color.blue(pixels[i]).toFloat()
+            base.weight[i] = 1f
+        }
+        val levels = mutableListOf(base)
+        while (true) {
+            val prev = levels.last()
+            if (prev.w <= 4 && prev.h <= 4) break
+            val nw = maxOf(1, (prev.w + 1) / 2)
+            val nh = maxOf(1, (prev.h + 1) / 2)
+            val next = InpaintLevel(
+                nw, nh,
+                FloatArray(nw * nh), FloatArray(nw * nh),
+                FloatArray(nw * nh), FloatArray(nw * nh),
+            )
+            for (y in 0 until nh) {
+                for (x in 0 until nw) {
+                    var sr = 0f
+                    var sg = 0f
+                    var sb = 0f
+                    var sw = 0f
+                    var cells = 0
+                    for (dy in 0..1) {
+                        for (dx in 0..1) {
+                            val px = x * 2 + dx
+                            val py = y * 2 + dy
+                            if (px >= prev.w || py >= prev.h) continue
+                            cells++
+                            val j = py * prev.w + px
+                            val weight = prev.weight[j]
+                            if (weight <= 0f) continue
+                            sr += prev.r[j] * weight
+                            sg += prev.g[j] * weight
+                            sb += prev.b[j] * weight
+                            sw += weight
+                        }
+                    }
+                    val i = y * nw + x
+                    if (sw > 0f) {
+                        next.r[i] = sr / sw
+                        next.g[i] = sg / sw
+                        next.b[i] = sb / sw
+                        next.weight[i] = sw / cells.coerceAtLeast(1)
+                    }
+                }
+            }
+            levels += next
+            if (levels.size > 12) break
+        }
+        // Pull: mulai level terkasar (warnanya difusi seluruh sekitar),
+        // naikkan bilinear ke tiap level, timpa hanya bagian tak dikenal.
+        var upR = levels.last().r.copyOf()
+        var upG = levels.last().g.copyOf()
+        var upB = levels.last().b.copyOf()
+        var upW = levels.last().w
+        var upH = levels.last().h
+        // Level terkasar bisa masih punya sel kosong (mask raksasa):
+        // isi dari rata-rata sel dikenal level itu.
+        run {
+            var sr = 0f
+            var sg = 0f
+            var sb = 0f
+            var n = 0
+            for (i in upR.indices) {
+                if (levels.last().weight[i] > 0f) {
+                    sr += upR[i]; sg += upG[i]; sb += upB[i]; n++
+                }
+            }
+            if (n > 0) {
+                for (i in upR.indices) {
+                    if (levels.last().weight[i] <= 0f) {
+                        upR[i] = sr / n; upG[i] = sg / n; upB[i] = sb / n
+                    }
+                }
+            }
+        }
+        for (levelIndex in levels.size - 2 downTo 0) {
+            val level = levels[levelIndex]
+            val outR = FloatArray(level.w * level.h)
+            val outG = FloatArray(level.w * level.h)
+            val outB = FloatArray(level.w * level.h)
+            for (y in 0 until level.h) {
+                val fy = if (level.h > 1) y.toFloat() * (upH - 1) / (level.h - 1) else 0f
+                val y0 = fy.toInt().coerceIn(0, upH - 1)
+                val y1 = minOf(y0 + 1, upH - 1)
+                val ty = (fy - y0).coerceIn(0f, 1f)
+                for (x in 0 until level.w) {
+                    val fx = if (level.w > 1) x.toFloat() * (upW - 1) / (level.w - 1) else 0f
+                    val x0 = fx.toInt().coerceIn(0, upW - 1)
+                    val x1 = minOf(x0 + 1, upW - 1)
+                    val tx = (fx - x0).coerceIn(0f, 1f)
+                    fun bilinear(src: FloatArray): Float {
+                        val top = src[y0 * upW + x0] * (1f - tx) + src[y0 * upW + x1] * tx
+                        val bottom = src[y1 * upW + x0] * (1f - tx) + src[y1 * upW + x1] * tx
+                        return top * (1f - ty) + bottom * ty
+                    }
+                    val i = y * level.w + x
+                    val known = level.weight[i].coerceIn(0f, 1f)
+                    outR[i] = level.r[i] * known + bilinear(upR) * (1f - known)
+                    outG[i] = level.g[i] * known + bilinear(upG) * (1f - known)
+                    outB[i] = level.b[i] * known + bilinear(upB) * (1f - known)
+                }
+            }
+            upR = outR; upG = outG; upB = outB
+            upW = level.w; upH = level.h
+        }
+        return IntArray(w * h) { i ->
+            android.graphics.Color.rgb(
+                upR[i].roundToInt().coerceIn(0, 255),
+                upG[i].roundToInt().coerceIn(0, 255),
+                upB[i].roundToInt().coerceIn(0, 255),
+            )
+        }
     }
 
     /**
@@ -440,7 +582,7 @@ object GlassSubjectCutout {
         alpha = blurAlphaPass(alpha, w, h, horizontal = true)
         alpha = blurAlphaPass(alpha, w, h, horizontal = false)
         for (i in pixels.indices) {
-            val a = ((alpha[i] - 18) * 255 / 210).coerceIn(0, 255)
+            val a = ((alpha[i] - 34) * 255 / 188).coerceIn(0, 255)
             pixels[i] = (pixels[i] and 0x00FFFFFF) or (a shl 24)
         }
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)

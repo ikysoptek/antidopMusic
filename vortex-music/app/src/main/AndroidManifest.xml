@@ -786,7 +786,6 @@
         <activity android:name=".AnimeActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".PiuPiuActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".MeloloActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
-        <activity android:name=".DrakorActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".HatsuActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".WeatherMapActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
     </application>
