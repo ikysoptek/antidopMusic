@@ -367,6 +367,7 @@ dependencies {
     implementation(libs.material3)
     implementation("androidx.compose.material:material-icons-extended:1.6.8")
     implementation(libs.palette)
+    implementation(libs.webkit)
     // Poster Musik Favorit: hapus background foto orang (model dibundel, offline)
     implementation(libs.mlkit.selfie.segmentation)
     // Efek kedalaman Kartu Kaca: pisah subjek dari latar foto (model via Play services)

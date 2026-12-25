@@ -152,10 +152,13 @@ object GlassSubjectCutout {
     fun clearCache(context: Context, sourceKey: String) {
         runCatching { cacheFile(context, sourceKey).delete() }
         runCatching { bgCacheFile(context, sourceKey).delete() }
-        // Cache background versi lama (fill blur, masih blob siluet).
-        runCatching {
-            File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-bg.jpg")
-                .delete()
+        // Cache background versi lama (fill blur blob + difusi push-pull
+        // yang meninggalkan band vertikal pucat di belakang karakter).
+        for (suffix in listOf("-bg.jpg", "-bg2.jpg")) {
+            runCatching {
+                File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}$suffix")
+                    .delete()
+            }
         }
     }
 
@@ -167,19 +170,26 @@ object GlassSubjectCutout {
     private fun cacheFile(context: Context, sourceKey: String): File =
         File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}.png")
 
-    // -bg2 = inpaint push-pull dari sekitar mask. Nama lama (-bg) sengaja
-    // tidak dipakai lagi supaya hasil blob siluet versi fill-blur tidak
-    // pernah terambil dari cache untuk foto yang sama.
+    // -bg3 = inpaint cermin per baris + blur lembut merata. Nama lama
+    // (-bg blob fill-blur, -bg2 band vertikal difusi) sengaja tidak
+    // dipakai lagi supaya hasil jelek versi lama tidak pernah terambil
+    // dari cache untuk foto yang sama.
     private fun bgCacheFile(context: Context, sourceKey: String): File =
-        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-bg2.jpg")
+        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-bg3.jpg")
 
     /**
-     * Foto tanpa subjek, inpaint sungguhan dari area SEKITAR mask
-     * (push-pull multi-skala): piksel subjek dikeluarkan total dari
-     * semua level piramida, jadi warna/bentuk siluetnya tidak ikut
-     * menyebar jadi blob blur seperti fill-blur versi lama. Area mask
-     * diisi difusi warna pemandangan di sekelilingnya (langit, laut,
-     * kota), area luar mask tetap foto asli. Sekali per foto, ter-cache.
+     * Foto tanpa subjek. Area mask diisi PER BARIS dari pemandangan di
+     * kiri-kanan baris yang sama (cermin tekstur + interpolasi warna
+     * tepi), jadi strata horizontal foto (langit tetap langit, laut
+     * tetap laut, sunset tetap oranye di barisnya) tidak tercampur
+     * vertikal. Difusi multi-skala versi sebelumnya mencampur warna
+     * atas-bawah sepanjang mask karakter yang memanjang vertikal dan
+     * meninggalkan BAND PUCAT vertikal di belakang karakter (vonis HP
+     * build #94) — jalur itu dibuang. Sesudah komposit, SELURUH latar
+     * di-blur lembut merata seperti referensi (pemandangan soft,
+     * karakter cutout di layer depan tetap tajam), jadi tidak ada
+     * perbedaan tekstur tajam-vs-blur antar area. Sekali per foto,
+     * ter-cache.
      */
     private fun subjectRemovedBackground(input: Bitmap, rawMask: Bitmap): Bitmap {
         val src = downscale(input, maxSide = 720)
@@ -201,7 +211,7 @@ object GlassSubjectCutout {
 
         val pixels = IntArray(w * h)
         src.getPixels(pixels, 0, w, 0, 0, w, h)
-        val fill = pushPullInpaint(pixels, unknown, w, h)
+        val fill = mirrorRowInpaint(pixels, unknown, w, h)
 
         for (i in pixels.indices) {
             val t = (alpha[i] / 255f).coerceIn(0f, 1f)
@@ -218,7 +228,20 @@ object GlassSubjectCutout {
                 android.graphics.Color.blue(over) * k).roundToInt()
             pixels[i] = android.graphics.Color.rgb(r, g, b)
         }
-        val composed = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        val composedRaw = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        // Blur lembut MERATA di seluruh latar (turun ke ~320px lalu naik
+        // lagi + box blur kecil): pemandangan soft seragam ala referensi,
+        // jahitan inpaint ikut melebur, tidak ada strip/band. Karakter
+        // cutout layer depan tidak kena blur ini sama sekali.
+        val composed = run {
+            val tiny = downscale(composedRaw, maxSide = 320)
+            val up = Bitmap.createScaledBitmap(tiny, w, h, true)
+            var px = IntArray(w * h)
+            up.getPixels(px, 0, w, 0, 0, w, h)
+            px = colorBlurPass(px, w, h, radius = 3, horizontal = true)
+            px = colorBlurPass(px, w, h, radius = 3, horizontal = false)
+            Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        }
         // Vivid tipis + gelap sangat tipis, menyamai latar pra-blur Kaca.
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val matrix = android.graphics.ColorMatrix().apply {
@@ -242,144 +265,101 @@ object GlassSubjectCutout {
         return out
     }
 
-    /** Satu level piramida inpaint: warna rata-rata piksel dikenal + bobotnya. */
-    private class InpaintLevel(
-        val w: Int,
-        val h: Int,
-        val r: FloatArray,
-        val g: FloatArray,
-        val b: FloatArray,
-        val weight: FloatArray,
-    )
-
     /**
-     * Inpaint push-pull: bangun piramida turun yang hanya merata-rata
-     * piksel DI LUAR mask (push), lalu tarik warna level kasar ke level
-     * halus untuk mengisi area tak dikenal (pull). Warna subjek tidak
-     * pernah masuk hitungan, jadi tidak ada siluet/blob tersisa; isian
-     * mengikuti gradasi pemandangan di sekitar subjek.
+     * Inpaint cermin per baris: tiap rentang mask di satu baris diisi
+     * campuran (a) tekstur pemandangan yang dicerminkan dari kiri dan
+     * kanan rentang pada baris yang sama dan (b) interpolasi halus
+     * warna tepi kiri->kanan. Karena hanya mengambil dari baris yang
+     * sama, warna tidak pernah tercampur vertikal (langit tidak
+     * menetes ke laut) dan tidak terbentuk band/siluet. Rentang yang
+     * menutup seluruh baris diisi dari baris dikenal terdekat.
      */
-    private fun pushPullInpaint(pixels: IntArray, unknown: BooleanArray, w: Int, h: Int): IntArray {
-        val base = InpaintLevel(
-            w, h,
-            FloatArray(w * h), FloatArray(w * h), FloatArray(w * h), FloatArray(w * h),
-        )
-        for (i in pixels.indices) {
-            if (unknown[i]) continue
-            base.r[i] = android.graphics.Color.red(pixels[i]).toFloat()
-            base.g[i] = android.graphics.Color.green(pixels[i]).toFloat()
-            base.b[i] = android.graphics.Color.blue(pixels[i]).toFloat()
-            base.weight[i] = 1f
+    private fun mirrorRowInpaint(pixels: IntArray, unknown: BooleanArray, w: Int, h: Int): IntArray {
+        val fill = pixels.copyOf()
+        fun reflect(x: Int): Int {
+            if (w <= 1) return 0
+            var v = x
+            while (v < 0 || v >= w) {
+                v = if (v < 0) -v else 2 * (w - 1) - v
+            }
+            return v
         }
-        val levels = mutableListOf(base)
-        while (true) {
-            val prev = levels.last()
-            if (prev.w <= 4 && prev.h <= 4) break
-            val nw = maxOf(1, (prev.w + 1) / 2)
-            val nh = maxOf(1, (prev.h + 1) / 2)
-            val next = InpaintLevel(
-                nw, nh,
-                FloatArray(nw * nh), FloatArray(nw * nh),
-                FloatArray(nw * nh), FloatArray(nw * nh),
-            )
-            for (y in 0 until nh) {
-                for (x in 0 until nw) {
-                    var sr = 0f
-                    var sg = 0f
-                    var sb = 0f
-                    var sw = 0f
-                    var cells = 0
-                    for (dy in 0..1) {
-                        for (dx in 0..1) {
-                            val px = x * 2 + dx
-                            val py = y * 2 + dy
-                            if (px >= prev.w || py >= prev.h) continue
-                            cells++
-                            val j = py * prev.w + px
-                            val weight = prev.weight[j]
-                            if (weight <= 0f) continue
-                            sr += prev.r[j] * weight
-                            sg += prev.g[j] * weight
-                            sb += prev.b[j] * weight
-                            sw += weight
+        fun edgeAverage(y: Int, fromX: Int, step: Int): IntArray? {
+            var r = 0; var g = 0; var b = 0; var n = 0
+            var x = fromX
+            while (n < 4 && x in 0 until w) {
+                if (!unknown[y * w + x]) {
+                    val px = pixels[y * w + x]
+                    r += android.graphics.Color.red(px)
+                    g += android.graphics.Color.green(px)
+                    b += android.graphics.Color.blue(px)
+                    n++
+                }
+                x += step
+            }
+            return if (n == 0) null else intArrayOf(r / n, g / n, b / n)
+        }
+        for (y in 0 until h) {
+            var x = 0
+            while (x < w) {
+                if (!unknown[y * w + x]) { x++; continue }
+                val a = x
+                while (x < w && unknown[y * w + x]) x++
+                val b = x - 1
+                val leftEdge = if (a > 0) edgeAverage(y, a - 1, -1) else null
+                val rightEdge = if (b < w - 1) edgeAverage(y, b + 1, 1) else null
+                for (fx in a..b) {
+                    val i = y * w + fx
+                    if (leftEdge == null && rightEdge == null) {
+                        // Seluruh baris tertutup mask: ambil kolom yang
+                        // sama dari baris dikenal terdekat (atas dulu).
+                        var srcY = -1
+                        for (d in 1 until h) {
+                            if (y - d >= 0 && !unknown[(y - d) * w + fx]) { srcY = y - d; break }
+                            if (y + d < h && !unknown[(y + d) * w + fx]) { srcY = y + d; break }
                         }
+                        if (srcY >= 0) fill[i] = pixels[srcY * w + fx]
+                        continue
                     }
-                    val i = y * nw + x
-                    if (sw > 0f) {
-                        next.r[i] = sr / sw
-                        next.g[i] = sg / sw
-                        next.b[i] = sb / sw
-                        next.weight[i] = sw / cells.coerceAtLeast(1)
+                    val t = (fx - a + 1).toFloat() / (b - a + 2)
+                    val k = t * t * (3f - 2f * t)
+                    val channels = IntArray(3)
+                    for (c in 0..2) {
+                        val lv = leftEdge?.get(c)
+                        val rv = rightEdge?.get(c)
+                        val interp = when {
+                            lv != null && rv != null -> lv + (rv - lv) * k
+                            else -> (lv ?: rv ?: 0).toFloat()
+                        }
+                        val mirrorL = if (a > 0) {
+                            val px = pixels[y * w + reflect(a - 1 - (fx - a))]
+                            when (c) {
+                                0 -> android.graphics.Color.red(px)
+                                1 -> android.graphics.Color.green(px)
+                                else -> android.graphics.Color.blue(px)
+                            }
+                        } else null
+                        val mirrorR = if (b < w - 1) {
+                            val px = pixels[y * w + reflect(b + 1 + (b - fx))]
+                            when (c) {
+                                0 -> android.graphics.Color.red(px)
+                                1 -> android.graphics.Color.green(px)
+                                else -> android.graphics.Color.blue(px)
+                            }
+                        } else null
+                        val mirror = when {
+                            mirrorL != null && mirrorR != null ->
+                                mirrorL + (mirrorR - mirrorL) * k
+                            else -> (mirrorL ?: mirrorR ?: interp.toInt()).toFloat()
+                        }
+                        channels[c] = (mirror * 0.55f + interp * 0.45f)
+                            .roundToInt().coerceIn(0, 255)
                     }
+                    fill[i] = android.graphics.Color.rgb(channels[0], channels[1], channels[2])
                 }
             }
-            levels += next
-            if (levels.size > 12) break
         }
-        // Pull: mulai level terkasar (warnanya difusi seluruh sekitar),
-        // naikkan bilinear ke tiap level, timpa hanya bagian tak dikenal.
-        var upR = levels.last().r.copyOf()
-        var upG = levels.last().g.copyOf()
-        var upB = levels.last().b.copyOf()
-        var upW = levels.last().w
-        var upH = levels.last().h
-        // Level terkasar bisa masih punya sel kosong (mask raksasa):
-        // isi dari rata-rata sel dikenal level itu.
-        run {
-            var sr = 0f
-            var sg = 0f
-            var sb = 0f
-            var n = 0
-            for (i in upR.indices) {
-                if (levels.last().weight[i] > 0f) {
-                    sr += upR[i]; sg += upG[i]; sb += upB[i]; n++
-                }
-            }
-            if (n > 0) {
-                for (i in upR.indices) {
-                    if (levels.last().weight[i] <= 0f) {
-                        upR[i] = sr / n; upG[i] = sg / n; upB[i] = sb / n
-                    }
-                }
-            }
-        }
-        for (levelIndex in levels.size - 2 downTo 0) {
-            val level = levels[levelIndex]
-            val outR = FloatArray(level.w * level.h)
-            val outG = FloatArray(level.w * level.h)
-            val outB = FloatArray(level.w * level.h)
-            for (y in 0 until level.h) {
-                val fy = if (level.h > 1) y.toFloat() * (upH - 1) / (level.h - 1) else 0f
-                val y0 = fy.toInt().coerceIn(0, upH - 1)
-                val y1 = minOf(y0 + 1, upH - 1)
-                val ty = (fy - y0).coerceIn(0f, 1f)
-                for (x in 0 until level.w) {
-                    val fx = if (level.w > 1) x.toFloat() * (upW - 1) / (level.w - 1) else 0f
-                    val x0 = fx.toInt().coerceIn(0, upW - 1)
-                    val x1 = minOf(x0 + 1, upW - 1)
-                    val tx = (fx - x0).coerceIn(0f, 1f)
-                    fun bilinear(src: FloatArray): Float {
-                        val top = src[y0 * upW + x0] * (1f - tx) + src[y0 * upW + x1] * tx
-                        val bottom = src[y1 * upW + x0] * (1f - tx) + src[y1 * upW + x1] * tx
-                        return top * (1f - ty) + bottom * ty
-                    }
-                    val i = y * level.w + x
-                    val known = level.weight[i].coerceIn(0f, 1f)
-                    outR[i] = level.r[i] * known + bilinear(upR) * (1f - known)
-                    outG[i] = level.g[i] * known + bilinear(upG) * (1f - known)
-                    outB[i] = level.b[i] * known + bilinear(upB) * (1f - known)
-                }
-            }
-            upR = outR; upG = outG; upB = outB
-            upW = level.w; upH = level.h
-        }
-        return IntArray(w * h) { i ->
-            android.graphics.Color.rgb(
-                upR[i].roundToInt().coerceIn(0, 255),
-                upG[i].roundToInt().coerceIn(0, 255),
-                upB[i].roundToInt().coerceIn(0, 255),
-            )
-        }
+        return fill
     }
 
     /**

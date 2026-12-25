@@ -32,7 +32,17 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
+import android.webkit.WebResourceResponse
 import android.webkit.WebViewClient
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellableContinuation
@@ -51,6 +61,209 @@ import org.json.JSONObject
 
 /** Kegagalan jalur WebView; pesannya selalu manusiawi (tanpa kode mentah). */
 class TemplateWebException(message: String) : Exception(message)
+
+/**
+ * Identitas browser untuk semua WebView Template (editor + sesi
+ * tersembunyi), supaya halaman editor memperlakukan aplikasi seperti
+ * Chrome Android biasa, bukan in-app browser.
+ *
+ * Akar blokir preview CapCut (dibedah dari bundle web-nya,
+ * app/player.js bootEngine): engine CapCut butuh SharedArrayBuffer
+ * (thread WASM) dan halaman menolak jalan bila
+ * `crossOriginIsolated == false` dengan pesan "This preview needs
+ * your phone's regular browser... Open in Chrome". Server sudah
+ * mengirim COOP same-origin + COEP require-corp, tetapi Android
+ * WebView tidak mengisolasi renderer per situs sehingga flag itu
+ * tetap false di WebView biasa — UA saja tidak cukup.
+ *
+ * Lapisan fix-nya:
+ * 1. UA Chrome reguler: penanda "; wv" dan "Version/4.0" bawaan
+ *    WebView dibuang (model HP + versi Chrome asli dipertahankan).
+ * 2. Allowlist cross-origin-isolated APIs (androidx.webkit 1.18,
+ *    Profile.setCrossOriginIsolatedAllowlist) khusus origin
+ *    templateviral.web.id, bila WebView HP mendukungnya.
+ * 3. Header Document-Isolation-Policy yang disyaratkan allowlist itu
+ *    tidak dikirim server, jadi dokumen utama diambilkan ulang lewat
+ *    shouldInterceptRequest (termasuk jalur service worker) dengan
+ *    header DIP ditambahkan; header COOP/COEP/CORP server diteruskan.
+ * 4. Shim document-start: hanya bila SharedArrayBuffer benar-benar
+ *    bisa dibuat, flag crossOriginIsolated ditegaskan true (allowlist
+ *    memberi API-nya tapi flag bisa tetap false), dan
+ *    navigator.userAgentData dibersihkan dari brand "Android WebView".
+ *    Bila SAB tetap tidak tersedia (WebView lama), shim tidak
+ *    memalsukan apa pun dan pesan halaman tetap jujur.
+ * Semua langkah runCatching + cek fitur: WebView lama tidak crash,
+ * transport Finder/AM yang sudah jalan tidak diubah perilakunya.
+ */
+object TemplateBrowserIdentity {
+    private const val ORIGIN = "https://templateviral.web.id"
+    private const val HOST = "templateviral.web.id"
+
+    fun chromeUserAgent(defaultUa: String): String = defaultUa
+        .replace("; wv", "")
+        .replace("Version/4.0 ", "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    fun coiAllowlistSupported(): Boolean = runCatching {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST)
+    }.getOrDefault(false)
+
+    /** Terapkan UA Chrome + allowlist COI + shim ke satu WebView. */
+    fun apply(webView: WebView) {
+        runCatching {
+            val ua = chromeUserAgent(webView.settings.userAgentString.orEmpty())
+            if (ua.isNotBlank()) webView.settings.userAgentString = ua
+        }
+        if (coiAllowlistSupported()) {
+            runCatching {
+                ProfileStore.getInstance()
+                    .getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
+                    .setCrossOriginIsolatedAllowlist(setOf(ORIGIN))
+            }
+            installServiceWorkerDipIntercept(webView)
+        }
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                val major = Regex("Chrome/(\\d+)")
+                    .find(webView.settings.userAgentString.orEmpty())
+                    ?.groupValues?.getOrNull(1) ?: "131"
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView, shimJs(major), setOf(ORIGIN),
+                )
+            }
+        }
+    }
+
+    private fun shimJs(chromeMajor: String): String = """
+        (function(){
+          try {
+            if (!window.crossOriginIsolated) {
+              var ok = false;
+              try {
+                ok = typeof SharedArrayBuffer === 'function' &&
+                  new SharedArrayBuffer(16).byteLength === 16;
+              } catch (e) {}
+              if (ok) {
+                try {
+                  Object.defineProperty(window, 'crossOriginIsolated',
+                    { value: true, configurable: true });
+                } catch (e) {}
+              }
+            }
+            if (navigator.userAgentData) {
+              var brands = [
+                { brand: 'Chromium', version: '$chromeMajor' },
+                { brand: 'Google Chrome', version: '$chromeMajor' },
+                { brand: 'Not_A Brand', version: '24' }
+              ];
+              try {
+                Object.defineProperty(navigator, 'userAgentData', {
+                  configurable: true,
+                  get: function() {
+                    return {
+                      brands: brands, mobile: true, platform: 'Android',
+                      getHighEntropyValues: function() {
+                        return Promise.resolve({
+                          brands: brands, mobile: true, platform: 'Android',
+                          platformVersion: '14', model: '',
+                          uaFullVersion: '$chromeMajor.0.0.0'
+                        });
+                      }
+                    };
+                  }
+                });
+              } catch (e) {}
+            }
+          } catch (e) {}
+        })();
+    """.trimIndent()
+
+    @Volatile private var swInterceptInstalled = false
+
+    /**
+     * Service worker situs bisa melayani dokumen dari cache dan
+     * melewati shouldInterceptRequest WebViewClient; pasang intercept
+     * yang sama di ServiceWorkerController (sekali per proses) supaya
+     * header DIP tetap sampai ke dokumen utama.
+     */
+    private fun installServiceWorkerDipIntercept(webView: WebView) {
+        if (swInterceptInstalled) return
+        swInterceptInstalled = true
+        val ua = webView.settings.userAgentString
+        runCatching {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(
+                object : ServiceWorkerClient() {
+                    override fun shouldInterceptRequest(
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? = interceptDocument(request, ua)
+                }
+            )
+        }
+    }
+
+    /**
+     * Ambil ulang dokumen utama template dengan header
+     * Document-Isolation-Policy ditambahkan. Null = biar WebView
+     * memuat seperti biasa (bukan dokumen utama / host lain / gagal
+     * ambil), jadi jalur normal tidak pernah lebih rusak dari semula.
+     */
+    fun interceptDocument(
+        request: WebResourceRequest,
+        userAgent: String?,
+    ): WebResourceResponse? {
+        if (!coiAllowlistSupported()) return null
+        if (!request.isForMainFrame) return null
+        if (!request.method.equals("GET", ignoreCase = true)) return null
+        val url = request.url ?: return null
+        val host = url.host.orEmpty()
+        if (host != HOST && !host.endsWith(".$HOST")) return null
+        return runCatching {
+            val conn = URL(url.toString()).openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 20_000
+            request.requestHeaders?.forEach { (k, v) ->
+                if (!k.equals("Host", true) && !k.equals("Accept-Encoding", true)) {
+                    conn.setRequestProperty(k, v)
+                }
+            }
+            if (!userAgent.isNullOrBlank()) conn.setRequestProperty("User-Agent", userAgent)
+            conn.setRequestProperty("Accept-Encoding", "identity")
+            runCatching { CookieManager.getInstance().getCookie(url.toString()) }
+                .getOrNull()?.takeIf { it.isNotBlank() }
+                ?.let { conn.setRequestProperty("Cookie", it) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                conn.disconnect()
+                return@runCatching null
+            }
+            val bytes = conn.inputStream.use { it.readBytes() }
+            val headers = mutableMapOf<String, String>()
+            conn.headerFields.forEach { (k, v) ->
+                if (k != null && v != null) headers[k] = v.joinToString(", ")
+            }
+            conn.disconnect()
+            // Header yang disyaratkan allowlist COI + tegaskan COOP/COEP
+            // server (sudah dikirim server; diisi bila hilang di jalan).
+            headers["Document-Isolation-Policy"] = "isolate-and-require-corp"
+            headers.putIfAbsent("Cross-Origin-Opener-Policy", "same-origin")
+            headers.putIfAbsent("Cross-Origin-Embedder-Policy", "require-corp")
+            headers.putIfAbsent("Cross-Origin-Resource-Policy", "same-origin")
+            val contentType = headers.entries
+                .firstOrNull { it.key.equals("Content-Type", true) }?.value
+                ?: "text/html; charset=utf-8"
+            val mime = contentType.substringBefore(';').trim().ifBlank { "text/html" }
+            val charset = Regex("charset=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
+                .find(contentType)?.groupValues?.getOrNull(1) ?: "utf-8"
+            WebResourceResponse(
+                mime, charset, code, "OK", headers, ByteArrayInputStream(bytes),
+            )
+        }.getOrNull()
+    }
+}
+
 
 object TemplateWebSession {
     private const val ORIGIN = TemplateViralScraper.BASE
@@ -422,6 +635,9 @@ object TemplateWebSession {
                 setAcceptThirdPartyCookies(wv, true)
             }
         }
+        // Identitas Chrome reguler + allowlist COI, sama dengan editor,
+        // supaya sesi transport dan editor konsisten di mata server.
+        TemplateBrowserIdentity.apply(wv)
         wv.webViewClient = client
         wv.addJavascriptInterface(bridge, BRIDGE)
         userAgent = wv.settings.userAgentString

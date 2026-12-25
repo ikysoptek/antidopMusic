@@ -14,7 +14,10 @@ import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -283,7 +286,12 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         GlassCardMode.cutoutFor == customBg && GlassCardMode.cutout != null
     val subjectBgReady = cutoutActiveForBg &&
         GlassCardMode.subjectBgFor == customBg && GlassCardMode.subjectBg != null
-    LaunchedEffect(source, glassy, cutoutActiveForBg, subjectBgReady) {
+    // Foto custom + efek kedalaman tapi cutout belum siap: latar blur
+    // KUAT merata (karakter di foto latar tidak terbaca dobel) sementara
+    // poster foto tajam langsung tampil di tengah; begitu cutout +
+    // background tanpa subjek siap, keduanya crossfade mulus.
+    val photoDepthPending = glassy && depth && usePhoto && !subjectBgReady
+    LaunchedEffect(source, glassy, cutoutActiveForBg, subjectBgReady, photoDepthPending) {
         if (source == null) {
             bgBitmap = null
             return@LaunchedEffect
@@ -305,9 +313,9 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             // dengan latar Kaca biasa tanpa mengembalikan siluet.
             val removed = GlassCardMode.subjectBg
             if (removed != null) {
-                withContext(Dispatchers.Default) {
-                    softBlurBitmap(removed.asAndroidBitmap(), sharp = true).asImageBitmap()
-                }
+                // Sudah blur lembut merata dari pembuatnya; pakai apa
+                // adanya supaya tidak makin kusam/berband.
+                removed
             } else {
                 withContext(Dispatchers.Default) {
                     softBlurBitmap(bitmap, sharp = false).asImageBitmap()
@@ -317,7 +325,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             withContext(Dispatchers.Default) {
                 // Cutout aktif tapi background subject-removed tidak ada:
                 // blur kuat (jalur Klasik 160px), bukan blur tipis.
-                softBlurBitmap(bitmap, sharp = glassy && !cutoutActiveForBg)
+                softBlurBitmap(bitmap, sharp = glassy && !cutoutActiveForBg && !photoDepthPending)
                     .asImageBitmap()
             }
         }
@@ -539,12 +547,15 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer {
                         tiltTick.longValue
-                        val bgScale = if (glassy) 1.16f else 1.12f
+                        // Konsep referensi: latar DIAM. Yang bergerak
+                        // saat Gerak 3D hanya cover/subjek tengah;
+                        // latar, pill kiri, dan lirik tidak ikut geser
+                        // (parallax latar lama membuat smear makin
+                        // kelihatan). Klasik tetap seperti semula.
+                        val bgScale = if (glassy) 1.04f else 1.12f
                         scaleX = bgScale; scaleY = bgScale
-                        translationX = -tilt.curX * size.width *
-                            (if (glassy) 0.038f else 0.016f) * depthFactor
-                        translationY = -tilt.curY * size.height *
-                            (if (glassy) 0.050f else 0.022f) * depthFactor
+                        translationX = if (glassy) 0f else -tilt.curX * size.width * 0.016f * depthFactor
+                        translationY = if (glassy) 0f else -tilt.curY * size.height * 0.022f * depthFactor
                     }
             )
         } else {
@@ -646,14 +657,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     val shape = RoundedCornerShape(22.dp)
                     Column(
                         Modifier.width(glassPanel)
-                            .graphicsLayer {
-                                tiltTick.longValue
-                                cameraDistance = 14f * density
-                                translationX = tilt.curX * 14.dp.toPx() * depthFactor
-                                translationY = tilt.curY * 9.dp.toPx() * depthFactor
-                                rotationY = tilt.curX * 4f * depthFactor
-                                rotationX = -tilt.curY * 2.6f * depthFactor
-                            }
+                            // Pill kiri DIAM (konsep referensi: hanya
+                            // cover/subjek tengah yang bergerak 3D).
                             .shadow(
                                 20.dp, shape, clip = false,
                                 ambientColor = Color.Black.copy(alpha = 0.42f),
@@ -734,48 +739,121 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                     )
                                 }
                             }
-                            subjectCutout != null -> {
-                                Image(
-                                    bitmap = subjectCutout,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Fit,
-                                    alignment = Alignment.BottomCenter,
-                                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.99f)
-                                        .graphicsLayer {
-                                            tiltTick.longValue
-                                            cameraDistance = 16f * density
-                                            // Terbesar dari semua layer dan
-                                            // searah tilt: selisihnya dengan
-                                            // latar yang bergerak berlawanan
-                                            // yang membuat orang terasa
-                                            // terpisah dari fotonya.
-                                            translationX = tilt.curX * 34.dp.toPx() * depthFactor
-                                            translationY = tilt.curY * 19.dp.toPx() * depthFactor
-                                            rotationY = tilt.curX * 3f * depthFactor
-                                            scaleX = 1.03f
-                                            scaleY = 1.03f
-                                        },
-                                )
-                            }
                             else -> {
-                                CoverImage(
-                                    meta?.thumbnailUrl,
-                                    Modifier.size(glassCover)
-                                        .graphicsLayer {
-                                            tiltTick.longValue
-                                            cameraDistance = 14f * density
-                                            // Layer depan-tengah: amplitudo
-                                            // lebih besar dari pill/lirik,
-                                            // berlawanan latar.
-                                            translationX = tilt.curX * 18.dp.toPx() * depthFactor
-                                            translationY = tilt.curY * 11.dp.toPx() * depthFactor
-                                            rotationY = tilt.curX * 3.5f * depthFactor
-                                            rotationX = -tilt.curY * 2.2f * depthFactor
-                                        },
-                                    radius = 20.dp,
-                                    bordered = true,
-                                    shadowed = true,
-                                )
+                                // Konsep referensi: poster/karakter di
+                                // tengah adalah satu-satunya layer depan
+                                // yang bergerak. Ganti foto = poster foto
+                                // baru LANGSUNG kegeser masuk dari kanan
+                                // (~420ms, tanpa nunggu segmentasi, tanpa
+                                // layar kosong/spinner); segmentasi jalan
+                                // di belakang, lalu poster crossfade mulus
+                                // ke subjek cutout tajam di atas latar
+                                // pemandangan soft tanpa karakter. Tidak
+                                // ada karakter dobel sesaat: selama poster
+                                // tampil latar blur kuat merata.
+                                val centerState = when {
+                                    subjectCutout != null -> "cutout:$customBg"
+                                    usePhoto && depth -> "poster:$customBg"
+                                    else -> "cover"
+                                }
+                                AnimatedContent(
+                                    targetState = centerState,
+                                    transitionSpec = {
+                                        fadeIn(tween(380)) togetherWith fadeOut(tween(260))
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                    label = "glassCenter",
+                                ) { state ->
+                                    Box(
+                                        Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        when {
+                                            state.startsWith("cutout:") && subjectCutout != null -> {
+                                                Image(
+                                                    bitmap = subjectCutout,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Fit,
+                                                    alignment = Alignment.BottomCenter,
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .padding(bottom = 54.dp)
+                                                        .fillMaxWidth()
+                                                        .fillMaxHeight(0.84f)
+                                                        .graphicsLayer {
+                                                            tiltTick.longValue
+                                                            cameraDistance = 16f * density
+                                                            // HANYA subjek ini yang
+                                                            // bergerak saat Gerak 3D;
+                                                            // latar/pill/lirik diam.
+                                                            translationX = tilt.curX * 26.dp.toPx() * depthFactor
+                                                            translationY = tilt.curY * 15.dp.toPx() * depthFactor
+                                                            rotationY = tilt.curX * 2.5f * depthFactor
+                                                        },
+                                                )
+                                            }
+                                            state.startsWith("poster:") -> {
+                                                val slide = remember(customBg) { Animatable(1f) }
+                                                LaunchedEffect(customBg) {
+                                                    slide.snapTo(1f)
+                                                    slide.animateTo(
+                                                        0f,
+                                                        tween(420, easing = FastOutSlowInEasing),
+                                                    )
+                                                }
+                                                val posterShape = RoundedCornerShape(20.dp)
+                                                Box(
+                                                    Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .padding(bottom = 54.dp)
+                                                        .fillMaxHeight(0.84f)
+                                                        .aspectRatio(0.72f)
+                                                        .graphicsLayer {
+                                                            tiltTick.longValue
+                                                            cameraDistance = 16f * density
+                                                            translationX = slide.value * 110.dp.toPx() +
+                                                                tilt.curX * 26.dp.toPx() * depthFactor
+                                                            translationY = tilt.curY * 15.dp.toPx() * depthFactor
+                                                            rotationY = tilt.curX * 2.5f * depthFactor
+                                                            alpha = 1f - slide.value * 0.35f
+                                                            val sc = 0.96f + (1f - slide.value) * 0.04f
+                                                            scaleX = sc
+                                                            scaleY = sc
+                                                        }
+                                                        .shadow(24.dp, posterShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
+                                                        .clip(posterShape)
+                                                        .border(1.dp, Color.White.copy(alpha = 0.28f), posterShape),
+                                                ) {
+                                                    AsyncImage(
+                                                        model = customBg,
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                }
+                                            }
+                                            else -> {
+                                                CoverImage(
+                                                    meta?.thumbnailUrl,
+                                                    Modifier.size(glassCover)
+                                                        .graphicsLayer {
+                                                            tiltTick.longValue
+                                                            cameraDistance = 14f * density
+                                                            // Hanya cover yang bergerak.
+                                                            translationX = tilt.curX * 22.dp.toPx() * depthFactor
+                                                            translationY = tilt.curY * 13.dp.toPx() * depthFactor
+                                                            rotationY = tilt.curX * 3f * depthFactor
+                                                            rotationX = -tilt.curY * 2f * depthFactor
+                                                        },
+                                                    radius = 20.dp,
+                                                    bordered = true,
+                                                    shadowed = true,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (isVideoSwitching) {
@@ -898,20 +976,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                         // dan pill/cover (tilt). Tanpa rotasi: memutar layer
                         // LazyColumn mahal dan teks miring tidak ada di
                         // referensi. Klasik: diam total seperti semula.
-                        .graphicsLayer {
-                            tiltTick.longValue
-                            if (glassy) {
-                                // Layer lirik sendiri: translasi sedang +
-                                // tilt perspektif sangat tipis mengikuti
-                                // Gerak 3D, di antara latar (berlawanan)
-                                // dan subjek/kartu (terdepan).
-                                cameraDistance = 18f * density
-                                translationX = tilt.curX * 9.dp.toPx() * depthFactor
-                                translationY = tilt.curY * 6.dp.toPx() * depthFactor
-                                rotationY = tilt.curX * 2.2f * depthFactor
-                                rotationX = -tilt.curY * 1.4f * depthFactor
-                            }
-                        }
+                        // Lirik DIAM saat tilt (hanya cover/subjek yang
+                        // bergerak); tumpukan perspektif antarbaris tetap.
                         // Strip cadangan: pill (atas) dan chip (bawah) berada
                         // di luar area lirik, jadi teks tidak pernah tertutup
                         // chrome, baik saat chrome tampil maupun auto-hide.
@@ -948,6 +1014,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 tilt = tilt,
                                 tiltTick = tiltTick,
                                 depthFactor = if (glassy) depthFactor else 0f,
+                                tiltMotion = if (glassy) 0f else depthFactor,
                                 positionProvider = { connection.player.currentPosition + lyricsOffsetMs },
                                 onClick = { connection.player.seekTo((line.time - lyricsOffsetMs).coerceAtLeast(0L)) },
                             )
@@ -971,8 +1038,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                             scaleY = rowScale
                                             transformOrigin = TransformOrigin(0f, 0.5f)
                                             rotationX = tier * -3.5f * depthFactor
-                                            translationX = tilt.curX *
-                                                (11 - tier * 2).dp.toPx() * depthFactor
+                                            // Antrean diam saat tilt.
                                         }
                                     }
                                     .clip(RoundedCornerShape(16.dp))
@@ -1165,6 +1231,7 @@ private fun LyricLineRow(
     tilt: TiltState,
     tiltTick: androidx.compose.runtime.State<Long>,
     depthFactor: Float,
+    tiltMotion: Float = depthFactor,
     positionProvider: () -> Long,
     onClick: () -> Unit,
 ) {
@@ -1201,8 +1268,8 @@ private fun LyricLineRow(
                 rotationX = rotX
                 // Baris aktif layer terdepan lirik; makin jauh makin
                 // sedikit ikut tilt (selisih gerak = kedalaman).
-                translationX = tilt.curX * (13 - away * 2.2f).dp.toPx() * depthFactor
-                translationY = tilt.curY * (7 - away * 1.2f).dp.toPx() * depthFactor
+                translationX = tilt.curX * (13 - away * 2.2f).dp.toPx() * tiltMotion
+                translationY = tilt.curY * (7 - away * 1.2f).dp.toPx() * tiltMotion
             }
             .then(
                 if (away >= 3 && android.os.Build.VERSION.SDK_INT >= 31) {
@@ -1777,7 +1844,7 @@ fun GlassCardHost() {
             return@LaunchedEffect
         }
         // Beri UI kesempatan tampil dulu sebelum kerja berat ML Kit.
-        delay(500)
+        delay(80)
         if (GlassCardMode.cutoutFor == src && GlassCardMode.cutout != null) {
             GlassCardMode.depthState = GlassDepthState.Done
             return@LaunchedEffect

@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -71,6 +74,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -205,11 +209,12 @@ internal fun TplButton(
     }
 }
 
-/** Kepala seksi bernomor: "01 — JUDUL" + garis. */
+/** Kepala seksi: "JUDUL" + garis (tanpa nomor — pengguna minta label
+ *  nomor urut dihapus dari semua permukaan Template). */
 @Composable
-internal fun SectionHead(index: String, title: String, trailing: String = "") {
+internal fun SectionHead(title: String, trailing: String = "") {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(index, color = Tpl.Red, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold)
+        Box(Modifier.size(width = 8.dp, height = 14.dp).background(Tpl.Red))
         Spacer(Modifier.width(8.dp))
         Text(title.uppercase(), color = Tpl.Paper, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
         Spacer(Modifier.width(10.dp))
@@ -236,6 +241,10 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String,
     var busyStatus by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<ResolvedPreset?>(null) }
     val scope = rememberCoroutineScope()
+    // Tombol aksi utama tidak boleh hilang tertutup keyboard: saat kolom
+    // link fokus / hasil muncul, tombol digulir masuk viewport (panel
+    // hidup di grid/kolom scroll + imePadding di pemanggil).
+    val actionRequester = remember { BringIntoViewRequester() }
     fun runResolve() {
         if (busy || link.isBlank()) return
         busy = true; result = null; busyStatus = "Menghubungi server preset…"
@@ -279,7 +288,14 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String,
                     singleLine = true,
                     textStyle = TextStyle(color = Tpl.Paper, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
                     cursorBrush = SolidColor(Tpl.Red),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).onFocusChanged { state ->
+                        if (state.isFocused) {
+                            scope.launch {
+                                delay(320)
+                                runCatching { actionRequester.bringIntoView() }
+                            }
+                        }
+                    },
                     decorationBox = { inner ->
                         if (link.isEmpty()) Text(
                             "https://www.tiktok.com/…", color = Tpl.Muted.copy(alpha = 0.6f),
@@ -310,7 +326,7 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String,
         TplButton(
             label = if (busy) "Melacak…" else "Lacak preset",
             enabled = !busy && link.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(actionRequester),
         ) { runResolve() }
         if (busy) {
             Spacer(Modifier.height(10.dp))
@@ -318,6 +334,12 @@ internal fun ResolvePanel(onOpenDetail: (String) -> Unit, onOpenEditor: (String,
                 CircularProgressIndicator(color = Tpl.Red, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
                 TplLabel(busyStatus.ifBlank { "Menghubungi server preset…" })
+            }
+        }
+        LaunchedEffect(result) {
+            if (result != null) {
+                delay(120)
+                runCatching { actionRequester.bringIntoView() }
             }
         }
         result?.let { r ->
@@ -474,7 +496,7 @@ fun TemplateHomeScreen(navController: NavController) {
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize().background(Tpl.Bg).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(Tpl.Bg).statusBarsPadding().imePadding(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = bottomPad + 28.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -520,7 +542,7 @@ fun TemplateHomeScreen(navController: NavController) {
         // Pencarian
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                SectionHead("01", "Cari template")
+                SectionHead("Cari template")
                 Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth().height(50.dp)
@@ -598,7 +620,6 @@ fun TemplateHomeScreen(navController: NavController) {
 
         item(span = { GridItemSpan(maxLineSpan) }) {
             SectionHead(
-                "02",
                 if (debouncedQuery.isNotEmpty()) "Hasil “$debouncedQuery”" else "Semua template",
                 trailing = when {
                     loading -> "memuat…"
@@ -699,16 +720,6 @@ private fun TemplateCard(t: TemplateItem, index: Int, hero: Boolean, onClick: ()
                 model = rememberTemplateImage(t.coverUrl), contentDescription = t.title,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             )
-            // Nomor urut
-            Box(
-                Modifier.align(Alignment.TopStart).background(Tpl.Red)
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    "Nº %02d".format(index + 1), color = Color.White, fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold,
-                )
-            }
             Box(
                 Modifier.align(Alignment.TopEnd).padding(6.dp)
                     .clip(RoundedCornerShape(3.dp)).background(Color.Black.copy(alpha = 0.65f))
@@ -785,7 +796,7 @@ fun TemplateWebScreen(navController: NavController, startUrl: String, isTab: Boo
     }
 
     Column(
-        Modifier.fillMaxSize().background(Tpl.Bg).statusBarsPadding()
+        Modifier.fillMaxSize().background(Tpl.Bg).statusBarsPadding().imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp)
             .padding(top = 10.dp, bottom = bottomPad + 28.dp)

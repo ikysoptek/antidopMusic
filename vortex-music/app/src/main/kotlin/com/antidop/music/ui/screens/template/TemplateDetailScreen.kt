@@ -211,10 +211,6 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                 val ratio = previewAspect
                     ?: if (t.width != null && t.height != null && t.height > 0)
                         t.width.toFloat() / t.height else 9f / 16f
-                // Penomoran seksi tanpa lompat: seksi Lagu hanya ada bila ada lagu.
-                val isiSectionNo = if (d.songs.isNotEmpty()) "03" else "02"
-                val exportSectionNo = if (d.songs.isNotEmpty()) "04" else "03"
-                val relatedSectionNo = if (d.songs.isNotEmpty()) "05" else "04"
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp)
@@ -283,7 +279,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                     )
 
                     Spacer(Modifier.height(16.dp))
-                    SectionHead("01", "Spesifikasi")
+                    SectionHead("Spesifikasi")
                     Spacer(Modifier.height(10.dp))
                     val specs = buildList {
                         add("Aplikasi" to t.appLabel)
@@ -316,7 +312,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 
                     if (d.songs.isNotEmpty()) {
                         Spacer(Modifier.height(20.dp))
-                        SectionHead("02", "Lagu")
+                        SectionHead("Lagu")
                         Spacer(Modifier.height(8.dp))
                         d.songs.forEach { s ->
                             Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -331,7 +327,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
                     val j = job
                     Spacer(Modifier.height(20.dp))
                     SectionHead(
-                        isiSectionNo, "Isi template",
+                        "Isi template",
                         trailing = if (j != null) "${j.slots.size} slot · ${j.texts.size} teks" else "",
                     )
                     Spacer(Modifier.height(10.dp))
@@ -404,7 +400,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 
                     // Export: isi foto di editor dalam aplikasi / unduh pratinjau
                     Spacer(Modifier.height(20.dp))
-                    SectionHead(exportSectionNo, "Export")
+                    SectionHead("Export")
                     Spacer(Modifier.height(10.dp))
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
@@ -456,7 +452,7 @@ fun TemplateDetailScreen(navController: NavController, templateId: String) {
 
                     if (d.related.isNotEmpty()) {
                         Spacer(Modifier.height(20.dp))
-                        SectionHead(relatedSectionNo, "Template terkait")
+                        SectionHead("Template terkait")
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(d.related, key = { it.id }) { r ->

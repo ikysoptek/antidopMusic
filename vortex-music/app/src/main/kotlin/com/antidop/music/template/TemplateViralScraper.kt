@@ -961,37 +961,59 @@ object TemplateViralScraper {
         sourcePost: JSONObject?,
         onStatus: (String) -> Unit,
     ): ResolvedPreset {
-        onStatus("Preset ketemu — menyiapkan template di aplikasi…")
-        val first = runCatching {
-            val body = JSONObject().put("url", base.presetUrl)
-            if (sourcePost != null) body.put("source_post", sourcePost)
-            api("/api/imports", body)
-        }.getOrElse { e ->
-            if (e is CancellationException) throw e
-            return base.copy(
-                message = humanize(
-                    e.message,
-                    "Preset ketemu, tapi server belum bisa mengimpornya jadi " +
-                        "template di aplikasi. Coba lacak lagi sebentar lagi.",
-                ),
-            )
+        onStatus("Preset ketemu — mengimpor ke katalog template…")
+        // Payload persis alur web: {url, source_post?}. Satu retry untuk
+        // kegagalan transien (429/5xx/jaringan) sebelum menyerah.
+        var first: JSONObject? = null
+        var importError: Exception? = null
+        for (attempt in 0 until 2) {
+            if (attempt > 0) {
+                onStatus("Impor belum tembus — mencoba lagi…")
+                delay(1_500L)
+            }
+            val outcome = runCatching {
+                val body = JSONObject().put("url", base.presetUrl)
+                if (sourcePost != null) body.put("source_post", sourcePost)
+                api("/api/imports", body)
+            }
+            outcome.onSuccess { first = it }
+            outcome.onFailure { e ->
+                if (e is CancellationException) throw e
+                importError = e as? Exception ?: Exception(e.message)
+            }
+            if (first != null) break
+            val raw = importError?.message.orEmpty()
+            val transient = listOf(
+                "Terlalu banyak", "sedang bermasalah", "tidak bisa dihubungi",
+                "koneksi", "timeout", "429", "500", "502", "503",
+            ).any { raw.contains(it, ignoreCase = true) }
+            if (!transient) break
         }
-        parseImportResult(base, first)?.let { return it }
-        val importId = first.str("id").ifBlank { first.str("import_id") }
+        val firstObj = first ?: return base.copy(
+            message = "Gagal di tahap impor preset: " + humanize(
+                importError?.message,
+                "server belum bisa mengimpor preset ini jadi template di " +
+                    "aplikasi. Coba lacak lagi sebentar lagi.",
+            ),
+        )
+        parseImportResult(base, firstObj)?.let { return it }
+        val importId = firstObj.str("id").ifBlank { firstObj.str("import_id") }
         if (importId.isBlank()) {
             return base.copy(
-                message = "Preset ketemu, tapi server tidak memberi antrean impor " +
-                    "untuk template ini. Coba lacak lagi sebentar lagi.",
+                message = "Gagal di tahap antrean impor: server tidak memberi " +
+                    "id antrean untuk template ini. Coba lacak lagi sebentar lagi.",
             )
         }
         // Antrean pembuatan template di server.
-        repeat(48) { tick ->
-            val position = first.optInt("position", 0)
+        var lastPosition = firstObj.optInt("position", 0)
+        var lastStep = firstObj.str("step")
+        repeat(48) {
             onStatus(
-                if (tick == 0 && position > 0) {
-                    "Template sedang dibuat di server — antrean ke-$position…"
-                } else {
-                    "Template sedang dibuat di server…"
+                buildString {
+                    append("Template sedang dibuat di server")
+                    if (lastPosition > 0) append(" — antrean ke-$lastPosition")
+                    if (lastStep.isNotBlank()) append(" · tahap: $lastStep")
+                    append("…")
                 }
             )
             delay(2_500L)
@@ -1000,14 +1022,23 @@ object TemplateViralScraper {
                     if (e is CancellationException) throw e
                     null
                 } ?: return@repeat
-            parseImportResult(base, status)?.let { return it }
-            if (status.str("status").equals("error", ignoreCase = true)) {
+            if (status.optInt("position", 0) > 0) {
+                lastPosition = status.optInt("position", 0)
+            }
+            if (status.str("step").isNotBlank()) lastStep = status.str("step")
+            parseImportResult(base, status)?.let {
+                onStatus("Template siap — membuka editor di aplikasi…")
+                return it
+            }
+            val st = status.str("status").lowercase()
+            if (st == "error" || st == "failed" || st == "cancelled" || st == "canceled") {
                 return base.copy(
-                    message = humanize(
-                        status.str("error"),
-                        "Server gagal membuat template dari preset ini. " +
-                            "Preset asalnya tetap bisa dibuka lewat tombol di bawah.",
-                    ),
+                    message = "Gagal di tahap pembuatan template di server: " +
+                        humanize(
+                            status.str("error").ifBlank { status.str("message") },
+                            "server gagal membuat template dari preset ini. " +
+                                "Preset asalnya tetap bisa dibuka lewat tombol di bawah.",
+                        ),
                 )
             }
         }
@@ -1041,9 +1072,23 @@ object TemplateViralScraper {
                 }
             }
         }
+        o.optJSONArray("projects")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val v = arr.optJSONObject(i) ?: continue
+                val tid = v.str("id").filter { it.isDigit() }
+                if (tid.isNotEmpty() && templates.none { it.first == tid }) {
+                    templates += tid to v.str("title").ifBlank { base.title }
+                }
+            }
+        }
         val mainId = o.str("template").filter { it.isDigit() }
+            .ifEmpty { o.str("template_id").filter { it.isDigit() } }
+            .ifEmpty { o.optJSONObject("template")?.str("id")?.filter { it.isDigit() }.orEmpty() }
             .ifEmpty { templates.firstOrNull()?.first.orEmpty() }
-        if ((status != "exists" && status != "done") || mainId.isEmpty()) return null
+        val terminalOk = status in setOf(
+            "exists", "done", "ready", "complete", "completed", "success", "finished",
+        )
+        if (!terminalOk || mainId.isEmpty()) return null
         val title = o.str("title").ifBlank { base.title }
         val app = o.str("app").ifBlank { base.app }
         val notes = mutableListOf<String>()

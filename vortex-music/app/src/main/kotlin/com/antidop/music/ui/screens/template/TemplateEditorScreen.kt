@@ -133,6 +133,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.antidop.music.LocalPlayerAwareWindowInsets
 import com.antidop.music.template.SlotPhotoUploader
+import com.antidop.music.template.TemplateBrowserIdentity
 import com.antidop.music.template.TemplateViralScraper
 import java.io.File
 import java.io.FileOutputStream
@@ -690,8 +691,14 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                                 // Isi slot dari pemilih berkas (content://).
                                 allowContentAccess = true
                                 cacheMode = WebSettings.LOAD_DEFAULT
-                                // UA bawaan WebView: identik sesi tersembunyi.
                             }
+                            // Identitas Chrome reguler + allowlist
+                            // cross-origin-isolated (preview CapCut butuh
+                            // SharedArrayBuffer; tanpa ini halaman menolak
+                            // dengan "needs your phone's regular browser /
+                            // Open in Chrome"). Sama persis dengan sesi
+                            // tersembunyi Finder. Lihat TemplateBrowserIdentity.
+                            TemplateBrowserIdentity.apply(this)
                             runCatching {
                                 val cookies = CookieManager.getInstance()
                                 cookies.setAcceptCookie(true)
@@ -699,6 +706,18 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                             }
                             addJavascriptInterface(downloadBridge, DOWNLOAD_BRIDGE)
                             webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                ): WebResourceResponse? =
+                                    // Dokumen utama diambilkan ulang dengan
+                                    // header Document-Isolation-Policy agar
+                                    // allowlist COI aktif; selain itu null
+                                    // (WebView memuat seperti biasa).
+                                    TemplateBrowserIdentity.interceptDocument(
+                                        request, view.settings.userAgentString,
+                                    )
+
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     request: WebResourceRequest,
