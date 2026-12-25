@@ -201,7 +201,7 @@ object GlassSubjectCutout {
     // tanpa sobek/lubang/gumpalan nempel). Cutout lama (.png, ramp
     // erosi yang menggerogoti kaki) sengaja tidak dipakai lagi.
     private fun cacheFile(context: Context, sourceKey: String): File =
-        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-v2.png")
+        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-v3.png")
 
     // -bg4 = inpaint cermin per baris dari mask refinement v2 (area
     // subjek yang dihapus mengikuti siluet utuh, bukan mask sobek).
@@ -677,21 +677,29 @@ object GlassSubjectCutout {
         val interior = erode(solid, w, h, 2)
         val dil1 = dilate(solid, w, h, 1)
         val dil2 = dilate(solid, w, h, 2)
+        val dil3 = dilate(solid, w, h, 3)
         val alpha = IntArray(n)
         for (i in 0 until n) {
             alpha[i] = when {
                 interior[i] -> 255
+                // Ramp tepi 3px lebih landai (v3): siluet tidak kaku/
+                // bergerigi, halo ditekan decontaminate di applyAlpha.
                 solid[i] -> maxOf(
-                    175,
-                    (smoothstep(0.20f, 0.55f, conf[i]) * 255f).roundToInt(),
+                    150,
+                    (smoothstep(0.18f, 0.55f, conf[i]) * 255f).roundToInt(),
                 )
-                dil1[i] -> if (conf[i] >= 0.14f) {
-                    (smoothstep(0.14f, 0.34f, conf[i]) * 150f).roundToInt()
+                dil1[i] -> if (conf[i] >= 0.12f) {
+                    (smoothstep(0.12f, 0.32f, conf[i]) * 120f).roundToInt()
                 } else {
                     0
                 }
-                dil2[i] -> if (conf[i] >= 0.16f) {
-                    (smoothstep(0.16f, 0.36f, conf[i]) * 70f).roundToInt()
+                dil2[i] -> if (conf[i] >= 0.14f) {
+                    (smoothstep(0.14f, 0.34f, conf[i]) * 55f).roundToInt()
+                } else {
+                    0
+                }
+                dil3[i] -> if (conf[i] >= 0.18f) {
+                    (smoothstep(0.18f, 0.38f, conf[i]) * 24f).roundToInt()
                 } else {
                     0
                 }

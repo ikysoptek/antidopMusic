@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,6 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -48,6 +52,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.antidop.music.R
 import com.antidop.music.constants.LockScreenPlayerEnabledKey
 import com.antidop.music.constants.LockScreenShowLyricsKey
+import com.antidop.music.constants.LockScreenThemeKey
 import com.antidop.music.lockscreen.LockScreenHelper
 import com.antidop.music.utils.rememberPreference
 
@@ -59,6 +64,7 @@ fun LockScreenSettingsDialog(
     val lifecycleOwner = LocalLifecycleOwner.current
     var lockScreenEnabled by rememberPreference(LockScreenPlayerEnabledKey, defaultValue = false)
     var showLyrics by rememberPreference(LockScreenShowLyricsKey, defaultValue = true)
+    var lockTheme by rememberPreference(LockScreenThemeKey, defaultValue = 0)
     val isXiaomi = LockScreenHelper.isXiaomiDevice()
     val isAndroid14Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
@@ -189,6 +195,121 @@ fun LockScreenSettingsDialog(
                         checked = showLyrics,
                         onCheckedChange = { showLyrics = it }
                     )
+                }
+
+                // Pemilih theme layar kunci + pratinjau mini.
+                Text(
+                    text = com.antidop.music.utils.AppLocaleManager.localized(
+                        "Lock Screen Theme", "Theme Layar Kunci"
+                    ),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                val themeNames = listOf(
+                    "Gelap Blur", "Cover Besar", "Terang Lirik",
+                    "Krem Klasik", "Gelap Lirik Atas", "Gradien Biru",
+                    "Kaca 3D Miring",
+                )
+                val themeBgs = listOf(
+                    Brush.verticalGradient(listOf(Color(0xFF232733), Color(0xFF0D0F14))),
+                    Brush.verticalGradient(listOf(Color(0xFF2A2030), Color(0xFF100C14))),
+                    Brush.verticalGradient(listOf(Color(0xFFFAFAF7), Color(0xFFF0EEE9))),
+                    Brush.verticalGradient(listOf(Color(0xFFF6EBD8), Color(0xFFEDDCC0))),
+                    Brush.verticalGradient(listOf(Color(0xFF14161C), Color(0xFF05070A))),
+                    Brush.verticalGradient(listOf(Color(0xFF1D4ED8), Color(0xFF0B1E4B))),
+                    Brush.verticalGradient(listOf(Color(0xFF10141C), Color(0xFF05070A))),
+                )
+                themeNames.chunked(3).forEachIndexed { rowIndex, rowNames ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowNames.forEachIndexed { colIndex, name ->
+                            val index = rowIndex * 3 + colIndex
+                            val selected = lockTheme == index
+                            val darkInk = index == 2 || index == 3
+                            Column(
+                                modifier = Modifier.weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .clickable { lockTheme = index }
+                                    .padding(6.dp)
+                                    .testTag("lockscreen_theme_$index"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().height(64.dp)
+                                        .graphicsLayer {
+                                            if (index == 6) rotationY = -10f
+                                        }
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(themeBgs[index])
+                                        .then(
+                                            if (selected) {
+                                                Modifier.background(Color.Transparent)
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        if (index == 1 || index == 3) {
+                                            Box(
+                                                Modifier.size(if (index == 1) 26.dp else 20.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(
+                                                        if (darkInk) Color(0xFFB08968)
+                                                        else Color.White.copy(alpha = 0.75f)
+                                                    )
+                                            )
+                                        }
+                                        repeat(if (index == 4 || index == 2) 3 else 2) { line ->
+                                            Box(
+                                                Modifier
+                                                    .width(if (line == 0) 44.dp else 34.dp)
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(
+                                                        (if (darkInk) Color(0xFF1B1712)
+                                                        else Color.White)
+                                                            .copy(alpha = if (line == 0) 0.95f else 0.45f)
+                                                    )
+                                            )
+                                        }
+                                        Text(
+                                            "Antidop Musik",
+                                            fontSize = 6.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = (if (darkInk) Color(0xFF1B1712)
+                                            else Color.White).copy(alpha = 0.60f),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    name,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold
+                                    else FontWeight.SemiBold,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        repeat(3 - rowNames.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
 
                 // Info note tailored for Xiaomi/HyperOS vs Android 14+ / Emulator vs Android <= 13

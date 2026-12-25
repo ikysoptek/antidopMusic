@@ -97,6 +97,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.antidop.music.R
 import com.antidop.music.constants.LockScreenShowLyricsKey
+import com.antidop.music.constants.LockScreenThemeKey
 import com.antidop.music.db.MusicDatabase
 import com.antidop.music.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
 import com.antidop.music.lyrics.LyricsEntry
@@ -135,6 +136,13 @@ fun LockScreenPlayerContent(
     val coroutineScope = rememberCoroutineScope()
 
     val showLyrics by rememberPreference(LockScreenShowLyricsKey, defaultValue = true)
+    // Theme layar kunci (video referensi pengguna):
+    // 0 Gelap Blur, 1 Cover Besar, 2 Terang Lirik, 3 Krem Klasik,
+    // 4 Gelap Lirik Atas, 5 Gradien Biru, 6 Kaca 3D Miring.
+    val lockTheme by rememberPreference(LockScreenThemeKey, defaultValue = 0)
+    val theme = lockTheme.coerceIn(0, 6)
+    val lightTheme = theme == 2 || theme == 3
+    val lockInk = if (lightTheme) Color(0xFF1B1712) else Color.White
     // SATU SUMBER LIRIK: lockscreen tidak fetch provider sendiri lagi
     // (dulu default-nya SIMPMUSIC, beda dari pemutar BETTER_LYRICS, dan
     // hasil NOT_FOUND-nya menimpa DB). Lirik datang dari
@@ -382,13 +390,29 @@ fun LockScreenPlayerContent(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            ambientColor.copy(alpha = 0.72f),
-                            ambientColor.copy(alpha = 0.80f),
-                            lerp(ambientColor, Color.Black, 0.35f).copy(alpha = 0.90f),
+                    when (theme) {
+                        2 -> Brush.verticalGradient(
+                            listOf(Color(0xFFFAFAF7), Color(0xFFF0EEE9))
                         )
-                    )
+                        3 -> Brush.verticalGradient(
+                            listOf(Color(0xFFF6EBD8), Color(0xFFEDDCC0))
+                        )
+                        5 -> Brush.verticalGradient(
+                            listOf(
+                                lerp(ambientColor, Color(0xFF1D4ED8), 0.55f)
+                                    .copy(alpha = 0.94f),
+                                Color(0xFF0B1E4B).copy(alpha = 0.96f),
+                            )
+                        )
+                        else -> Brush.verticalGradient(
+                            colors = listOf(
+                                ambientColor.copy(alpha = 0.72f),
+                                ambientColor.copy(alpha = 0.80f),
+                                lerp(ambientColor, Color.Black, 0.35f)
+                                    .copy(alpha = 0.90f),
+                            )
+                        )
+                    }
                 )
         )
 
@@ -411,7 +435,7 @@ fun LockScreenPlayerContent(
             Icon(
                 painter = painterResource(if (isPreviewMode) R.drawable.lock_open else R.drawable.lock),
                 contentDescription = "Terkunci",
-                tint = Color.White.copy(alpha = 0.92f),
+                tint = lockInk.copy(alpha = 0.92f),
                 modifier = Modifier.size(17.dp)
             )
 
@@ -423,7 +447,7 @@ fun LockScreenPlayerContent(
                     fontFamily = com.antidop.music.ui.theme.LocalResolvedFonts.current.display.fontFamily,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.96f),
+                    color = lockInk.copy(alpha = 0.96f),
                     shadow = Shadow(
                         color = Color.Black.copy(alpha = 0.40f),
                         offset = Offset(0f, 2f),
@@ -437,13 +461,23 @@ fun LockScreenPlayerContent(
                 text = clockText,
                 style = TextStyle(
                     fontFamily = com.antidop.music.ui.theme.LocalResolvedFonts.current.display.fontFamily,
-                    fontSize = 84.sp,
-                    lineHeight = 90.sp,
+                    fontSize = when (theme) {
+                        4 -> 46.sp
+                        1 -> 58.sp
+                        2, 3 -> 64.sp
+                        else -> 84.sp
+                    },
+                    lineHeight = when (theme) {
+                        4 -> 52.sp
+                        1 -> 64.sp
+                        2, 3 -> 70.sp
+                        else -> 90.sp
+                    },
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-2.5).sp,
-                    color = Color.White,
+                    color = lockInk,
                     shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.45f),
+                        color = Color.Black.copy(alpha = if (lightTheme) 0.12f else 0.45f),
                         offset = Offset(0f, 3f),
                         blurRadius = 10f
                     )
@@ -452,32 +486,82 @@ fun LockScreenPlayerContent(
                 modifier = Modifier.testTag("lockscreen_clock")
             )
 
-            Text(
-                text = "Antidop Musik",
-                modifier = Modifier.padding(top = 4.dp).testTag("lockscreen_watermark"),
-                style = TextStyle(
-                    fontSize = 22.sp,
-                    fontFamily = com.antidop.music.ui.theme.SoftDisplayFont,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.88f),
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.45f),
-                        offset = Offset(0f, 3f),
-                        blurRadius = 8f
-                    )
-                )
-            )
-
             Spacer(modifier = Modifier.height(10.dp))
 
             // 3. Center Karaoke Lyrics / Album Focus Area
-            Box(
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .widthIn(max = 540.dp),
-                contentAlignment = Alignment.CenterStart
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // Cover per theme: kecil tengah (Gelap Blur/Terang/
+                // Krem), besar (Cover Besar); Lirik Atas/Gradien/
+                // Kaca 3D tanpa cover di area ini.
+                val coverSize = when (theme) {
+                    0 -> 118.dp
+                    1 -> 238.dp
+                    2 -> 92.dp
+                    3 -> 168.dp
+                    else -> 0.dp
+                }
+                if (coverSize > 0.dp && !mediaMetadata?.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = mediaMetadata?.thumbnailUrl,
+                        contentDescription = mediaMetadata?.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(coverSize)
+                            .graphicsLayer {
+                                if (theme == 1) {
+                                    scaleX = 1.04f
+                                    scaleY = 1.04f
+                                }
+                            }
+                            .clip(RoundedCornerShape(if (theme == 1) 28.dp else 20.dp))
+                            .border(
+                                1.dp,
+                                lockInk.copy(alpha = 0.25f),
+                                RoundedCornerShape(if (theme == 1) 28.dp else 20.dp),
+                            ),
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(
+                            if (theme == 6) {
+                                // Kaca 3D Miring: panel lirik gelap
+                                // liquid miring perspektif.
+                                Modifier
+                                    .graphicsLayer {
+                                        cameraDistance = 16f * density
+                                        rotationY = -6f
+                                        rotationX = 2f
+                                    }
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFF10141C).copy(alpha = 0.62f),
+                                                Color(0xFF0A0D13).copy(alpha = 0.72f),
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp, Color.White.copy(alpha = 0.35f),
+                                        RoundedCornerShape(26.dp),
+                                    )
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
                 when {
                     showLyrics && syncedEntries.isNotEmpty() -> {
                         LockScreenKaraokeLyricsList(
@@ -493,6 +577,7 @@ fun LockScreenPlayerContent(
                                     (lineTime - lyricsOffsetMs).coerceAtLeast(0L)
                                 )
                             },
+                            ink = lockInk,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -508,7 +593,7 @@ fun LockScreenPlayerContent(
                                     fontSize = 24.sp,
                                     lineHeight = 31.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White.copy(alpha = 0.80f),
+                                    color = lockInk.copy(alpha = 0.80f),
                                 )
                             }
                         }
@@ -554,6 +639,24 @@ fun LockScreenPlayerContent(
                         }
                     }
                 }
+                }
+                if (theme == 4 && !mediaMetadata?.thumbnailUrl.isNullOrBlank()) {
+                    // Gelap Lirik Atas: cover kecil di bawah lirik,
+                    // di atas kartu kontrol.
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AsyncImage(
+                        model = mediaMetadata?.thumbnailUrl,
+                        contentDescription = mediaMetadata?.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(84.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(
+                                1.dp, Color.White.copy(alpha = 0.25f),
+                                RoundedCornerShape(18.dp),
+                            ),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -591,7 +694,33 @@ fun LockScreenPlayerContent(
                     .widthIn(max = 520.dp)
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Watermark kecil, tempat menyesuaikan theme: terang di
+            // kiri, Gradien Biru di kanan, sisanya tengah — tidak
+            // menimpa lirik/kontrol.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = when (theme) {
+                    2, 3 -> Arrangement.Start
+                    5 -> Arrangement.End
+                    else -> Arrangement.Center
+                },
+            ) {
+                Text(
+                    text = "Antidop Musik",
+                    modifier = Modifier.testTag("lockscreen_watermark"),
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontFamily = com.antidop.music.ui.theme.SoftDisplayFont,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        color = lockInk.copy(alpha = 0.55f),
+                    ),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             // 5. Swipe Up to Unlock Prompt & Handle Pill
             Column(
@@ -611,7 +740,7 @@ fun LockScreenPlayerContent(
                     text = if (isPreviewMode) "Geser ke atas atau ketuk untuk menutup" else "Geser ke atas untuk membuka",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.80f),
+                    color = lockInk.copy(alpha = 0.80f),
                     textAlign = TextAlign.Center
                 )
                 Box(
@@ -619,7 +748,7 @@ fun LockScreenPlayerContent(
                         .width(128.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.85f))
+                        .background(lockInk.copy(alpha = 0.85f))
                 )
             }
 
@@ -635,6 +764,7 @@ private fun LockScreenKaraokeLyricsList(
     positionProvider: () -> Long,
     isPlaying: Boolean,
     onSeekToLine: (Long) -> Unit,
+    ink: Color = Color.White,
     modifier: Modifier = Modifier,
 ) {
     val resolvedFonts by com.antidop.music.font.CustomFontManager.resolvedFontsFlow.collectAsState()
@@ -687,6 +817,7 @@ private fun LockScreenKaraokeLyricsList(
                     positionProvider = positionProvider,
                     isPlaying = isPlaying,
                     fontFamily = lyricsFontFamily,
+                    ink = ink,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onSeekToLine(entry.time) }
@@ -708,7 +839,7 @@ private fun LockScreenKaraokeLyricsList(
                         fontSize = 28.sp,
                         lineHeight = 36.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White.copy(alpha = lineAlpha),
+                        color = ink.copy(alpha = lineAlpha),
                         shadow = Shadow(
                             color = Color.Black.copy(alpha = 0.25f),
                             offset = Offset(0f, 1.5f),
@@ -750,10 +881,16 @@ private fun KaraokeActiveLineText(
     positionProvider: () -> Long,
     isPlaying: Boolean,
     fontFamily: FontFamily = FontFamily.Default,
+    ink: Color = Color.White,
     modifier: Modifier = Modifier,
 ) {
-    val activeBright = com.antidop.music.ui.theme.LocalExtendedThemeColors.current.lyricsActiveHighlight
-    val activeMuted = Color.White.copy(alpha = 0.40f)
+    // Theme terang: baris aktif hitam pekat; gelap: highlight tema.
+    val activeBright = if (ink == Color.White) {
+        com.antidop.music.ui.theme.LocalExtendedThemeColors.current.lyricsActiveHighlight
+    } else {
+        ink
+    }
+    val activeMuted = ink.copy(alpha = 0.40f)
 
     // Baris yang sama dalam bentuk LiveLine: timing token dipetakan ke
     // rentang karakter teks baris UTUH. Dulu teks dibangun ulang dengan
