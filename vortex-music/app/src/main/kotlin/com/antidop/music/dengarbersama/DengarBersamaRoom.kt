@@ -102,6 +102,7 @@ internal fun DengarBersamaRoomScreen(
     members: List<DbMember>,
     queue: List<DbQueueItem>,
     messages: List<DbMessage>,
+    borderIds: Map<String, String> = emptyMap(),
     playerConnection: PlayerConnection?,
     onBack: () -> Unit,
     onLeave: () -> Unit,
@@ -352,6 +353,7 @@ internal fun DengarBersamaRoomScreen(
                             name = member.username,
                             avatarUrl = member.avatarUrl,
                             size = 44.dp,
+                            borderId = borderIds[member.userId].orEmpty(),
                             onClick = { onProfileClick(member.userId) },
                         )
                         if (member.userId == room.hostId) {
@@ -504,13 +506,12 @@ internal fun DengarBersamaRoomScreen(
         }
 
         if (messages.isEmpty()) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f)) {
                 Text(
                     "Belum ada obrolan di ruang ini.",
                     color = DbMuted,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 32.dp),
-                    textAlign = TextAlign.Center,
+                    fontSize = 13.5.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                 )
             }
         } else {
@@ -523,6 +524,10 @@ internal fun DengarBersamaRoomScreen(
                     DbMessageBubble(
                         message = message,
                         isOwn = message.userId == identity.userId,
+                        borderId = borderIds[message.userId].orEmpty(),
+                        ownName = identity.displayName,
+                        ownAvatarUrl = identity.avatarUrl,
+                        ownBorderId = identity.borderId.ifBlank { borderIds[identity.userId].orEmpty() },
                         onProfileClick = onProfileClick,
                         onReply = { replyTo = it },
                         onDelete = { msg ->

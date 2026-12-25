@@ -417,6 +417,24 @@ object DengarBersamaClient {
         }
     }
 
+    /** Border terpasang tiap pengguna (dari profil publik) untuk avatar chat. */
+    suspend fun fetchBorderIds(userIds: Collection<String>): Map<String, String> {
+        val ids = userIds.filter { it.isNotBlank() }.distinct().take(100)
+        if (ids.isEmpty()) return emptyMap()
+        val list = ids.joinToString(",") { "\"" + it.replace("\"", "") + "\"" }
+        val arr = getArray(
+            "profiles_public?user_id=in.(${enc(list)})&select=user_id,border_id",
+        )
+        return buildMap {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("user_id")
+                val border = obj.optString("border_id")
+                if (id.isNotBlank() && border.isNotBlank()) put(id, border)
+            }
+        }
+    }
+
     suspend fun fetchProfile(userId: String): DbProfile? {
         val arr = getArray("profiles_public?user_id=eq.${enc(userId)}&select=*&limit=1")
         if (arr.length() == 0) return null

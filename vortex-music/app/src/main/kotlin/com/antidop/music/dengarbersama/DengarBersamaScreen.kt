@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -77,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -176,7 +178,9 @@ internal fun DbAvatar(
     borderId: String = "",
     onClick: (() -> Unit)? = null,
 ) {
-    Box(contentAlignment = Alignment.Center) {
+    // Ruang layout sedikit lebih besar dari foto; kanvas border (sayap
+    // artwork) meluap keluar tanpa membengkakkan baris/bubble.
+    Box(Modifier.size(size * 1.32f), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .size(size)
@@ -209,8 +213,8 @@ internal fun DbAvatar(
         if (borderId.isNotBlank()) {
             ProfileBorderDecoration(
                 borderId = borderId,
-                modifier = Modifier.size(size * 2.4f),
-                animated = false,
+                modifier = Modifier.requiredSize(size * 2.2f),
+                animated = true,
             )
         }
     }
@@ -277,6 +281,10 @@ internal fun makeQrBitmap(content: String, sizePx: Int = 640): Bitmap? = runCatc
 internal fun DbMessageBubble(
     message: DbMessage,
     isOwn: Boolean,
+    borderId: String = "",
+    ownName: String = "",
+    ownAvatarUrl: String = "",
+    ownBorderId: String = "",
     onProfileClick: (String) -> Unit,
     onReply: (DbMessage) -> Unit,
     onDelete: ((DbMessage) -> Unit)?,
@@ -294,9 +302,10 @@ internal fun DbMessageBubble(
                 name = message.username,
                 avatarUrl = message.avatarUrl,
                 size = 34.dp,
+                borderId = borderId,
                 onClick = { onProfileClick(message.userId) },
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
         } else {
             Spacer(Modifier.weight(1f))
         }
@@ -442,7 +451,19 @@ internal fun DbMessageBubble(
                 }
             }
         }
-        if (!isOwn) Spacer(Modifier.weight(1f))
+        if (!isOwn) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            // Avatar sendiri + border terpasang, kelihatan di chat.
+            Spacer(Modifier.width(4.dp))
+            DbAvatar(
+                name = ownName.ifBlank { message.username },
+                avatarUrl = ownAvatarUrl.ifBlank { message.avatarUrl },
+                size = 34.dp,
+                borderId = ownBorderId,
+                onClick = { onProfileClick(message.userId) },
+            )
+        }
     }
 }
 
@@ -1218,6 +1239,25 @@ fun DengarBersamaScreen(navController: NavController) {
     LaunchedEffect(Unit) { refreshBlocked() }
     val blockedIds = blockedUsers.map { it.userId }.toSet()
 
+    // Border terpasang tiap pengguna (dari profiles_public) untuk avatar
+    // obrolan umum, obrolan ruang, dan baris member.
+    val borderIds = remember { mutableStateMapOf<String, String>() }
+    val borderWantedIds = (
+        globalMessages.map { it.userId } + roomMessages.map { it.userId } +
+            members.map { it.userId } + listOfNotNull(identity?.userId)
+        ).distinct()
+    LaunchedEffect(borderWantedIds) {
+        val missing = borderWantedIds.filter { it !in borderIds }
+        if (missing.isNotEmpty()) {
+            runCatching { DengarBersamaClient.fetchBorderIds(missing) }
+                .onSuccess { found ->
+                    // Tandai yang tidak ketemu sebagai kosong agar tidak
+                    // diminta berulang-ulang.
+                    missing.forEach { id -> borderIds[id] = found[id].orEmpty() }
+                }
+        }
+    }
+
     var showCreateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var inviteRoom by remember { mutableStateOf<DbRoom?>(null) }
@@ -1482,6 +1522,7 @@ fun DengarBersamaScreen(navController: NavController) {
                 members = members.toList(),
                 queue = queue.toList(),
                 messages = roomMessages.filterNot { it.userId in blockedIds },
+                borderIds = borderIds,
                 playerConnection = playerConnection,
                 onBack = { viewingRoom = false },
                 onLeave = { leaveActiveRoom() },
@@ -1673,6 +1714,7 @@ fun DengarBersamaScreen(navController: NavController) {
                         )
                         else DbGlobalTab(
                             identity = me,
+                            borderIds = borderIds,
                             messages = globalMessages.filterNot { it.userId in blockedIds },
                             onlineCount = onlineCount,
                             replyTo = replyGlobal,
@@ -2008,28 +2050,12 @@ internal fun DbRoomsTab(
         }
         if (rooms.isEmpty()) {
             item {
-                GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Headphones,
-                            contentDescription = null,
-                            tint = DbMuted,
-                            modifier = Modifier.size(34.dp),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Belum ada ruang aktif. Buka ruang pertamamu, lalu undang teman dari obrolan umum.",
-                            color = DbMuted,
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
+                Text(
+                    "Belum ada ruang aktif.",
+                    color = DbMuted,
+                    fontSize = 13.5.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
         }
         items(rooms, key = { it.id }) { room ->
@@ -2109,6 +2135,7 @@ internal fun DbRoomsTab(
 @Composable
 internal fun DbGlobalTab(
     identity: DbIdentity?,
+    borderIds: Map<String, String> = emptyMap(),
     messages: List<DbMessage>,
     onlineCount: Int,
     replyTo: DbMessage?,
@@ -2140,20 +2167,13 @@ internal fun DbGlobalTab(
                 .padding(top = 12.dp, bottom = 4.dp),
         )
         if (messages.isEmpty()) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Column(
-                    Modifier.padding(horizontal = 36.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(Icons.Rounded.Person, contentDescription = null, tint = DbMuted, modifier = Modifier.size(36.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Belum ada pesan. Sapa duluan, atau buka ruang dan kirim kartu ruangmu ke sini.",
-                        color = DbMuted,
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+            Box(Modifier.weight(1f)) {
+                Text(
+                    "Belum ada pesan.",
+                    color = DbMuted,
+                    fontSize = 13.5.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                )
             }
         } else {
             LazyColumn(
@@ -2165,6 +2185,11 @@ internal fun DbGlobalTab(
                     DbMessageBubble(
                         message = message,
                         isOwn = identity != null && message.userId == identity.userId,
+                        borderId = borderIds[message.userId].orEmpty(),
+                        ownName = identity?.displayName.orEmpty(),
+                        ownAvatarUrl = identity?.avatarUrl.orEmpty(),
+                        ownBorderId = identity?.borderId?.ifBlank { borderIds[identity.userId].orEmpty() }
+                            ?: borderIds[message.userId].orEmpty(),
                         onProfileClick = onProfileClick,
                         onReply = onReply,
                         onDelete = onDelete,
