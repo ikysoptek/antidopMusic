@@ -1719,7 +1719,7 @@ private fun LyricCarousel(
                             tiltTick.value
                             val d = i - frac.value
                             val ad = abs(d)
-                            cameraDistance = 14f * density
+                            cameraDistance = 14f * density.density
                             val s = stopLerp(ad, scaleStops)
                             scaleX = s
                             // Foreshortening vertikal baris jauh:

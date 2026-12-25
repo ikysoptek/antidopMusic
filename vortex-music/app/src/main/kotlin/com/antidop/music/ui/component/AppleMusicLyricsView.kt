@@ -24,6 +24,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -376,12 +377,27 @@ fun AppleMusicLyricsView(
             val viewportHeight = listState.layoutInfo.viewportSize.height
             val targetOffset = -(viewportHeight * 0.36f).roundToInt()
             // Tween easing tanpa overshoot (default animateScrollToItem
-            // adalah spring yang bisa memantul melewati tengah).
-            listState.animateScrollToItem(
-                index = activeMergedIndex,
-                scrollOffset = targetOffset,
-                animationSpec = tween(520, easing = FastOutSlowInEasing)
-            )
+            // adalah spring yang bisa memantul melewati tengah, dan API-nya
+            // tidak menerima animationSpec). Baris tujuan yang sudah terlihat
+            // digeser persis ke posisi target via animateScrollBy; yang jauh
+            // di luar layar (seek) dilompatkan dulu, baris berikutnya kembali
+            // beranimasi halus.
+            val itemInfo = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == activeMergedIndex }
+            if (itemInfo != null) {
+                val delta = itemInfo.offset + targetOffset
+                if (delta != 0) {
+                    listState.animateScrollBy(
+                        value = delta.toFloat(),
+                        animationSpec = tween(520, easing = FastOutSlowInEasing)
+                    )
+                }
+            } else {
+                listState.scrollToItem(
+                    index = activeMergedIndex,
+                    scrollOffset = targetOffset
+                )
+            }
         }
     }
 
