@@ -538,7 +538,7 @@ fun LockScreenPlayerContent(
                                 // liquid miring perspektif.
                                 Modifier
                                     .graphicsLayer {
-                                        cameraDistance = 16f * density
+                                        cameraDistance = 16f * density.density
                                         rotationY = -6f
                                         rotationX = 2f
                                     }
