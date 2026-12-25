@@ -101,16 +101,20 @@ private fun fmtClock(ms: Long): String {
 
 /**
  * Pemutar landscape dua gaya, persis frame video referensi terakhir:
- *  - Kartu Kaca (persis foto referensi terakhir): KIRI pill pemutar
- *    kaca HORIZONTAL ringkas (lebar-pendek, bukan kartu vertikal
- *    tinggi) berisi judul+artis+hati, progress+durasi sisa,
+ *  - Kartu Kaca TANPA foto custom: KIRI pill pemutar kaca HORIZONTAL
+ *    ringkas berisi judul+artis+hati, progress+durasi sisa,
  *    prev / pause / next, volume+persen — TANPA cover di dalamnya,
- *    tanpa pill Audio/Video. TENGAH cover KOTAK besar berdiri
- *    sendiri; custom bg aktif cover kotak itu diganti subjek cutout
- *    foto custom hasil pemisahan orang (efek kedalaman) sebagai
- *    layer terdepan, dan bila cutout belum ada/gagal cover kotak
- *    tetap tampil (tidak kosong, tidak dobel). Video mode tampil
- *    16:9 di tengah menggantikan cover/subjek.
+ *    tanpa pill Audio/Video. TENGAH cover KOTAK besar berdiri sendiri.
+ *  - Kartu Kaca DENGAN foto custom (persis frame video referensi):
+ *    KIRI satu kartu kaca vertikal berisi COVER lagu kotak besar DI
+ *    ATAS, di bawahnya judul+artis+hati, progress+durasi sisa,
+ *    prev / pause / next, volume+persen (tetap tanpa pill
+ *    Audio/Video). TENGAH subjek cutout foto custom besar (poster
+ *    foto selama cutout belum siap) — cover dan subjek dua-duanya
+ *    tampil. Tilt: kartu cover layer terdepan (geser+rotationY
+ *    terbesar), subjek amplitudo lebih kecil, lirik lebih kecil
+ *    lagi, latar diam. Video mode tampil 16:9 di tengah
+ *    menggantikan subjek.
  *    KANAN lirik 3D bertumpuk perspektif / antrean, pill Lirik|Berikutnya
  *    kanan atas, ikon lingkaran kecil kanan bawah.
  *  - Klasik: kartu poster solid gelap di kiri berisi cover + judul +
@@ -628,6 +632,23 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 (maxWidth - 50.dp - glassPanel - 34.dp) * (0.95f / 2.03f)
             val glassCover = minOf(maxHeight * 0.68f, maxWidth * 0.30f, glassMiddleEst)
                 .coerceIn(96.dp, 320.dp)
+            // Foto custom (frame video referensi, diukur dari frame:
+            // kartu kiri ~22% lebar layar & ~85% tinggi layar, cover
+            // kotak ~92% lebar kartu = ~43% tinggi layar, subjek
+            // tengah, lirik mulai ~67% lebar). Cover dianggarkan dari
+            // tinggi: sisa setelah padding Row 28dp + isi bawah cover
+            // (judul/progress/kontrol/volume/padding kartu ~170dp,
+            // ditambah cadangan fontScale) supaya kartu tidak pernah
+            // melewati layar; lebar kartu = cover + padding 24dp,
+            // dibatasi 23,5% lebar layar.
+            val photoCoverBudget = (maxHeight - 28.dp - 170.dp -
+                ((fontScale - 1f).coerceAtLeast(0f) * 44f).dp)
+                .coerceAtLeast(92.dp)
+            val photoCardWidth = minOf(maxWidth * 0.235f, photoCoverBudget + 24.dp)
+                .coerceAtLeast(138.dp)
+            val photoCover = (photoCardWidth - 24.dp).coerceAtLeast(92.dp)
+            val photoMiddleEst =
+                (maxWidth - 50.dp - photoCardWidth - 34.dp) * (0.95f / 2.03f)
             // Klasik: cover dianggarkan dari sisa tinggi setelah baris lain
             // (padding Row 28 + non-cover) supaya kontrol/volume tidak
             // pernah tertekan Column. Immersive = tidak ada inset system
@@ -654,11 +675,31 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     // tengah), tanpa pill Audio/Video. Tilt 3D tipis +
                     // parallax; transform saja di graphicsLayer, isi
                     // pill tidak recompose sensor.
-                    val shape = RoundedCornerShape(22.dp)
+                    val shape = RoundedCornerShape(if (usePhoto) 24.dp else 22.dp)
                     Column(
-                        Modifier.width(glassPanel)
-                            // Pill kiri DIAM (konsep referensi: hanya
-                            // cover/subjek tengah yang bergerak 3D).
+                        Modifier.width(if (usePhoto) photoCardWidth else glassPanel)
+                            // Foto custom: kartu cover layer TERDEPAN di
+                            // atas subjek bila tilt membuatnya tumpang
+                            // tindih; tanpa foto urutan lama persis.
+                            .zIndex(if (usePhoto) 2f else 0f)
+                            .graphicsLayer {
+                                if (usePhoto) {
+                                    // Gerak 3D referensi: kartu cover
+                                    // bergeser + rotationY paling besar
+                                    // (lapisan depan), subjek tengah
+                                    // amplitudo ~separuhnya, latar diam.
+                                    // Hanya transform layer; isi kartu
+                                    // tidak recompose per frame sensor.
+                                    // Gerak 3D mati = tilt target nol =
+                                    // kartu rata dan diam.
+                                    tiltTick.longValue
+                                    cameraDistance = 11f * density
+                                    translationX = tilt.curX * 28.dp.toPx()
+                                    translationY = tilt.curY * 17.dp.toPx()
+                                    rotationY = tilt.curX * 10f
+                                    rotationX = -tilt.curY * 6f
+                                }
+                            }
                             .shadow(
                                 20.dp, shape, clip = false,
                                 ambientColor = Color.Black.copy(alpha = 0.42f),
@@ -683,15 +724,35 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 ),
                                 shape,
                             )
-                            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
+                            .padding(
+                                start = if (usePhoto) 12.dp else 14.dp,
+                                end = if (usePhoto) 12.dp else 14.dp,
+                                top = if (usePhoto) 10.dp else 12.dp,
+                                bottom = if (usePhoto) 8.dp else 10.dp,
+                            ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        if (usePhoto) {
+                            // Cover lagu KOTAK besar di ATAS kartu,
+                            // persis frame referensi; TANPA pill
+                            // Audio/Video di bawahnya (dilarang
+                            // pengguna). Subjek foto tetap tampil
+                            // besar di tengah — dua-duanya ada.
+                            CoverImage(
+                                meta?.thumbnailUrl,
+                                Modifier.size(photoCover),
+                                radius = 16.dp,
+                                bordered = true,
+                                shadowed = false,
+                            )
+                            Spacer(Modifier.height(7.dp))
+                        }
                         titleBlock(true, glassInk)
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(if (usePhoto) 3.dp else 6.dp))
                         seekBlock(glassInk)
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(if (usePhoto) 0.dp else 2.dp))
                         controls(true, glassInk)
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(if (usePhoto) 0.dp else 4.dp))
                         volumeRow(glassInk)
                     }
                     Spacer(Modifier.width(18.dp))
@@ -753,7 +814,12 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 // tampil latar blur kuat merata.
                                 val centerState = when {
                                     subjectCutout != null -> "cutout:$customBg"
-                                    usePhoto && depth -> "poster:$customBg"
+                                    // Foto custom tanpa cutout (belum
+                                    // siap/gagal/kedalaman mati): poster
+                                    // foto di tengah, BUKAN cover lagi —
+                                    // cover sudah di kartu kiri, tidak
+                                    // boleh dobel.
+                                    usePhoto -> "poster:$customBg"
                                     else -> "cover"
                                 }
                                 AnimatedContent(
@@ -771,6 +837,26 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                     ) {
                                         when {
                                             state.startsWith("cutout:") && subjectCutout != null -> {
+                                                // Subjek BESAR di tengah ala
+                                                // referensi: setinggi area
+                                                // tengah, lebar mengikuti
+                                                // aspek cutout (foto full-body
+                                                // tetap ramping, foto
+                                                // sebatas pinggang melebar
+                                                // sampai ~1,22x kolom tengah
+                                                // dan lewat di belakang kartu
+                                                // cover/lirik). Bawah subjek
+                                                // menempel tepi bawah layar
+                                                // (terpotong tipis seperti
+                                                // referensi), bukan melayang
+                                                // di atas strip chip.
+                                                val cutoutAspect = subjectCutout.width.toFloat() /
+                                                    subjectCutout.height.coerceAtLeast(1)
+                                                val subjectH = minOf(
+                                                    (areaHeight - 28.dp) * 0.99f,
+                                                    photoMiddleEst * 1.22f / cutoutAspect,
+                                                )
+                                                val subjectW = subjectH * cutoutAspect
                                                 Image(
                                                     bitmap = subjectCutout,
                                                     contentDescription = null,
@@ -778,18 +864,20 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                                     alignment = Alignment.BottomCenter,
                                                     modifier = Modifier
                                                         .align(Alignment.BottomCenter)
-                                                        .padding(bottom = 54.dp)
-                                                        .fillMaxWidth()
-                                                        .fillMaxHeight(0.84f)
+                                                        .size(subjectW, subjectH)
                                                         .graphicsLayer {
                                                             tiltTick.longValue
                                                             cameraDistance = 16f * density
-                                                            // HANYA subjek ini yang
-                                                            // bergerak saat Gerak 3D;
-                                                            // latar/pill/lirik diam.
-                                                            translationX = tilt.curX * 26.dp.toPx() * depthFactor
-                                                            translationY = tilt.curY * 15.dp.toPx() * depthFactor
-                                                            rotationY = tilt.curX * 2.5f * depthFactor
+                                                            // Kedalaman tengah:
+                                                            // amplitudo ~separuh
+                                                            // kartu cover depan,
+                                                            // latar diam — selisih
+                                                            // geser antarlapisan
+                                                            // yang terasa 3D.
+                                                            translationX = tilt.curX * 16.dp.toPx()
+                                                            translationY = 16.dp.toPx() +
+                                                                tilt.curY * 10.dp.toPx()
+                                                            rotationY = tilt.curX * 4.5f
                                                         },
                                                 )
                                             }
@@ -806,16 +894,20 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                                 Box(
                                                     Modifier
                                                         .align(Alignment.BottomCenter)
-                                                        .padding(bottom = 54.dp)
-                                                        .fillMaxHeight(0.84f)
+                                                        .fillMaxHeight(0.98f)
                                                         .aspectRatio(0.72f)
                                                         .graphicsLayer {
                                                             tiltTick.longValue
                                                             cameraDistance = 16f * density
+                                                            // Amplitudo sama dengan
+                                                            // subjek cutout supaya
+                                                            // crossfade poster ->
+                                                            // cutout tidak melompat.
                                                             translationX = slide.value * 110.dp.toPx() +
-                                                                tilt.curX * 26.dp.toPx() * depthFactor
-                                                            translationY = tilt.curY * 15.dp.toPx() * depthFactor
-                                                            rotationY = tilt.curX * 2.5f * depthFactor
+                                                                tilt.curX * 16.dp.toPx()
+                                                            translationY = 10.dp.toPx() +
+                                                                tilt.curY * 10.dp.toPx()
+                                                            rotationY = tilt.curX * 4.5f
                                                             alpha = 1f - slide.value * 0.35f
                                                             val sc = 0.96f + (1f - slide.value) * 0.04f
                                                             scaleX = sc
@@ -1014,7 +1106,13 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 tilt = tilt,
                                 tiltTick = tiltTick,
                                 depthFactor = if (glassy) depthFactor else 0f,
-                                tiltMotion = if (glassy) 0f else depthFactor,
+                                // Foto custom: lirik ikut tilt sangat
+                                // kecil (lapisan di belakang kartu
+                                // cover & subjek); tanpa foto lirik
+                                // diam seperti disetujui.
+                                tiltMotion = if (glassy && usePhoto) 0.45f
+                                    else if (glassy) 0f else depthFactor,
+                                perspective3d = glassy,
                                 positionProvider = { connection.player.currentPosition + lyricsOffsetMs },
                                 onClick = { connection.player.seekTo((line.time - lyricsOffsetMs).coerceAtLeast(0L)) },
                             )
@@ -1026,24 +1124,32 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             // sesudahnya mengecil+meredup menjauh seperti
                             // tumpukan lirik. Ketuk = langsung putar.
                             val tier = qi.coerceAtMost(4)
-                            val rowAlpha = 1f - tier * 0.16f
+                            // Kaca: carousel perspektif sama seperti
+                            // lirik — terdekat besar/terang, menjauh
+                            // cepat mengecil/redup/miring. Klasik
+                            // nilai lama persis.
+                            val rowAlpha = if (glassy) 1f - tier * 0.20f
+                                else 1f - tier * 0.16f
                             Row(
                                 Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                     .graphicsLayer {
                                         tiltTick.longValue
                                         if (glassy) {
-                                            cameraDistance = 16f * density
-                                            val rowScale = 1f - tier * 0.035f
+                                            cameraDistance = 14f * density
+                                            val rowScale = 1f - tier * 0.055f
                                             scaleX = rowScale
-                                            scaleY = rowScale
+                                            scaleY = rowScale * (1f - tier * 0.02f)
                                             transformOrigin = TransformOrigin(0f, 0.5f)
-                                            rotationX = tier * -3.5f * depthFactor
-                                            // Antrean diam saat tilt.
+                                            rotationX = tier * -7f
+                                            // Parallax tilt kecil, makin
+                                            // jauh makin sedikit bergerak.
+                                            translationX = tilt.curX *
+                                                (7f - tier * 1.2f).dp.toPx()
                                         }
                                     }
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.White.copy(alpha = (0.20f - tier * 0.03f).coerceAtLeast(0.06f)))
-                                    .border(1.dp, Color.White.copy(alpha = (0.32f - tier * 0.05f).coerceAtLeast(0.10f)), RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = if (glassy) (0.22f - tier * 0.045f).coerceAtLeast(0.04f) else (0.20f - tier * 0.03f).coerceAtLeast(0.06f)))
+                                    .border(1.dp, Color.White.copy(alpha = if (glassy) (0.34f - tier * 0.07f).coerceAtLeast(0.06f) else (0.32f - tier * 0.05f).coerceAtLeast(0.10f)), RoundedCornerShape(16.dp))
                                     .clickable { connection.player.seekToDefaultPosition(window.firstPeriodIndex) }
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1051,14 +1157,22 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 AsyncImage(
                                     model = item.artworkUri, contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(if (qi == 0) 48.dp else 42.dp)
+                                    modifier = Modifier.size(
+                                        if (glassy) when (tier) {
+                                            0 -> 50.dp; 1 -> 44.dp; 2 -> 40.dp
+                                            3 -> 37.dp; else -> 34.dp
+                                        } else if (qi == 0) 48.dp else 42.dp
+                                    )
                                         .clip(RoundedCornerShape(9.dp)),
                                 )
                                 Column(Modifier.padding(start = 11.dp)) {
                                     Text(
                                         item.title?.toString().orEmpty(),
                                         color = Color.White.copy(alpha = rowAlpha),
-                                        fontSize = if (qi == 0) 15.5.sp else 14.5.sp,
+                                        fontSize = if (glassy) when (tier) {
+                                            0 -> 16.sp; 1 -> 15.sp; 2 -> 14.sp
+                                            3 -> 13.5.sp; else -> 13.sp
+                                        } else if (qi == 0) 15.5.sp else 14.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     )
@@ -1232,18 +1346,35 @@ private fun LyricLineRow(
     tiltTick: androidx.compose.runtime.State<Long>,
     depthFactor: Float,
     tiltMotion: Float = depthFactor,
+    // true = carousel perspektif 3D Kaca ala video referensi;
+    // false = nilai lama persis (Klasik tidak berubah).
+    perspective3d: Boolean = false,
     positionProvider: () -> Long,
     onClick: () -> Unit,
 ) {
     val isActive = distance == 0
     val away = abs(distance).coerceAtMost(5)
-    val targetSize = (when (away) {
+    val targetSize = (if (perspective3d) when (away) {
+        0 -> 32f
+        1 -> 20f
+        2 -> 18.5f
+        3 -> 17.5f
+        else -> 17f
+    } else when (away) {
         0 -> 30.5f
         1 -> 20.5f
         2 -> 19f
         else -> 18f
     }) * scale
-    val targetAlpha = when {
+    // Referensi: hanya baris aktif + tetangga terdekat yang terbaca
+    // jelas; makin jauh cepat redup (bukan tumpukan rata terang).
+    val targetAlpha = if (perspective3d) when {
+        isActive -> 1f
+        away == 1 -> 0.62f
+        away == 2 -> 0.42f
+        away == 3 -> 0.28f
+        else -> 0.18f
+    } else when {
         isActive -> 1f
         distance == -1 -> 0.74f
         distance == 1 -> 0.74f
@@ -1251,19 +1382,28 @@ private fun LyricLineRow(
         away == 3 -> 0.44f
         else -> 0.34f
     }
-    val targetScale = 1f - away * 0.035f
-    val targetRotX = (-distance * 6f).coerceIn(-22f, 22f) * depthFactor
-    val size by animateFloatAsState(targetSize, tween(420, easing = FastOutSlowInEasing), label = "lyricSize")
-    val alpha by animateFloatAsState(targetAlpha, tween(420, easing = FastOutSlowInEasing), label = "lyricAlpha")
-    val rowScale by animateFloatAsState(targetScale, tween(420, easing = FastOutSlowInEasing), label = "lyricScale")
-    val rotX by animateFloatAsState(targetRotX, tween(420, easing = FastOutSlowInEasing), label = "lyricRotX")
+    val targetScale = if (perspective3d) 1f - away * 0.07f
+        else 1f - away * 0.035f
+    // Baris di atas aktif miring satu arah, di bawah arah sebaliknya
+    // (permukaan melengkung menjauh dari mata), +-9 derajat per baris
+    // dibatasi 28 derajat — terasa 3D, bukan sekadar mengambang.
+    val targetRotX = if (perspective3d)
+        (-distance * 9f).coerceIn(-28f, 28f)
+    else (-distance * 6f).coerceIn(-22f, 22f) * depthFactor
+    val size by animateFloatAsState(targetSize, tween(480, easing = FastOutSlowInEasing), label = "lyricSize")
+    val alpha by animateFloatAsState(targetAlpha, tween(480, easing = FastOutSlowInEasing), label = "lyricAlpha")
+    val rowScale by animateFloatAsState(targetScale, tween(480, easing = FastOutSlowInEasing), label = "lyricScale")
+    val rotX by animateFloatAsState(targetRotX, tween(480, easing = FastOutSlowInEasing), label = "lyricRotX")
     Box(
         Modifier.fillMaxWidth().clickable(onClick = onClick)
             .graphicsLayer {
                 tiltTick.value
-                cameraDistance = 13f * density
+                cameraDistance = 14f * density
                 scaleX = rowScale
-                scaleY = rowScale
+                // Foreshortening vertikal tambahan untuk baris jauh
+                // (Kaca saja): tumpukan terasa melengkung ke belakang.
+                scaleY = if (perspective3d) rowScale * (1f - away * 0.025f)
+                    else rowScale
                 transformOrigin = TransformOrigin(0f, 0.5f)
                 rotationX = rotX
                 // Baris aktif layer terdepan lirik; makin jauh makin
@@ -1272,13 +1412,27 @@ private fun LyricLineRow(
                 translationY = tilt.curY * (7 - away * 1.2f).dp.toPx() * tiltMotion
             }
             .then(
-                if (away >= 3 && android.os.Build.VERSION.SDK_INT >= 31) {
+                // Blur terbatas: hanya baris jauh Kaca (away 2..4,
+                // radius maks 2,2dp, API 31+); baris aktif/tetangga
+                // dan Klasik tanpa blur. Alpha+scale+rotationX yang
+                // membawa efeknya, blur hanya pelunak tepi jauh.
+                if (perspective3d && away in 2..4 &&
+                    android.os.Build.VERSION.SDK_INT >= 31
+                ) {
+                    Modifier.blur(((away - 1) * 1.1f).dp)
+                } else if (!perspective3d && away >= 3 &&
+                    android.os.Build.VERSION.SDK_INT >= 31
+                ) {
                     Modifier.blur(((away - 2) * 0.9f).dp)
                 } else {
                     Modifier
                 }
             )
-            .padding(top = if (isActive) 10.dp else 5.dp, bottom = if (isActive) 10.dp else 5.dp, end = 6.dp),
+            .padding(
+                top = if (isActive) 12.dp else if (perspective3d) 4.dp else 5.dp,
+                bottom = if (isActive) 12.dp else if (perspective3d) 4.dp else 5.dp,
+                end = 6.dp,
+            ),
     ) {
         if (isActive) {
             val words = remember(line, nextStartMs) { karaokeWords(line, nextStartMs) }
@@ -1287,7 +1441,13 @@ private fun LyricLineRow(
                 positionProvider = positionProvider,
                 fontSize = size.sp,
                 lineHeight = (size * 1.18f).sp,
-                dimAlpha = 0.48f,
+                dimAlpha = if (perspective3d) 0.42f else 0.48f,
+                // Tanpa band/panel hitam: keterbacaan dari shadow
+                // teks halus yang sedikit lebih tegas di Kaca.
+                shadow = Shadow(
+                    Color.Black.copy(alpha = if (perspective3d) 0.55f else 0.38f),
+                    Offset(0f, 2f), 14f,
+                ),
             )
         } else {
             Text(
@@ -1857,7 +2017,10 @@ fun GlassCardHost() {
         try {
             val bitmap = coil3.SingletonImageLoader.get(context).execute(
                 coil3.request.ImageRequest.Builder(context).data(src)
-                    .size(1280).allowHardware(false).build()
+                    // 1920: segmentasi + refinement mask bekerja di
+                    // resolusi tinggi supaya kaki/tangan/rambut tipis
+                    // tidak sobek; sekali per foto, hasil ter-cache.
+                    .size(1920).allowHardware(false).build()
             ).image?.toBitmap()
             if (bitmap == null) {
                 GlassCardMode.depthFailedFor = src
@@ -2432,7 +2595,7 @@ private fun DepthToggleRow(
         state == GlassDepthState.Working -> "Memisahkan orang…"
         state == GlassDepthState.Done -> "Orang di foto sudah dipisahkan"
         state == GlassDepthState.NoSubject ->
-            "Orang tidak terdeteksi di foto ini — foto dipakai utuh."
+            "Pemisahan tidak cukup rapi di foto ini — foto dipakai utuh."
         state == GlassDepthState.ModelNotReady ->
             "Model segmentasi belum siap diunduh Play services — foto dipakai utuh, coba lagi nanti."
         state == GlassDepthState.Skipped -> "Pemisahan dilewati — foto dipakai utuh."

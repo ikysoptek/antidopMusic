@@ -706,17 +706,26 @@ internal fun TemplateEditorScreen(navController: NavController, startUrl: String
                             }
                             addJavascriptInterface(downloadBridge, DOWNLOAD_BRIDGE)
                             webViewClient = object : WebViewClient() {
+                                // KRITIS thread: shouldInterceptRequest
+                                // berjalan di thread IO, BUKAN main thread.
+                                // Menyentuh view di sini (mis.
+                                // settings/UA dari view) melempar
+                                // "A WebView method was called on thread
+                                // ..." dan crash (build #97). UA + flag COI
+                                // sudah ditangkap TemplateBrowserIdentity
+                                // .apply(this) di main thread saat WebView
+                                // dibuat di atas; intercept hanya membaca
+                                // variabel volatile itu + request. Seluruh
+                                // badan runCatching: gagal -> null (muat
+                                // normal tanpa header DIP), tidak crash.
                                 override fun shouldInterceptRequest(
                                     view: WebView,
                                     request: WebResourceRequest,
                                 ): WebResourceResponse? =
-                                    // Dokumen utama diambilkan ulang dengan
-                                    // header Document-Isolation-Policy agar
-                                    // allowlist COI aktif; selain itu null
-                                    // (WebView memuat seperti biasa).
-                                    TemplateBrowserIdentity.interceptDocument(
-                                        request, view.settings.userAgentString,
-                                    )
+                                    runCatching {
+                                        TemplateBrowserIdentity
+                                            .interceptDocument(request)
+                                    }.getOrNull()
 
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,

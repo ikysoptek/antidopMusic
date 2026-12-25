@@ -99,6 +99,15 @@ object TemplateBrowserIdentity {
     private const val ORIGIN = "https://templateviral.web.id"
     private const val HOST = "templateviral.web.id"
 
+    // Ditangkap di MAIN thread saat apply() mengonfigurasi WebView.
+    // shouldInterceptRequest (WebViewClient maupun ServiceWorkerClient)
+    // berjalan di thread IO dan DILARANG menyentuh objek WebView apa pun
+    // (settings/URL/JS dari view -> checkThread crash,
+    // build #97); intercept hanya membaca dua variabel volatile ini
+    // plus request.url/headers.
+    @Volatile private var capturedUserAgent: String? = null
+    @Volatile private var coiInterceptEnabled = false
+
     fun chromeUserAgent(defaultUa: String): String = defaultUa
         .replace("; wv", "")
         .replace("Version/4.0 ", "")
@@ -110,24 +119,32 @@ object TemplateBrowserIdentity {
             WebViewFeature.isFeatureSupported(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST)
     }.getOrDefault(false)
 
-    /** Terapkan UA Chrome + allowlist COI + shim ke satu WebView. */
+    /**
+     * Terapkan UA Chrome + allowlist COI + shim ke satu WebView.
+     * WAJIB dipanggil dari main thread (pembuatan/konfigurasi WebView);
+     * di sinilah UA + flag COI ditangkap ke variabel volatile supaya
+     * intercept di thread IO tidak pernah menyentuh WebView.
+     */
     fun apply(webView: WebView) {
         runCatching {
             val ua = chromeUserAgent(webView.settings.userAgentString.orEmpty())
             if (ua.isNotBlank()) webView.settings.userAgentString = ua
+            capturedUserAgent = webView.settings.userAgentString
         }
-        if (coiAllowlistSupported()) {
+        val coiSupported = coiAllowlistSupported()
+        coiInterceptEnabled = coiSupported
+        if (coiSupported) {
             runCatching {
                 ProfileStore.getInstance()
                     .getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
                     .setCrossOriginIsolatedAllowlist(setOf(ORIGIN))
             }
-            installServiceWorkerDipIntercept(webView)
+            installServiceWorkerDipIntercept()
         }
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 val major = Regex("Chrome/(\\d+)")
-                    .find(webView.settings.userAgentString.orEmpty())
+                    .find(capturedUserAgent.orEmpty())
                     ?.groupValues?.getOrNull(1) ?: "131"
                 WebViewCompat.addDocumentStartJavaScript(
                     webView, shimJs(major), setOf(ORIGIN),
@@ -188,16 +205,20 @@ object TemplateBrowserIdentity {
      * yang sama di ServiceWorkerController (sekali per proses) supaya
      * header DIP tetap sampai ke dokumen utama.
      */
-    private fun installServiceWorkerDipIntercept(webView: WebView) {
+    private fun installServiceWorkerDipIntercept() {
         if (swInterceptInstalled) return
         swInterceptInstalled = true
-        val ua = webView.settings.userAgentString
         runCatching {
             ServiceWorkerController.getInstance().setServiceWorkerClient(
                 object : ServiceWorkerClient() {
+                    // Thread IO: jangan sentuh WebView apa pun di sini;
+                    // interceptDocument hanya membaca variabel volatile
+                    // yang ditangkap apply() di main thread. Kegagalan
+                    // apa pun -> null (muat normal), tidak pernah crash.
                     override fun shouldInterceptRequest(
                         request: WebResourceRequest,
-                    ): WebResourceResponse? = interceptDocument(request, ua)
+                    ): WebResourceResponse? =
+                        runCatching { interceptDocument(request) }.getOrNull()
                 }
             )
         }
@@ -211,16 +232,21 @@ object TemplateBrowserIdentity {
      */
     fun interceptDocument(
         request: WebResourceRequest,
-        userAgent: String?,
-    ): WebResourceResponse? {
-        if (!coiAllowlistSupported()) return null
-        if (!request.isForMainFrame) return null
-        if (!request.method.equals("GET", ignoreCase = true)) return null
-        val url = request.url ?: return null
+    ): WebResourceResponse? = runCatching {
+        // Seluruh badan dibungkus runCatching dan hanya membaca
+        // variabel volatile hasil tangkapan main thread + request:
+        // tidak ada akses WebView/settings/URL halaman dari thread IO
+        // ini, dan kegagalan injeksi apa pun -> null (respons normal
+        // tanpa header tambahan), tidak pernah crash.
+        if (!coiInterceptEnabled) return@runCatching null
+        if (!request.isForMainFrame) return@runCatching null
+        if (!request.method.equals("GET", ignoreCase = true)) return@runCatching null
+        val url = request.url ?: return@runCatching null
         val host = url.host.orEmpty()
-        if (host != HOST && !host.endsWith(".$HOST")) return null
-        return runCatching {
-            val conn = URL(url.toString()).openConnection() as HttpURLConnection
+        if (host != HOST && !host.endsWith(".$HOST")) return@runCatching null
+        val userAgent = capturedUserAgent
+        val conn = URL(url.toString()).openConnection() as HttpURLConnection
+        try {
             conn.instanceFollowRedirects = true
             conn.connectTimeout = 15_000
             conn.readTimeout = 20_000
@@ -231,20 +257,17 @@ object TemplateBrowserIdentity {
             }
             if (!userAgent.isNullOrBlank()) conn.setRequestProperty("User-Agent", userAgent)
             conn.setRequestProperty("Accept-Encoding", "identity")
+            // CookieManager aman dipanggil dari thread mana pun.
             runCatching { CookieManager.getInstance().getCookie(url.toString()) }
                 .getOrNull()?.takeIf { it.isNotBlank() }
                 ?.let { conn.setRequestProperty("Cookie", it) }
             val code = conn.responseCode
-            if (code !in 200..299) {
-                conn.disconnect()
-                return@runCatching null
-            }
+            if (code !in 200..299) return@runCatching null
             val bytes = conn.inputStream.use { it.readBytes() }
             val headers = mutableMapOf<String, String>()
             conn.headerFields.forEach { (k, v) ->
                 if (k != null && v != null) headers[k] = v.joinToString(", ")
             }
-            conn.disconnect()
             // Header yang disyaratkan allowlist COI + tegaskan COOP/COEP
             // server (sudah dikirim server; diisi bila hilang di jalan).
             headers["Document-Isolation-Policy"] = "isolate-and-require-corp"
@@ -260,8 +283,10 @@ object TemplateBrowserIdentity {
             WebResourceResponse(
                 mime, charset, code, "OK", headers, ByteArrayInputStream(bytes),
             )
-        }.getOrNull()
-    }
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }.getOrNull()
 }
 
 

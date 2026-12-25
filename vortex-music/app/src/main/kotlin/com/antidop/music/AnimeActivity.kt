@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,12 +75,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -218,6 +227,97 @@ private fun AnimeRoot() {
     }
 }
 
+// Logo Sokuja: gerbang torii minimal (kasagi melengkung + shimaki + dua pilar +
+// nuki terbelah) dengan segitiga play putih di bukaan gerbangnya. Semua potongan
+// ujung memakai sudut diagonal yang sama; gradien hijau khas mode ini mengalir
+// diagonal, ditambah garis highlight kaca tipis di sepanjang kasagi.
+@Composable
+private fun SokujaLogo() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(42.dp)) {
+            val u = size.minDimension / 100f
+            val brush = Brush.linearGradient(
+                listOf(Color(0xFF40FFAA), Accent, Color(0xFF00AA6E)),
+                start = Offset.Zero, end = Offset(size.width, size.height),
+            )
+            fun shape(block: Path.() -> Unit) = Path().apply(block)
+            val kasagi = shape {
+                moveTo(3f * u, 29f * u)
+                quadraticTo(50f * u, 14f * u, 97f * u, 29f * u)
+                lineTo(90f * u, 36f * u)
+                quadraticTo(50f * u, 24f * u, 10f * u, 36f * u)
+                close()
+            }
+            val shimaki = shape {
+                moveTo(21f * u, 33f * u)
+                quadraticTo(50f * u, 28.5f * u, 79f * u, 33f * u)
+                lineTo(79f * u, 39f * u)
+                quadraticTo(50f * u, 34.5f * u, 21f * u, 39f * u)
+                close()
+            }
+            val pillarL = shape {
+                moveTo(27f * u, 37f * u); lineTo(37f * u, 37f * u)
+                lineTo(35.5f * u, 91f * u); lineTo(23.5f * u, 91f * u); close()
+            }
+            val pillarR = shape {
+                moveTo(63f * u, 37f * u); lineTo(73f * u, 37f * u)
+                lineTo(76.5f * u, 91f * u); lineTo(64.5f * u, 91f * u); close()
+            }
+            val nukiL = shape {
+                moveTo(14f * u, 64f * u); lineTo(41f * u, 64f * u)
+                lineTo(41f * u, 71f * u); lineTo(17.5f * u, 71f * u); close()
+            }
+            val nukiR = shape {
+                moveTo(59f * u, 64f * u); lineTo(86f * u, 64f * u)
+                lineTo(82.5f * u, 71f * u); lineTo(59f * u, 71f * u); close()
+            }
+            listOf(kasagi, shimaki, pillarL, pillarR, nukiL, nukiR)
+                .forEach { drawPath(it, brush) }
+            // Play di tengah bukaan gerbang, sudut dibulatkan halus.
+            val play = shape {
+                moveTo(44f * u, 47f * u); lineTo(44f * u, 69f * u)
+                lineTo(60.5f * u, 58f * u); close()
+            }
+            drawPath(play, Color.White)
+            drawPath(
+                play, Color.White,
+                style = Stroke(width = 2.4f * u, join = StrokeJoin.Round),
+            )
+            // Highlight kaca mengikuti lengkung kasagi.
+            val sheen = shape {
+                moveTo(7f * u, 28.4f * u)
+                quadraticTo(50f * u, 15.4f * u, 93f * u, 28.4f * u)
+            }
+            drawPath(
+                sheen, Color.White.copy(alpha = 0.55f),
+                style = Stroke(width = 1.5f * u, cap = StrokeCap.Round),
+            )
+        }
+        Spacer(Modifier.width(11.dp))
+        Column {
+            Text(
+                buildAnnotatedString {
+                    append("SOKUJ")
+                    withStyle(
+                        SpanStyle(
+                            brush = Brush.horizontalGradient(
+                                listOf(Color(0xFF40FFAA), Accent)
+                            )
+                        )
+                    ) { append("A") }
+                },
+                color = Color.White, fontSize = 22.sp, lineHeight = 24.sp,
+                fontWeight = FontWeight.Black, letterSpacing = 2.5.sp,
+            )
+            Text(
+                "ANIME", color = Accent, fontSize = 8.5.sp, lineHeight = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 5.sp,
+                modifier = Modifier.padding(start = 1.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun CatalogScreen(
     tab: SokujaClient.Tab,
@@ -254,29 +354,7 @@ private fun CatalogScreen(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Logo baru: mark cincin kaca + segitiga play, wordmark sans modern.
-            Box(
-                Modifier.size(40.dp).clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, Accent.copy(alpha = 0.65f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "sokuja", color = Color.White, fontSize = 27.sp,
-                fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "ANIME",
-                Modifier.clip(RoundedCornerShape(50))
-                    .background(Accent.copy(alpha = 0.16f))
-                    .border(1.dp, Accent.copy(alpha = 0.45f), RoundedCornerShape(50))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp,
-            )
+            SokujaLogo()
             Spacer(Modifier.weight(1f))
             Text(
                 "Sub Indo",

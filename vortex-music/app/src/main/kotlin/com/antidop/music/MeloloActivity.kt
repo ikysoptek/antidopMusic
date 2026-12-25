@@ -25,10 +25,14 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -653,19 +657,68 @@ private fun MeloloHeader() {
         Modifier.fillMaxWidth().padding(top = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.size(42.dp).clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.05f))
-                .border(1.dp, MeloloRose.copy(alpha = 0.65f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("m", color = MeloloRose, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        MeloloLogo(Modifier.weight(1f))
+    }
+}
+
+// Logo Melolo: dua kelopak menyatu membentuk M (dua puncak, lembah tengah, dua
+// kaki dengan takik bawah), segitiga play putih di ruang tengahnya. Gradien rose
+// dewasa mengalir diagonal + sheen kaca tipis di bagian atas kelopak. Wordmark
+// "melolo" putih dengan kedua huruf o beraksen gradien rose yang sama.
+@Composable
+private fun MeloloLogo(modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(42.dp)) {
+            val u = size.minDimension / 100f
+            val petals = Path().apply {
+                moveTo(19f * u, 90f * u)
+                cubicTo(15f * u, 58f * u, 17f * u, 30f * u, 25f * u, 18f * u)
+                cubicTo(29f * u, 13f * u, 35f * u, 13f * u, 40f * u, 20f * u)
+                cubicTo(45f * u, 27f * u, 48f * u, 34f * u, 50f * u, 40f * u)
+                cubicTo(52f * u, 34f * u, 55f * u, 27f * u, 60f * u, 20f * u)
+                cubicTo(65f * u, 13f * u, 71f * u, 13f * u, 75f * u, 18f * u)
+                cubicTo(83f * u, 30f * u, 85f * u, 58f * u, 81f * u, 90f * u)
+                cubicTo(68f * u, 90f * u, 58f * u, 86f * u, 50f * u, 80f * u)
+                cubicTo(42f * u, 86f * u, 32f * u, 90f * u, 19f * u, 90f * u)
+                close()
+            }
+            drawPath(
+                petals,
+                Brush.linearGradient(
+                    listOf(Color(0xFFC92254), MeloloRose, Color(0xFFF37491)),
+                    start = Offset.Zero, end = Offset(size.width, size.height),
+                ),
+            )
+            // Sheen kaca: terang tipis di puncak kelopak, memudar ke tengah.
+            drawPath(
+                petals,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    startY = 0f, endY = size.height * 0.58f,
+                ),
+            )
+            // Play di ruang negatif tengah, sudut dibulatkan halus.
+            val play = Path().apply {
+                moveTo(44f * u, 53f * u); lineTo(44f * u, 70f * u)
+                lineTo(58.5f * u, 61.5f * u); close()
+            }
+            drawPath(play, Color.White)
+            drawPath(
+                play, Color.White,
+                style = Stroke(width = 2.4f * u, join = StrokeJoin.Round),
+            )
         }
         Spacer(Modifier.width(11.dp))
         Text(
-            "melolo", color = Color.White, fontSize = 28.sp,
+            buildAnnotatedString {
+                val oBrush = Brush.horizontalGradient(listOf(MeloloRose, Color(0xFFF37491)))
+                append("mel")
+                withStyle(SpanStyle(brush = oBrush)) { append("o") }
+                append("l")
+                withStyle(SpanStyle(brush = oBrush)) { append("o") }
+            },
+            color = Color.White, fontSize = 28.sp,
             fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp,
-            modifier = Modifier.weight(1f)
         )
     }
 }
