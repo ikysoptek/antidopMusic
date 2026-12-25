@@ -178,7 +178,13 @@ fun syncActiveIndex(lineStartMs: List<Long>, positionMs: Long): Int {
     return result
 }
 
-/** [syncActiveIndex] untuk baris pemutar (Klasik/Kaca/cover/lockscreen). */
+/**
+ * [syncActiveIndex] untuk baris pemutar (Klasik/Kaca/cover/lockscreen).
+ * @JvmName wajib: tanpa itu JVM signature-nya (List,J)I sama persis dengan
+ * overload List<Long> dan List<LiveLine> karena type erasure -> platform
+ * declaration clash saat compile.
+ */
+@JvmName("syncActiveIndexLyricsEntry")
 fun List<LyricsEntry>.syncActiveIndex(positionMs: Long): Int {
     var lo = 0
     var hi = size - 1
@@ -195,7 +201,11 @@ fun List<LyricsEntry>.syncActiveIndex(positionMs: Long): Int {
     return result
 }
 
-/** [syncActiveIndex] untuk baris LiveLyrics (Island/Ambient/lockscreen). */
+/**
+ * [syncActiveIndex] untuk baris LiveLyrics (Island/Ambient/lockscreen).
+ * @JvmName wajib, alasan sama seperti overload LyricsEntry di atas.
+ */
+@JvmName("syncActiveIndexLiveLine")
 fun List<LiveLine>.syncActiveIndex(positionMs: Long): Int {
     var lo = 0
     var hi = size - 1
