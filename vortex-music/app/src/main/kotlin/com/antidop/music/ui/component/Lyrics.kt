@@ -817,9 +817,11 @@ fun OriginalLyrics(
         while (isActive) {
             val scrubbing = sliderPositionProvider() != null
             delay(if (isPlaying || scrubbing) 16 else 250)
-            if (isPlaying || sliderPositionProvider() != null) {
-                syncOnce()
-            }
+            // Selalu sinkronkan, termasuk saat pause: dulu syncOnce
+            // dilewati saat pause sehingga seek saat jeda tidak
+            // tercermin di baris aktif sampai lagu diputar lagi.
+            // Nilai state yang sama tidak memicu recompose.
+            syncOnce()
         }
     }
 
@@ -886,7 +888,10 @@ fun OriginalLyrics(
                 } else if ((lastPreviewTime == 0L || currentLineIndex != previousLineIndex) && effectiveScrollLyrics) {
                     if (currentLineIndex != previousLineIndex) {
                         val centerTargetIndex = currentLineIndex
-                        performSmoothPageScroll(centerTargetIndex, 1500)
+                        // 550 ms: animasi lama 1500 ms membuat baris aktif
+                        // tiba jauh sesudah dinyanyikan lalu dibatalkan
+                        // target berikutnya di tengah jalan (patah-patah).
+                        performSmoothPageScroll(centerTargetIndex, 550)
                     }
                 }
                 if (currentLineIndex > 0) {

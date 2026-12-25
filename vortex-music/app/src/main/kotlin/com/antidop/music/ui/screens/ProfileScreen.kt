@@ -58,6 +58,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -758,8 +760,35 @@ fun ProfileScreen(
                             .weight(0.85f)
                             .height(38.dp)
                             .clip(RoundedCornerShape(19.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(19.dp))
+                            // Liquid glass netral translusen: gradasi kaca,
+                            // highlight tepi atas, border putih tipis.
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.16f),
+                                        Color.White.copy(alpha = 0.05f)
+                                    )
+                                )
+                            )
+                            .drawBehind {
+                                drawLine(
+                                    Color.White.copy(alpha = 0.38f),
+                                    Offset(19.dp.toPx(), 1.1f),
+                                    Offset(size.width - 19.dp.toPx(), 1.1f),
+                                    strokeWidth = 1.6f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.42f),
+                                        Color.White.copy(alpha = 0.12f)
+                                    )
+                                ),
+                                RoundedCornerShape(19.dp)
+                            )
                             .clickable {
                                 showOwnDbProfile = true
                                 ownDbProfileLoading = true
@@ -804,14 +833,14 @@ fun ProfileScreen(
                             fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary
+                            color = Color.White
                         )
                         Text(
                             text = displayHandle,
                             fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary,
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -821,12 +850,35 @@ fun ProfileScreen(
                             .weight(1.15f)
                             .height(38.dp)
                             .clip(RoundedCornerShape(19.dp))
+                            // Liquid glass netral yang sama dengan pill kiri;
+                            // fill merah solid dibuang.
                             .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFFE8262D).copy(alpha = 0.38f), Color.White.copy(alpha = 0.09f))
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.16f),
+                                        Color.White.copy(alpha = 0.05f)
+                                    )
                                 )
                             )
-                            .border(1.dp, Color(0xFFFF6B6B).copy(alpha = 0.45f), RoundedCornerShape(19.dp))
+                            .drawBehind {
+                                drawLine(
+                                    Color.White.copy(alpha = 0.38f),
+                                    Offset(19.dp.toPx(), 1.1f),
+                                    Offset(size.width - 19.dp.toPx(), 1.1f),
+                                    strokeWidth = 1.6f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.42f),
+                                        Color.White.copy(alpha = 0.12f)
+                                    )
+                                ),
+                                RoundedCornerShape(19.dp)
+                            )
                             .clickable { navController.navigate("listen_together") }
                             .semantics { contentDescription = "Dengar Bersama" }
                             .padding(horizontal = 14.dp),
@@ -834,7 +886,7 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.speaker_group),
+                            imageVector = Icons.Rounded.Headphones,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)

@@ -18,6 +18,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,7 +28,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -68,7 +68,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,16 +159,32 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         lyricsEntity?.lyrics?.let { runCatching { LyricsUtils.parseLyrics(it) }.getOrNull() }
             .orEmpty().filter { it.text.isNotBlank() && !it.isBackground }
     }
-    // Posisi kasar untuk progress & indeks baris aktif. Sorotan per kata
-    // membaca posisi tiap frame sendiri di KaraokeLyricText, jadi layar
-    // tidak recompose 60x/detik.
+    // Indeks baris aktif diperbarui tiap 16 ms dari posisi asli player
+    // + lyricsOffset per lagu (TANPA lead): polling lama 50 ms membuat
+    // pergantian baris telat sampai 50 ms dari nyanyian. State hanya
+    // ditulis saat indeks benar-benar berubah, jadi layar tidak
+    // recompose 60x/detik; posisi progress cukup 50 ms. Sorotan per
+    // kata membaca posisi tiap frame sendiri di KaraokeLyricText.
+    // Seek/pause/resume/ganti lagu langsung benar karena yang dibaca
+    // selalu currentPosition saat itu juga.
+    val lyricsOffsetMs = (song?.song?.lyricsOffset ?: 0).toLong()
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(1L) }
-    LaunchedEffect(meta?.id) {
+    var active by remember { mutableIntStateOf(0) }
+    LaunchedEffect(meta?.id, lines, lyricsOffsetMs) {
+        var lastProgressAt = 0L
         while (true) {
-            position = connection.player.currentPosition
-            duration = connection.player.duration.coerceAtLeast(1L)
-            delay(50)
+            val pos = connection.player.currentPosition
+            val idx = lines.indexOfLast { it.time <= pos + lyricsOffsetMs }
+                .coerceAtLeast(0)
+            if (idx != active) active = idx
+            val now = System.currentTimeMillis()
+            if (now - lastProgressAt >= 50L) {
+                lastProgressAt = now
+                position = pos
+                duration = connection.player.duration.coerceAtLeast(1L)
+            }
+            delay(16)
         }
     }
 
@@ -551,15 +569,26 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer {
                         tiltTick.longValue
-                        // Konsep referensi: latar DIAM. Yang bergerak
-                        // saat Gerak 3D hanya cover/subjek tengah;
-                        // latar, pill kiri, dan lirik tidak ikut geser
-                        // (parallax latar lama membuat smear makin
-                        // kelihatan). Klasik tetap seperti semula.
+                        // Lapisan terjauh: latar bergeser sangat kecil
+                        // BERLAWANAN tilt (skala 1,04 memberi margin 2%
+                        // per sisi, jauh di atas geseran 0,6% ini),
+                        // sementara lirik/pill/cover bergerak searah
+                        // dengan amplitudo bertingkat. Selisih arah +
+                        // amplitudo antarlapisan itulah kedalaman 3D-nya;
+                        // latar yang benar-benar diam membuat cover
+                        // terasa cuma mengambang di atas gambar datar.
                         val bgScale = if (glassy) 1.04f else 1.12f
                         scaleX = bgScale; scaleY = bgScale
-                        translationX = if (glassy) 0f else -tilt.curX * size.width * 0.016f * depthFactor
-                        translationY = if (glassy) 0f else -tilt.curY * size.height * 0.022f * depthFactor
+                        translationX = if (glassy) {
+                            -tilt.curX * size.width * 0.006f * depthFactor
+                        } else {
+                            -tilt.curX * size.width * 0.016f * depthFactor
+                        }
+                        translationY = if (glassy) {
+                            -tilt.curY * size.height * 0.008f * depthFactor
+                        } else {
+                            -tilt.curY * size.height * 0.022f * depthFactor
+                        }
                     }
             )
         } else {
@@ -585,7 +614,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         // vignette bawah tipis, persis seperti semula. Kaca: TIDAK ada
         // scrim/band hitam sama sekali (pengguna: "liriknya kek ada
         // garis hitam") — latar vivid utuh, keterbacaan lirik cukup
-        // shadow teks halus di LyricLineRow/KaraokeLyricText.
+        // shadow teks halus di LyricCarousel/KaraokeLyricText.
         if (!glassy) {
             Box(
                 Modifier.fillMaxSize().background(
@@ -683,21 +712,25 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             // tindih; tanpa foto urutan lama persis.
                             .zIndex(if (usePhoto) 2f else 0f)
                             .graphicsLayer {
+                                // Kartu/pill kiri lapisan depan-menengah:
+                                // foto custom amplitudo paling besar
+                                // (referensi), tanpa foto lebih kecil
+                                // tapi tetap di atas lirik & latar.
+                                // Hanya transform layer; isi kartu tidak
+                                // recompose per frame sensor. Gerak 3D
+                                // mati = tilt nol = rata dan diam.
+                                tiltTick.longValue
+                                cameraDistance = 11f * density
                                 if (usePhoto) {
-                                    // Gerak 3D referensi: kartu cover
-                                    // bergeser + rotationY paling besar
-                                    // (lapisan depan), subjek tengah
-                                    // amplitudo ~separuhnya, latar diam.
-                                    // Hanya transform layer; isi kartu
-                                    // tidak recompose per frame sensor.
-                                    // Gerak 3D mati = tilt target nol =
-                                    // kartu rata dan diam.
-                                    tiltTick.longValue
-                                    cameraDistance = 11f * density
                                     translationX = tilt.curX * 28.dp.toPx()
                                     translationY = tilt.curY * 17.dp.toPx()
                                     rotationY = tilt.curX * 10f
                                     rotationX = -tilt.curY * 6f
+                                } else {
+                                    translationX = tilt.curX * 10.dp.toPx() * depthFactor
+                                    translationY = tilt.curY * 6.dp.toPx() * depthFactor
+                                    rotationY = tilt.curX * 4f * depthFactor
+                                    rotationX = -tilt.curY * 2.5f * depthFactor
                                 }
                             }
                             .shadow(
@@ -932,15 +965,19 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                                         .graphicsLayer {
                                                             tiltTick.longValue
                                                             cameraDistance = 14f * density
-                                                            // Hanya cover yang bergerak.
+                                                            // Cover lapisan terdepan
+                                                            // tanpa foto: amplitudo
+                                                            // terbesar.
                                                             translationX = tilt.curX * 22.dp.toPx() * depthFactor
                                                             translationY = tilt.curY * 13.dp.toPx() * depthFactor
-                                                            rotationY = tilt.curX * 3f * depthFactor
-                                                            rotationX = -tilt.curY * 2f * depthFactor
+                                                            rotationY = tilt.curX * 5f * depthFactor
+                                                            rotationX = -tilt.curY * 3.5f * depthFactor
                                                         },
                                                     radius = 20.dp,
                                                     bordered = true,
                                                     shadowed = true,
+                                                    tilt = tilt,
+                                                    tiltTick = tiltTick,
                                                 )
                                             }
                                         }
@@ -970,6 +1007,18 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     val shape = RoundedCornerShape(24.dp)
                     Column(
                         Modifier.width(classicPanel)
+                            .graphicsLayer {
+                                // Kartu Klasik lapisan menengah: tilt
+                                // kecil searah, latar berlawanan besar,
+                                // lirik searah lebih besar — tiga
+                                // kedalaman berbeda, layout tidak berubah.
+                                tiltTick.longValue
+                                cameraDistance = 12f * density
+                                translationX = tilt.curX * 7.dp.toPx() * depthFactor
+                                translationY = tilt.curY * 4.dp.toPx() * depthFactor
+                                rotationY = tilt.curX * 3f * depthFactor
+                                rotationX = -tilt.curY * 2f * depthFactor
+                            }
                             .shadow(
                                 24.dp, shape, clip = false,
                                 ambientColor = Color.Black.copy(alpha = 0.50f),
@@ -993,6 +1042,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             Modifier.size(classicCover),
                             radius = 16.dp,
                             bordered = false,
+                            tilt = tilt,
+                            tiltTick = tiltTick,
                         )
                         Spacer(Modifier.height(12.dp))
                         titleBlock(true, Color.White)
@@ -1005,129 +1056,59 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 }
 
                 // ── Lirik / antrean ──
-                val listState = rememberLazyListState()
-                val lyricsOffsetMs = (song?.song?.lyricsOffset ?: 0).toLong()
-                val active = lines.indexOfLast { it.time <= position + lyricsOffsetMs }.coerceAtLeast(0)
-                var listHeightPx by remember { mutableIntStateOf(0) }
-                var lyricScrollPrimed by remember { mutableStateOf(false) }
-                // Carousel vertikal: baris aktif selalu digulir halus ke
-                // tepat tengah tumpukan, baris sebelum/
-                // sesudahnya mengecil+meredup menjauh seperti perspektif.
-                // Pertama kali langsung melompat (tanpa animasi panjang
-                // dari baris pertama saat lagu sudah di tengah).
-                LaunchedEffect(active, tab, lines.size, listHeightPx) {
-                    if (tab != 0) lyricScrollPrimed = false
-                    if (tab == 0 && lines.isNotEmpty() && listHeightPx > 0) {
-                        // Tanpa guard isScrollInProgress: guard lama
-                        // membuang giliran scroll saat baris aktif
-                        // berubah di tengah animasi, baris tertinggal
-                        // di bawah tengah. Pembatalan LaunchedEffect
-                        // sendiri yang me-retarget animasi.
-                        // Baris aktif tepat di TENGAH vertikal area lirik:
-                        // offset = setengah area dikurangi setengah tinggi
-                        // baris aktif (diukur dari layout bila terlihat,
-                        // perkiraan 72dp bila belum). Sesudah animasi,
-                        // koreksi diri dari layoutInfo nyata supaya tidak
-                        // meleset karena contentPadding/semantik offset —
-                        // dulu kombinasi padding asimetris + offset -44%
-                        // membuat baris aktif nyasar ke bawah tengah.
-                        val activeSize = listState.layoutInfo.visibleItemsInfo
-                            .firstOrNull { it.index == active }?.size
-                            ?: (72.dp.value * 2.6f).roundToInt()
-                        val offset = -(listHeightPx / 2 - activeSize / 2)
-                        if (!lyricScrollPrimed) {
-                            lyricScrollPrimed = true
-                            listState.scrollToItem(active, offset)
+                if (tab == 0) {
+                    // Carousel fraksional (bukan LazyColumn): posisi tiap
+                    // baris diinterpolasi kontinu dari indeks fraksional,
+                    // tinggi slot direservasi dari ukuran teks aktif
+                    // sehingga baris wrap tidak menggeser tetangga, dan
+                    // tidak ada dua teks digambar bertumpuk di slot yang
+                    // sama. Detail di LyricCarousel.
+                    LyricCarousel(
+                        lines = lines,
+                        active = active,
+                        scale = lyricScale,
+                        perspective3d = glassy,
+                        tilt = tilt,
+                        tiltTick = tiltTick,
+                        depthFactor = depthFactor,
+                        // Lapisan lirik di antara latar (hampir diam,
+                        // berlawanan) dan cover/subjek (paling besar):
+                        // amplitudo kecil saja supaya teks tetap terbaca.
+                        tiltMotion = if (glassy) {
+                            if (usePhoto) 0.45f else 0.35f
                         } else {
-                            listState.animateScrollToItem(active, offset)
-                        }
-                        val info = listState.layoutInfo
-                        val item = info.visibleItemsInfo
-                            .firstOrNull { it.index == active }
-                        if (item != null) {
-                            val viewportCenter =
-                                (info.viewportStartOffset + info.viewportEndOffset) / 2f
-                            val itemCenter = item.offset + item.size / 2f
-                            val delta = itemCenter - viewportCenter
-                            if (kotlin.math.abs(delta) > 4f) {
-                                listState.animateScrollBy(delta)
-                            }
-                        }
-                    }
-                }
-                LazyColumn(
-                    state = listState,
-                    // Kaca 1,08 (pasangan kolom tengah 0,95); Klasik
-                    // 1,25 persis seperti semula. TANPA scrim/band/panel
-                    // hitam di belakang lirik di kedua mode — yang lama
-                    // di Kaca terbaca sebagai garis/panel hitam.
-                    modifier = Modifier.weight(if (glassy) 1.08f else 1.25f)
-                        .fillMaxHeight()
-                        // Lirik layer tengah: parallax translasi sedang
-                        // searah tilt, di antara latar (besar berlawanan)
-                        // dan pill/cover (tilt). Tanpa rotasi: memutar layer
-                        // LazyColumn mahal dan teks miring tidak ada di
-                        // referensi. Klasik: diam total seperti semula.
-                        // Lirik DIAM saat tilt (hanya cover/subjek yang
-                        // bergerak); tumpukan perspektif antarbaris tetap.
-                        // Strip cadangan: pill (atas) dan chip (bawah) berada
-                        // di luar area lirik, jadi teks tidak pernah tertutup
-                        // chrome, baik saat chrome tampil maupun auto-hide.
-                        .padding(top = 46.dp, bottom = 62.dp, end = 2.dp)
-                        .onSizeChanged { listHeightPx = it.height },
-                    // Padding atas/bawah besar hanya untuk lirik: baris
-                    // pertama/terakhir pun bisa digulir ke tengah tumpukan.
-                    contentPadding = if (tab == 0) {
-                        // Simetris setengah area: baris pertama/terakhir
-                        // pun bisa tepat di tengah, tumpukan 3D seimbang
-                        // di atas dan bawah baris aktif.
-                        PaddingValues(vertical = areaHeight * 0.28f)
-                    } else {
-                        PaddingValues(top = 8.dp, bottom = 20.dp)
-                    },
-                ) {
-                    if (tab == 0) {
-                        if (lines.isEmpty()) {
-                            item {
-                                Text(
-                                    "Lirik belum tersedia untuk lagu ini",
-                                    color = Color.White.copy(alpha = 0.65f),
-                                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(top = 36.dp),
-                                )
-                            }
-                        }
-                        itemsIndexed(lines, key = { i, line -> "$i-${line.time}" }) { i, line ->
-                            LyricLineRow(
-                                line = line,
-                                nextStartMs = lines.getOrNull(i + 1)?.time,
-                                distance = i - active,
-                                scale = lyricScale,
-                                tilt = tilt,
-                                tiltTick = tiltTick,
-                                depthFactor = if (glassy) depthFactor else 0f,
-                                // Foto custom: lirik ikut tilt sangat
-                                // kecil (lapisan di belakang kartu
-                                // cover & subjek); tanpa foto lirik
-                                // diam seperti disetujui.
-                                tiltMotion = if (glassy && usePhoto) 0.45f
-                                    else if (glassy) 0f else depthFactor,
-                                perspective3d = glassy,
-                                positionProvider = { connection.player.currentPosition + lyricsOffsetMs },
-                                onClick = { connection.player.seekTo((line.time - lyricsOffsetMs).coerceAtLeast(0L)) },
+                            depthFactor
+                        },
+                        positionProvider = {
+                            connection.player.currentPosition + lyricsOffsetMs
+                        },
+                        onLineClick = { i ->
+                            connection.player.seekTo(
+                                (lines[i].time - lyricsOffsetMs).coerceAtLeast(0L)
                             )
-                        }
-                    } else {
+                        },
+                        modifier = Modifier.weight(if (glassy) 1.08f else 1.25f)
+                            .fillMaxHeight()
+                            // Strip cadangan: pill (atas) dan chip (bawah)
+                            // di luar area lirik, teks tidak pernah
+                            // tertutup chrome.
+                            .padding(top = 46.dp, bottom = 62.dp, end = 2.dp),
+                    )
+                } else {
+                    val listState = rememberLazyListState()
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.weight(if (glassy) 1.08f else 1.25f)
+                            .fillMaxHeight()
+                            .padding(top = 46.dp, bottom = 62.dp, end = 2.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
+                    ) {
                         itemsIndexed(queue.drop(currentIndex + 1)) { qi, window ->
                             val item = window.mediaItem.mediaMetadata
                             // Lagu berikutnya terdepan paling besar/terang,
                             // sesudahnya mengecil+meredup menjauh seperti
                             // tumpukan lirik. Ketuk = langsung putar.
                             val tier = qi.coerceAtMost(4)
-                            // Kaca: carousel perspektif sama seperti
-                            // lirik — terdekat besar/terang, menjauh
-                            // cepat mengecil/redup/miring. Klasik
-                            // nilai lama persis.
                             val rowAlpha = if (glassy) 1f - tier * 0.20f
                                 else 1f - tier * 0.16f
                             Row(
@@ -1141,8 +1122,6 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                             scaleY = rowScale * (1f - tier * 0.02f)
                                             transformOrigin = TransformOrigin(0f, 0.5f)
                                             rotationX = tier * -7f
-                                            // Parallax tilt kecil, makin
-                                            // jauh makin sedikit bergerak.
                                             translationX = tilt.curX *
                                                 (7f - tier * 1.2f).dp.toPx()
                                         }
@@ -1326,141 +1305,277 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
 }
 
 /**
- * Satu baris lirik tumpukan 3D: baris aktif besar tebal terdepan dengan
- * karaoke per kata; baris sebelum/sesudahnya makin kecil, redup, miring
- * perspektif (rotationX menjauh), dan blur sangat ringan makin jauh dari
- * aktif. Jarak antarbaris rapat; perpindahan aktif dianimasikan ukuran/
- * alpha/skala/rotasinya sementara daftar menggulir halus (carousel
- * vertikal di pemanggil). Blur teks hanya radius kecil untuk baris jauh
- * di API 31+ (Modifier.blur = RenderEffect); di bawah itu alpha+skala
- * saja yang bekerja. Parallax per baris mengikuti Gerak 3D: baris aktif
- * bergerak paling banyak, baris jauh paling sedikit.
+ * Carousel lirik Klasik + Kaca berbasis indeks FRAKSIONAL.
+ *
+ * Akar cacat lama (ghosting/tumpang tindih, lompat, patah-patah):
+ * LazyColumn.animateScrollToItem + koreksi animateScrollBy sesudahnya
+ * (dua animasi scroll berurutan), sementara tiap baris menganimasikan
+ * fontSize 20->32sp sehingga tinggi slot berubah terus selama animasi
+ * dan baris wrap 2 baris mengubah tinggi di tengah jalan; target
+ * scroll dihitung dari tinggi lama lalu dikoreksi lagi. Hasilnya teks
+ * lama & baru bertemu di posisi yang sama dan tetangga melompat.
+ *
+ * Di sini tidak ada scroll sama sekali:
+ * - Satu Animatable indeks fraksional bergerak ke baris aktif dengan
+ *   tween easing tanpa overshoot (bukan spring mantul); lompat jauh
+ *   (seek/ganti lagu) snap, bukan meluncur melewati banyak baris.
+ * - Semua baris dirender pada ukuran font AKTIF yang sama dan
+ *   diperkecil lewat graphicsLayer scale mengikuti jarak fraksional,
+ *   jadi metrik teks tidak pernah berubah/rewrap selama transisi.
+ * - Tinggi slot tiap baris direservasi sekali dari hasil ukur teks
+ *   pada ukuran aktif (baris wrap 2 baris memesan ruang 2 baris sejak
+ *   awal), sehingga tetangga tidak pernah melompat saat baris aktif
+ *   berganti. Pusat baris diinterpolasi kontinu dari pusat-pusat
+ *   slot tersebut.
+ * - Skala/alpha/blur/rotationX/parallax adalah fungsi kontinu jarak
+ *   fraksional dan dibaca di fase layer/layout, jadi transisi tidak
+ *   memicu recompose per frame. Karaoke per kata baris aktif tetap
+ *   membaca posisi player tiap frame di KaraokeLyricText.
  */
 @Composable
-private fun LyricLineRow(
-    line: LyricsEntry,
-    nextStartMs: Long?,
-    distance: Int,
+private fun LyricCarousel(
+    lines: List<LyricsEntry>,
+    active: Int,
     scale: Float,
+    perspective3d: Boolean,
     tilt: TiltState,
     tiltTick: androidx.compose.runtime.State<Long>,
     depthFactor: Float,
-    tiltMotion: Float = depthFactor,
-    // true = carousel perspektif 3D Kaca ala video referensi;
-    // false = nilai lama persis (Klasik tidak berubah).
-    perspective3d: Boolean = false,
+    tiltMotion: Float,
     positionProvider: () -> Long,
-    onClick: () -> Unit,
+    onLineClick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val isActive = distance == 0
-    val away = abs(distance).coerceAtMost(5)
-    val targetSize = (if (perspective3d) when (away) {
-        0 -> 32f
-        1 -> 20f
-        2 -> 18.5f
-        3 -> 17.5f
-        else -> 17f
-    } else when (away) {
-        0 -> 30.5f
-        1 -> 20.5f
-        2 -> 19f
-        else -> 18f
-    }) * scale
-    // Referensi: hanya baris aktif + tetangga terdekat yang terbaca
-    // jelas; makin jauh cepat redup (bukan tumpukan rata terang).
-    val targetAlpha = if (perspective3d) when {
-        isActive -> 1f
-        away == 1 -> 0.62f
-        away == 2 -> 0.42f
-        away == 3 -> 0.28f
-        else -> 0.18f
-    } else when {
-        isActive -> 1f
-        distance == -1 -> 0.74f
-        distance == 1 -> 0.74f
-        away == 2 -> 0.56f
-        away == 3 -> 0.44f
-        else -> 0.34f
-    }
-    val targetScale = if (perspective3d) 1f - away * 0.07f
-        else 1f - away * 0.035f
-    // Baris di atas aktif miring satu arah, di bawah arah sebaliknya
-    // (permukaan melengkung menjauh dari mata), +-9 derajat per baris
-    // dibatasi 28 derajat — terasa 3D, bukan sekadar mengambang.
-    val targetRotX = if (perspective3d)
-        (-distance * 9f).coerceIn(-28f, 28f)
-    else (-distance * 6f).coerceIn(-22f, 22f) * depthFactor
-    val size by animateFloatAsState(targetSize, tween(480, easing = FastOutSlowInEasing), label = "lyricSize")
-    val alpha by animateFloatAsState(targetAlpha, tween(480, easing = FastOutSlowInEasing), label = "lyricAlpha")
-    val rowScale by animateFloatAsState(targetScale, tween(480, easing = FastOutSlowInEasing), label = "lyricScale")
-    val rotX by animateFloatAsState(targetRotX, tween(480, easing = FastOutSlowInEasing), label = "lyricRotX")
-    Box(
-        Modifier.fillMaxWidth().clickable(onClick = onClick)
-            .graphicsLayer {
-                tiltTick.value
-                cameraDistance = 14f * density
-                scaleX = rowScale
-                // Foreshortening vertikal tambahan untuk baris jauh
-                // (Kaca saja): tumpukan terasa melengkung ke belakang.
-                scaleY = if (perspective3d) rowScale * (1f - away * 0.025f)
-                    else rowScale
-                transformOrigin = TransformOrigin(0f, 0.5f)
-                rotationX = rotX
-                // Baris aktif layer terdepan lirik; makin jauh makin
-                // sedikit ikut tilt (selisih gerak = kedalaman).
-                translationX = tilt.curX * (13 - away * 2.2f).dp.toPx() * tiltMotion
-                translationY = tilt.curY * (7 - away * 1.2f).dp.toPx() * tiltMotion
-            }
-            .then(
-                // Blur terbatas: hanya baris jauh Kaca (away 2..4,
-                // radius maks 2,2dp, API 31+); baris aktif/tetangga
-                // dan Klasik tanpa blur. Alpha+scale+rotationX yang
-                // membawa efeknya, blur hanya pelunak tepi jauh.
-                if (perspective3d && away in 2..4 &&
-                    android.os.Build.VERSION.SDK_INT >= 31
-                ) {
-                    Modifier.blur(((away - 1) * 1.1f).dp)
-                } else if (!perspective3d && away >= 3 &&
-                    android.os.Build.VERSION.SDK_INT >= 31
-                ) {
-                    Modifier.blur(((away - 2) * 0.9f).dp)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(
-                top = if (isActive) 12.dp else if (perspective3d) 4.dp else 5.dp,
-                bottom = if (isActive) 12.dp else if (perspective3d) 4.dp else 5.dp,
-                end = 6.dp,
-            ),
-    ) {
-        if (isActive) {
-            val words = remember(line, nextStartMs) { karaokeWords(line, nextStartMs) }
-            KaraokeLyricText(
-                words = words,
-                positionProvider = positionProvider,
-                fontSize = size.sp,
-                lineHeight = (size * 1.18f).sp,
-                dimAlpha = if (perspective3d) 0.42f else 0.48f,
-                // Tanpa band/panel hitam: keterbacaan dari shadow
-                // teks halus yang sedikit lebih tegas di Kaca.
-                shadow = Shadow(
-                    Color.Black.copy(alpha = if (perspective3d) 0.55f else 0.38f),
-                    Offset(0f, 2f), 14f,
-                ),
-            )
-        } else {
+    if (lines.isEmpty()) {
+        Box(modifier, contentAlignment = Alignment.CenterStart) {
             Text(
-                line.text,
-                style = TextStyle(
-                    fontSize = size.sp,
-                    lineHeight = (size * 1.2f).sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.4).sp,
-                    color = Color.White.copy(alpha = alpha),
-                    shadow = Shadow(Color.Black.copy(alpha = 0.60f), Offset(0f, 2f), 12f),
-                ),
+                "Lirik belum tersedia untuk lagu ini",
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
             )
+        }
+        return
+    }
+    val activeClamped = active.coerceIn(0, lines.lastIndex)
+    // Ganti lagu (daftar baru) = mulai tepat di baris aktif, tanpa
+    // meluncur dari posisi lagu sebelumnya.
+    val frac = remember(lines) { Animatable(activeClamped.toFloat()) }
+    LaunchedEffect(activeClamped, lines) {
+        val target = activeClamped.toFloat()
+        if (abs(target - frac.value) > 1.5f) {
+            frac.snapTo(target)
+        } else if (frac.value != target) {
+            frac.animateTo(
+                target,
+                tween(560, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+            )
+        }
+    }
+
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val activeFontSp = (if (perspective3d) 32f else 30.5f) * scale
+    val lineHeightSp = activeFontSp * 1.18f
+    val textStyle = remember(activeFontSp) {
+        TextStyle(
+            fontSize = activeFontSp.sp,
+            lineHeight = lineHeightSp.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.4).sp,
+            color = Color.White,
+        )
+    }
+    // Jendela baris yang digambar: cukup untuk mengisi area di atas dan
+    // di bawah baris aktif pada slot tersempit sekalipun.
+    val start = (activeClamped - 5).coerceAtLeast(0)
+    val end = (activeClamped + 5).coerceAtMost(lines.lastIndex)
+
+    BoxWithConstraints(modifier.clipToBounds()) {
+        val widthPx = with(density) { (maxWidth - 6.dp).toPx() }.roundToInt()
+            .coerceAtLeast(1)
+        val heightPx = with(density) { maxHeight.toPx() }
+        val gapPx = with(density) { 14.dp.toPx() }
+        // Reservasi tinggi slot: diukur pada font aktif + lebar nyata,
+        // sekali per jendela/lebar/ukuran. Baris wrap memesan tinggi
+        // wrap-nya sejak masih jadi tetangga, jadi tidak ada perubahan
+        // tinggi saat ia menjadi aktif.
+        val slotHeights = remember(lines, start, end, widthPx, activeFontSp, density.fontScale) {
+            (start..end).map { i ->
+                val measured = textMeasurer.measure(
+                    text = lines[i].text,
+                    style = textStyle,
+                    constraints = Constraints(maxWidth = widthPx),
+                ).size.height
+                measured + gapPx
+            }
+        }
+        // Pusat tiap slot relatif terhadap slot pertama jendela.
+        val centers = remember(slotHeights) {
+            val out = FloatArray(slotHeights.size)
+            for (k in 1 until slotHeights.size) {
+                out[k] = out[k - 1] + (slotHeights[k - 1] + slotHeights[k]) / 2f
+            }
+            out
+        }
+        // Pusat kontinu pada indeks fraksional: interpolasi linear antar
+        // pusat slot, ekstrapolasi tepi untuk satu frame saat seek jauh
+        // sebelum snap di effect berjalan.
+        fun centerAt(f: Float): Float {
+            if (centers.isEmpty()) return 0f
+            val rel = f - start
+            if (rel <= 0f) return centers[0] + rel * slotHeights[0]
+            if (rel >= centers.lastIndex) {
+                return centers[centers.lastIndex] +
+                    (rel - centers.lastIndex) * slotHeights[slotHeights.lastIndex]
+            }
+            val k = rel.toInt()
+            val t = rel - k
+            return centers[k] + (centers[k + 1] - centers[k]) * t
+        }
+
+        val scaleStops = if (perspective3d) {
+            floatArrayOf(1f, 0.64f, 0.595f, 0.565f, 0.545f, 0.53f)
+        } else {
+            floatArrayOf(1f, 0.70f, 0.655f, 0.625f, 0.605f, 0.59f)
+        }
+        val alphaStops = if (perspective3d) {
+            floatArrayOf(1f, 0.62f, 0.42f, 0.28f, 0.18f, 0.12f)
+        } else {
+            floatArrayOf(1f, 0.74f, 0.56f, 0.44f, 0.34f, 0.26f)
+        }
+        fun stopLerp(ad: Float, stops: FloatArray): Float {
+            if (ad >= stops.lastIndex) return stops[stops.lastIndex]
+            val k = ad.toInt()
+            val t = ad - k
+            return stops[k] + (stops[k + 1] - stops[k]) * t
+        }
+
+        // Baris jauh digambar dulu, baris aktif paling akhir (terdepan).
+        val drawOrder = (start..end).sortedByDescending { abs(it - activeClamped) }
+        for (i in drawOrder) {
+            val k = i - start
+            val line = lines[i]
+            val isActive = i == activeClamped
+            key(i, line.time) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .height(with(density) { slotHeights[k].toDp() })
+                        .offset {
+                            val y = heightPx / 2f +
+                                (centers[k] - centerAt(frac.value)) -
+                                slotHeights[k] / 2f
+                            IntOffset(0, y.roundToInt())
+                        }
+                        .graphicsLayer {
+                            tiltTick.value
+                            val d = i - frac.value
+                            val ad = abs(d)
+                            cameraDistance = 14f * density
+                            val s = stopLerp(ad, scaleStops)
+                            scaleX = s
+                            // Foreshortening vertikal baris jauh:
+                            // tumpukan terasa melengkung ke belakang.
+                            scaleY = if (perspective3d) {
+                                s * (1f - ad.coerceAtMost(4f) * 0.02f)
+                            } else {
+                                s
+                            }
+                            alpha = stopLerp(ad, alphaStops)
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            rotationX = if (perspective3d) {
+                                (-d * 9f).coerceIn(-28f, 28f)
+                            } else {
+                                (-d * 6f * depthFactor.coerceAtLeast(0.35f))
+                                    .coerceIn(-22f, 22f)
+                            }
+                            // Parallax tilt: baris aktif bergerak paling
+                            // banyak, makin jauh makin sedikit.
+                            translationX = tilt.curX *
+                                (13f - ad * 2.2f).coerceAtLeast(2f).dp.toPx() *
+                                tiltMotion
+                            translationY = tilt.curY *
+                                (7f - ad * 1.2f).coerceAtLeast(1f).dp.toPx() *
+                                tiltMotion
+                            // Blur kontinu mengikuti jarak (API 31+);
+                            // baris aktif & yang sedang mendekat tetap
+                            // tajam, tidak ada blur yang menyala mendadak.
+                            val blurDp = if (perspective3d) {
+                                (ad - 1.15f).coerceAtLeast(0f) * 1.1f
+                            } else {
+                                (ad - 2.15f).coerceAtLeast(0f) * 0.9f
+                            }.coerceAtMost(3.3f)
+                            renderEffect = if (
+                                blurDp > 0.05f &&
+                                android.os.Build.VERSION.SDK_INT >= 31
+                            ) {
+                                val r = blurDp.dp.toPx()
+                                BlurEffect(r, r, TileMode.Decal)
+                            } else {
+                                null
+                            }
+                        }
+                        .clickable { onLineClick(i) }
+                        .padding(end = 6.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (isActive) {
+                        // Bayangan berlapis di belakang teks aktif:
+                        // siluet teks yang sama, digeser berlawanan
+                        // tilt (cahaya seolah tetap) dan diburamkan,
+                        // di atas shadow teks bawaan KaraokeLyricText.
+                        // Offset dibaca di fase layer, tanpa recompose.
+                        Text(
+                            line.text,
+                            style = textStyle.copy(
+                                color = Color.Black.copy(alpha = 0.38f),
+                            ),
+                            modifier = Modifier
+                                .clearAndSetSemantics { }
+                                .graphicsLayer {
+                                    tiltTick.value
+                                    translationX = -tilt.curX * 7.dp.toPx() *
+                                        tiltMotion.coerceAtLeast(0.35f)
+                                    translationY = 3.dp.toPx() -
+                                        tilt.curY * 5.dp.toPx() *
+                                        tiltMotion.coerceAtLeast(0.35f)
+                                }
+                                .then(
+                                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                        Modifier.blur(7.dp)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                        )
+                        val words = remember(line, lines.getOrNull(i + 1)?.time) {
+                            karaokeWords(line, lines.getOrNull(i + 1)?.time)
+                        }
+                        KaraokeLyricText(
+                            words = words,
+                            positionProvider = positionProvider,
+                            fontSize = activeFontSp.sp,
+                            lineHeight = lineHeightSp.sp,
+                            dimAlpha = if (perspective3d) 0.42f else 0.48f,
+                            shadow = Shadow(
+                                Color.Black.copy(
+                                    alpha = if (perspective3d) 0.50f else 0.38f
+                                ),
+                                Offset(0f, 2f), 12f,
+                            ),
+                        )
+                    } else {
+                        Text(
+                            line.text,
+                            style = textStyle.copy(
+                                shadow = Shadow(
+                                    Color.Black.copy(alpha = 0.55f),
+                                    Offset(0f, 2f), 10f,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1472,37 +1587,104 @@ private fun CoverImage(
     radius: Dp,
     bordered: Boolean,
     shadowed: Boolean = true,
+    tilt: TiltState? = null,
+    tiltTick: androidx.compose.runtime.State<Long>? = null,
 ) {
     val shape = RoundedCornerShape(radius)
-    Box(
-        modifier
-            .then(
-                if (shadowed) Modifier.shadow(20.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
-                else Modifier
+    Box(modifier) {
+        // Bayangan lembut BERLAPIS di belakang kartu: dua siluet
+        // membulat yang diburamkan (API 31+), digeser berlawanan tilt
+        // Gerak 3D seolah cahaya tetap sementara kartu bergerak —
+        // inilah yang membuat cover terasa terangkat dari latar,
+        // bukan datar menempel. Di bawah API 31 / tanpa shadow,
+        // jatuh ke Modifier.shadow biasa.
+        if (shadowed && android.os.Build.VERSION.SDK_INT >= 31) {
+            Box(
+                Modifier.matchParentSize()
+                    .graphicsLayer {
+                        tiltTick?.value
+                        translationX = -(tilt?.curX ?: 0f) * 14.dp.toPx() + 4.dp.toPx()
+                        translationY = -(tilt?.curY ?: 0f) * 9.dp.toPx() + 16.dp.toPx()
+                    }
+                    .blur(26.dp)
+                    .background(Color.Black.copy(alpha = 0.42f), shape)
             )
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.10f))
-            .then(if (bordered) Modifier.border(1.dp, Color.White.copy(alpha = 0.38f), shape) else Modifier),
-    ) {
-        AsyncImage(
-            model = url, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        // Sheen diagonal tipis statis di permukaan cover; gerak parallax
-        // cover datang dari graphicsLayer pemanggil (mode kaca).
+            Box(
+                Modifier.matchParentSize()
+                    .graphicsLayer {
+                        tiltTick?.value
+                        translationX = -(tilt?.curX ?: 0f) * 7.dp.toPx() + 2.dp.toPx()
+                        translationY = -(tilt?.curY ?: 0f) * 5.dp.toPx() + 7.dp.toPx()
+                    }
+                    .blur(12.dp)
+                    .background(Color.Black.copy(alpha = 0.38f), shape)
+            )
+        }
         Box(
-            Modifier.fillMaxSize().background(
-                Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.12f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.08f),
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(360f, 360f),
+            Modifier.fillMaxSize()
+                .then(
+                    if (shadowed && android.os.Build.VERSION.SDK_INT < 31) {
+                        Modifier.shadow(20.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
+                    } else {
+                        Modifier
+                    }
+                )
+                .clip(shape)
+                .background(Color.White.copy(alpha = 0.10f))
+                .then(
+                    if (bordered) {
+                        // Highlight tepi kaca: terang di kiri-atas,
+                        // memudar ke kanan-bawah mengikuti arah cahaya.
+                        Modifier.border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.65f),
+                                    Color.White.copy(alpha = 0.18f),
+                                    Color.White.copy(alpha = 0.05f),
+                                    Color.Black.copy(alpha = 0.18f),
+                                )
+                            ),
+                            shape,
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
+        ) {
+            AsyncImage(
+                model = url, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Sheen diagonal tipis di permukaan cover + garis highlight
+            // tepi atas kaca; gerak parallax cover datang dari
+            // graphicsLayer pemanggil (mode kaca).
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.14f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.10f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(360f, 360f),
+                    )
                 )
             )
-        )
+            Box(
+                Modifier.fillMaxWidth().height(1.5.dp).align(Alignment.TopCenter)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.55f),
+                                Color.Transparent,
+                            )
+                        )
+                    )
+            )
+        }
     }
 }
 

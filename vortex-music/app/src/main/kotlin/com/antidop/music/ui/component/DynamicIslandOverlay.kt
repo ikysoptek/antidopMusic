@@ -539,7 +539,7 @@ fun DynamicIslandOverlay(
         val conn = playerConnection ?: return@LaunchedEffect
         while (isActive) {
             lyricPosMs = (conn.player.currentPosition + lyricsOffsetMs).coerceAtLeast(0L)
-            delay(if (isPlaying) 16L else 400L)
+            delay(if (isPlaying) 16L else 120L) // pause: seek cepat tercermin (dulu 400 ms telat)
         }
     }
 

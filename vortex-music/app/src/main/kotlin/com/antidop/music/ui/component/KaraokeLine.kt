@@ -35,10 +35,16 @@ fun KaraokeLine(
     var layoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
 
     Box(modifier = modifier) {
-        // Lapisan dasar redup (teks yang belum dinyanyikan)
+        // Lapisan dasar redup (teks yang belum dinyanyikan). Shadow
+        // dimatikan di lapisan ini: dua lapisan teks identik yang
+        // sama-sama ber-shadow menggambar bayangan dobel (ghosting);
+        // shadow cukup dari lapisan terang di atasnya.
         Text(
             text = text,
-            style = style.copy(color = brightColor.copy(alpha = dimAlpha)),
+            style = style.copy(
+                color = brightColor.copy(alpha = dimAlpha),
+                shadow = null,
+            ),
             maxLines = maxLines,
             softWrap = softWrap,
             overflow = overflow,

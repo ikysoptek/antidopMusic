@@ -362,6 +362,9 @@ internal fun DbMessageBubble(
                     style = ChatBubbleStyles.byId(chatBorderId),
                     isOwn = isOwn,
                     onClick = { menuOpen = true },
+                    // Kartu ruang: kaca bersih, bukan fill/ornamen balon
+                    // penuh; gaya balon hanya aksen garis tepi tipis.
+                    roomCard = allowRoomCard && message.roomId != null,
                 ) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                         if (message.replyUsername.isNotBlank()) {

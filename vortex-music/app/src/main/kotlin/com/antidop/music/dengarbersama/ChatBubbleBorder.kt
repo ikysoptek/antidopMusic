@@ -1,22 +1,22 @@
 /**
  * Antidop Musik Project (C) 2026
  *
- * Border balon chat Dengar Bersama: katalog gaya balon (mayoritas gratis,
- * sebagian level/streak, dua khusus developer paling mewah) + picker
+ * Border balon chat Dengar Bersama: katalog gaya balon + picker
  * "Pilih gaya balon" (pratinjau hidup di atas, grid 3 kolom di bawah).
- * Ornamen + animasi selalu di LUAR/di tepi balon; isi balon bersih supaya
- * teks tetap terbaca. Animasi dibaca di fase draw saja (drawBehind +
- * infiniteTransition) sehingga tidak memicu recomposition saat scroll.
+ *
+ * Setiap gaya punya BAHASA GERAK sendiri (ChatMotion): kelopak jatuh,
+ * petir menyambar, api menjilat tepi atas, naga melintas di atas balon,
+ * gerbang void berputar, dst. Bukan satu ornamen yang digeser-geser.
+ * Ornamen hidup di luar/di tepi balon dan diskalakan dari tinggi balon,
+ * jadi balon teks pendek tidak ditelan ornamen dan teks tetap terbaca.
+ *
+ * Performa: satu clock bersama untuk semua balon (SharedChatClock),
+ * fase hanya dibaca di fase draw (di dalam lambda Canvas), jadi tidak
+ * ada recomposition per frame untuk daftar chat maupun grid picker.
  */
 
 package com.antidop.music.dengarbersama
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,14 +46,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -61,9 +64,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,12 +78,28 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
-enum class ChatOrnament {
-    SPARKLE, STAR, HEART, FLOWER, LEAF, FLAME, BOLT, SNOW, MOON, GEM,
-    MUSIC, WAVE, ORBIT, CROWN, WING, BUBBLE, DIAMOND, SUN,
+/** Bahasa gerak khas tiap gaya; satu gaya = satu motion, tidak dibagi. */
+enum class ChatMotion {
+    PETALS, BUBBLES, LEAVES, SPARKLES, SUN, HEARTS, WAVES, VINES, POP,
+    STEAM, ICE, NOTES, SHOOTING_STAR, MOON, BLOSSOM, GEM, SWAY, DIAMOND,
+    RAIN, BUTTERFLY,
+    LIGHTNING, FLAMES, GALAXY, GOLD, PRISM, COMET, OVERDRIVE, SUPERNOVA,
+    SKY_KING,
+    TORCH, CONSTELLATION, AURA, DIVINE, ECLIPSE, CENTURY_FLAME,
+    ETERNAL_CROWN,
+    APOCALYPSE, DRAGON_STORM, GOLD_DRAGON, VOID, RED_STORM,
 }
 
 class ChatBubbleStyle(
@@ -85,12 +107,15 @@ class ChatBubbleStyle(
     val name: String,
     val colors: List<Color>,
     val accent: Color,
-    val ornament: ChatOrnament,
+    val motion: ChatMotion,
     val minLevel: Int = 0,
     val minStreak: Int = 0,
     val developerOnly: Boolean = false,
 ) {
     val isFree: Boolean get() = minLevel == 0 && minStreak == 0 && !developerOnly
+
+    /** Tier puncak (developer / level max / streak max): glow + ruang ornamen lebih lega. */
+    val isPeak: Boolean get() = developerOnly || minLevel >= 10 || minStreak >= 100
 
     fun isUnlocked(level: Int, streakDays: Int, isDeveloper: Boolean): Boolean = when {
         developerOnly -> isDeveloper
@@ -101,7 +126,9 @@ class ChatBubbleStyle(
 
     fun requirementLabel(): String = when {
         developerOnly -> "Developer"
+        minLevel >= 10 -> "Lv $minLevel · Max"
         minLevel > 0 -> "Lv $minLevel"
+        minStreak >= 100 -> "$minStreak hari · Max"
         minStreak > 0 -> "Streak $minStreak hari"
         else -> "Gratis"
     }
@@ -111,70 +138,135 @@ object ChatBubbleStyles {
     const val NONE_ID = "polos"
 
     private fun free(
-        id: String, name: String, c1: Long, c2: Long, accent: Long, ornament: ChatOrnament,
-    ) = ChatBubbleStyle(id, name, listOf(Color(c1), Color(c2)), Color(accent), ornament)
+        id: String, name: String, c1: Long, c2: Long, accent: Long, motion: ChatMotion,
+    ) = ChatBubbleStyle(id, name, listOf(Color(c1), Color(c2)), Color(accent), motion)
 
     private fun level(
         id: String, name: String, c1: Long, c2: Long, accent: Long,
-        ornament: ChatOrnament, minLevel: Int,
-    ) = ChatBubbleStyle(id, name, listOf(Color(c1), Color(c2)), Color(accent), ornament, minLevel = minLevel)
+        motion: ChatMotion, minLevel: Int,
+    ) = ChatBubbleStyle(
+        id, name, listOf(Color(c1), Color(c2)), Color(accent), motion, minLevel = minLevel,
+    )
 
     private fun streak(
         id: String, name: String, c1: Long, c2: Long, accent: Long,
-        ornament: ChatOrnament, minStreak: Int,
-    ) = ChatBubbleStyle(id, name, listOf(Color(c1), Color(c2)), Color(accent), ornament, minStreak = minStreak)
-
-    private fun dev(
-        id: String, name: String, colors: List<Long>, accent: Long, ornament: ChatOrnament,
+        motion: ChatMotion, minStreak: Int,
     ) = ChatBubbleStyle(
-        id, name, colors.map { Color(it) }, Color(accent), ornament, developerOnly = true,
+        id, name, listOf(Color(c1), Color(c2)), Color(accent), motion, minStreak = minStreak,
     )
 
+    private fun dev(
+        id: String, name: String, colors: List<Long>, accent: Long, motion: ChatMotion,
+    ) = ChatBubbleStyle(
+        id, name, colors.map { Color(it) }, Color(accent), motion, developerOnly = true,
+    )
+
+    // ID gaya lama tidak pernah berubah: pilihan tersimpan pengguna aman.
     val all: List<ChatBubbleStyle> = listOf(
-        // --- Gratis (18) ---
-        free("sakura", "Sakura", 0xFF5B2333, 0xFF8E3A56, 0xFFFFB7CE, ChatOrnament.FLOWER),
-        free("langit", "Langit Biru", 0xFF173A5E, 0xFF1F6F9F, 0xFF9ADCF5, ChatOrnament.BUBBLE),
-        free("mint", "Mint Segar", 0xFF11463B, 0xFF1B7A63, 0xFF8FF2D2, ChatOrnament.LEAF),
-        free("anggur", "Anggur", 0xFF3B2159, 0xFF6B3FA0, 0xFFD3A6FF, ChatOrnament.SPARKLE),
-        free("senja", "Senja", 0xFF5E2A17, 0xFFB3541E, 0xFFFFC38A, ChatOrnament.SUN),
-        free("mawar", "Mawar", 0xFF571E2C, 0xFF9C2B45, 0xFFFF9EBB, ChatOrnament.HEART),
-        free("ombak", "Ombak Laut", 0xFF0F3D4C, 0xFF17708C, 0xFF8FE8F2, ChatOrnament.WAVE),
-        free("hutan", "Sulur Hutan", 0xFF1E4023, 0xFF35713F, 0xFFA8E063, ChatOrnament.LEAF),
-        free("permen", "Permen Karet", 0xFF5E2450, 0xFFA63D8F, 0xFFFFB3E6, ChatOrnament.HEART),
-        free("kopi", "Kopi Susu", 0xFF3E2A1E, 0xFF7A5230, 0xFFE8C39A, ChatOrnament.SPARKLE),
-        free("es", "Es Kristal", 0xFF274B63, 0xFF4A90B8, 0xFFD6F4FF, ChatOrnament.SNOW),
-        free("melodi", "Melodi", 0xFF2A2150, 0xFF4C3D99, 0xFFBDB2FF, ChatOrnament.MUSIC),
-        free("bintang_kecil", "Bintang Kecil", 0xFF232946, 0xFF3E4A7A, 0xFFFFE29A, ChatOrnament.STAR),
-        free("bulan", "Bulan Sabit", 0xFF1F2A44, 0xFF35497A, 0xFFF5E6B8, ChatOrnament.MOON),
-        free("persik", "Persik", 0xFF63352B, 0xFFB06A4A, 0xFFFFD3B3, ChatOrnament.FLOWER),
-        free("zamrud", "Zamrud", 0xFF0E3B2E, 0xFF17785C, 0xFF7BF1C0, ChatOrnament.GEM),
-        free("lavender", "Lavender", 0xFF3A2E5C, 0xFF6E5AA8, 0xFFD9CCFF, ChatOrnament.FLOWER),
-        free("arang", "Arang Neon", 0xFF22252B, 0xFF333A45, 0xFF6EE7FF, ChatOrnament.DIAMOND),
-        // --- Level (6): animasi gerak jelas di luar balon ---
-        level("petir", "Petir", 0xFF2B2A12, 0xFF6B6216, 0xFFFFE94D, ChatOrnament.BOLT, 2),
-        level("api", "Api Membara", 0xFF4A1408, 0xFF9C2B0E, 0xFFFF9A3D, ChatOrnament.FLAME, 3),
-        level("galaksi", "Galaksi", 0xFF1B1140, 0xFF3D2A8F, 0xFFB79CFF, ChatOrnament.ORBIT, 4),
-        level("emas", "Emas Klasik", 0xFF4A3510, 0xFF8F6B1E, 0xFFFFD97A, ChatOrnament.CROWN, 5),
-        level("prisma", "Prisma", 0xFF123A4A, 0xFF5B2A86, 0xFF8FF7FF, ChatOrnament.GEM, 7),
-        level("overdrive", "Overdrive", 0xFF3D0A12, 0xFF8F1226, 0xFFFF5A6E, ChatOrnament.WING, 10),
-        // --- Streak (4): animasi gerak jelas di luar balon ---
-        streak("obor", "Obor Streak", 0xFF471D07, 0xFFA34A12, 0xFFFFB35C, ChatOrnament.FLAME, 3),
-        streak("rasi", "Rasi Bintang", 0xFF141E3D, 0xFF2C3E73, 0xFFCFE0FF, ChatOrnament.STAR, 7),
-        streak("aura", "Aura Anime", 0xFF3A1440, 0xFF7A2A8F, 0xFFF0A6FF, ChatOrnament.SPARKLE, 14),
-        streak("divine", "Divine", 0xFF3D3410, 0xFF8F7A2A, 0xFFFFF0B3, ChatOrnament.WING, 30),
-        // --- Developer (2): paling mewah ---
+        // --- Gratis (20) ---
+        free("sakura", "Sakura", 0xFF5B2333, 0xFF8E3A56, 0xFFFFB7CE, ChatMotion.PETALS),
+        free("langit", "Langit Biru", 0xFF173A5E, 0xFF1F6F9F, 0xFF9ADCF5, ChatMotion.BUBBLES),
+        free("mint", "Mint Segar", 0xFF11463B, 0xFF1B7A63, 0xFF8FF2D2, ChatMotion.LEAVES),
+        free("anggur", "Anggur", 0xFF3B2159, 0xFF6B3FA0, 0xFFD3A6FF, ChatMotion.SPARKLES),
+        free("senja", "Senja", 0xFF5E2A17, 0xFFB3541E, 0xFFFFC38A, ChatMotion.SUN),
+        free("mawar", "Mawar", 0xFF571E2C, 0xFF9C2B45, 0xFFFF9EBB, ChatMotion.HEARTS),
+        free("ombak", "Ombak Laut", 0xFF0F3D4C, 0xFF17708C, 0xFF8FE8F2, ChatMotion.WAVES),
+        free("hutan", "Sulur Hutan", 0xFF1E4023, 0xFF35713F, 0xFFA8E063, ChatMotion.VINES),
+        free("permen", "Permen Karet", 0xFF5E2450, 0xFFA63D8F, 0xFFFFB3E6, ChatMotion.POP),
+        free("kopi", "Kopi Susu", 0xFF3E2A1E, 0xFF7A5230, 0xFFE8C39A, ChatMotion.STEAM),
+        free("es", "Es Kristal", 0xFF274B63, 0xFF4A90B8, 0xFFD6F4FF, ChatMotion.ICE),
+        free("melodi", "Melodi", 0xFF2A2150, 0xFF4C3D99, 0xFFBDB2FF, ChatMotion.NOTES),
+        free("bintang_kecil", "Bintang Kecil", 0xFF232946, 0xFF3E4A7A, 0xFFFFE29A, ChatMotion.SHOOTING_STAR),
+        free("bulan", "Bulan Sabit", 0xFF1F2A44, 0xFF35497A, 0xFFF5E6B8, ChatMotion.MOON),
+        free("persik", "Persik", 0xFF63352B, 0xFFB06A4A, 0xFFFFD3B3, ChatMotion.BLOSSOM),
+        free("zamrud", "Zamrud", 0xFF0E3B2E, 0xFF17785C, 0xFF7BF1C0, ChatMotion.GEM),
+        free("lavender", "Lavender", 0xFF3A2E5C, 0xFF6E5AA8, 0xFFD9CCFF, ChatMotion.SWAY),
+        free("arang", "Arang Neon", 0xFF22252B, 0xFF333A45, 0xFF6EE7FF, ChatMotion.DIAMOND),
+        free("hujan", "Hujan Rintik", 0xFF1C2E44, 0xFF2E5A7A, 0xFFA8D8FF, ChatMotion.RAIN),
+        free("kupu", "Kupu Senja", 0xFF3D2340, 0xFF7A3D6E, 0xFFFFB3E0, ChatMotion.BUTTERFLY),
+        // --- Level (9), dua di antaranya Level Max Lv10 ---
+        level("petir", "Petir", 0xFF2B2A12, 0xFF6B6216, 0xFFFFE94D, ChatMotion.LIGHTNING, 2),
+        level("api", "Api Membara", 0xFF4A1408, 0xFF9C2B0E, 0xFFFF9A3D, ChatMotion.FLAMES, 3),
+        level("galaksi", "Galaksi", 0xFF1B1140, 0xFF3D2A8F, 0xFFB79CFF, ChatMotion.GALAXY, 4),
+        level("emas", "Emas Klasik", 0xFF4A3510, 0xFF8F6B1E, 0xFFFFD97A, ChatMotion.GOLD, 5),
+        level("prisma", "Prisma", 0xFF123A4A, 0xFF5B2A86, 0xFF8FF7FF, ChatMotion.PRISM, 7),
+        level("komet", "Komet Melintas", 0xFF0F2E3D, 0xFF1E6E7A, 0xFF9AF2FF, ChatMotion.COMET, 9),
+        level("overdrive", "Overdrive", 0xFF3D0A12, 0xFF8F1226, 0xFFFF5A6E, ChatMotion.OVERDRIVE, 10),
+        level("supernova", "Supernova", 0xFF2E0F3D, 0xFF6E1E5A, 0xFFFFD1F2, ChatMotion.SUPERNOVA, 10),
+        level("raja_langit", "Raja Langit", 0xFF33240A, 0xFF7A5A14, 0xFFFFE29A, ChatMotion.SKY_KING, 10),
+        // --- Streak (7), dua di antaranya Streak Max 100 hari ---
+        streak("obor", "Obor Streak", 0xFF471D07, 0xFFA34A12, 0xFFFFB35C, ChatMotion.TORCH, 3),
+        streak("rasi", "Rasi Bintang", 0xFF141E3D, 0xFF2C3E73, 0xFFCFE0FF, ChatMotion.CONSTELLATION, 7),
+        streak("aura", "Aura Anime", 0xFF3A1440, 0xFF7A2A8F, 0xFFF0A6FF, ChatMotion.AURA, 14),
+        streak("divine", "Divine", 0xFF3D3410, 0xFF8F7A2A, 0xFFFFF0B3, ChatMotion.DIVINE, 30),
+        streak("gerhana", "Gerhana", 0xFF101018, 0xFF2A2A3D, 0xFFFFC38A, ChatMotion.ECLIPSE, 60),
+        streak("abad_api", "Abad Api", 0xFF330A05, 0xFF8F1E0E, 0xFFFFB35C, ChatMotion.CENTURY_FLAME, 100),
+        streak("mahkota_abadi", "Mahkota Abadi", 0xFF2E2408, 0xFF7A6214, 0xFFFFE9A8, ChatMotion.ETERNAL_CROWN, 100),
+        // --- Developer (5): paling mewah dan ramai ---
         dev(
             "apocalypse", "Apocalypse",
-            listOf(0xFF2A0505, 0xFF6E0E14, 0xFFB3541E), 0xFFFFB35C, ChatOrnament.WING,
+            listOf(0xFF2A0505, 0xFF6E0E14, 0xFFB3541E), 0xFFFFB35C, ChatMotion.APOCALYPSE,
         ),
         dev(
             "badai_naga", "Badai Naga",
-            listOf(0xFF0A1E33, 0xFF123F6E, 0xFF1E7A8F), 0xFF8FE8FF, ChatOrnament.BOLT,
+            listOf(0xFF0A1E33, 0xFF123F6E, 0xFF1E7A8F), 0xFF8FE8FF, ChatMotion.DRAGON_STORM,
+        ),
+        dev(
+            "naga_emas", "Naga Emas",
+            listOf(0xFF241A05, 0xFF5E470E, 0xFF9C7A1E), 0xFFFFD97A, ChatMotion.GOLD_DRAGON,
+        ),
+        dev(
+            "gerbang_void", "Gerbang Void",
+            listOf(0xFF0A0518, 0xFF2A1152, 0xFF4C1E8F), 0xFFC49AFF, ChatMotion.VOID,
+        ),
+        dev(
+            "badai_merah", "Badai Petir Merah",
+            listOf(0xFF1A0508, 0xFF4A0A12, 0xFF8F1226), 0xFFFF6B6B, ChatMotion.RED_STORM,
         ),
     )
 
     fun byId(id: String?): ChatBubbleStyle? =
         if (id.isNullOrBlank() || id == NONE_ID) null else all.firstOrNull { it.id == id }
+}
+
+// ---------------------------------------------------------------------------
+// Clock animasi bersama: satu loop untuk seluruh balon di layar. Fase
+// 0..1 per 12 detik, dibaca hanya di fase draw.
+// ---------------------------------------------------------------------------
+
+private object SharedChatClock {
+    val phase = mutableFloatStateOf(0f)
+    private var users = 0
+    private var job: Job? = null
+
+    fun acquire() {
+        if (users++ > 0) return
+        job = CoroutineScope(Dispatchers.Main.immediate).launch {
+            val start = System.nanoTime()
+            while (isActive) {
+                val elapsedSec = (System.nanoTime() - start) / 1_000_000_000f
+                phase.floatValue = (elapsedSec % 12f) / 12f
+                delay(16L)
+            }
+        }
+    }
+
+    fun release() {
+        users = (users - 1).coerceAtLeast(0)
+        if (users == 0) {
+            job?.cancel()
+            job = null
+        }
+    }
+}
+
+@Composable
+private fun rememberSharedChatPhase(): State<Float> {
+    DisposableEffect(Unit) {
+        SharedChatClock.acquire()
+        onDispose { SharedChatClock.release() }
+    }
+    return SharedChatClock.phase
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +279,7 @@ internal fun ChatBubbleSurface(
     isOwn: Boolean,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    roomCard: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(
@@ -194,51 +287,86 @@ internal fun ChatBubbleSurface(
         bottomStart = if (isOwn) 20.dp else 6.dp,
         bottomEnd = if (isOwn) 6.dp else 20.dp,
     )
+    if (roomCard) {
+        // Kartu ruang di obrolan umum: kaca bersih rapi, TANPA fill dan
+        // ornamen balon penuh. Gaya balon pengirim hanya jadi aksen garis
+        // tepi tipis, supaya kartu tidak norak dan teks tetap dominan.
+        val edge = style?.accent?.copy(alpha = 0.38f) ?: DbStroke
+        Box(
+            modifier
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.045f)),
+                    ),
+                )
+                .border(1.dp, edge, shape)
+                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        ) {
+            content()
+        }
+        return
+    }
     if (style == null) {
         GlassSurface(shape = shape, strong = isOwn, modifier = modifier, onClick = onClick) {
             content()
         }
         return
     }
-    val transition = rememberInfiniteTransition(label = "chatBorder")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "chatBorderPhase",
-    )
-    val animated = !style.isFree
-    Box(modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
+    val phaseState = rememberSharedChatPhase()
+    // Ruang luar balon untuk ornamen; tier puncak sedikit lebih lega
+    // (sayap/naga) tapi tetap proporsional, tidak menggeser layout chat.
+    val padH = if (style.isPeak) 15.dp else 12.dp
+    val padV = if (style.isPeak) 13.dp else 11.dp
+    Box(modifier.padding(horizontal = padH, vertical = padV)) {
         Box(
             Modifier
                 .clip(shape)
                 .background(Brush.linearGradient(style.colors))
                 .border(
-                    1.2.dp,
+                    if (style.isPeak) 1.6.dp else 1.2.dp,
                     Brush.linearGradient(
                         listOf(style.accent.copy(alpha = 0.95f), style.accent.copy(alpha = 0.35f)),
                     ),
                     shape,
                 )
+                .drawBehind {
+                    // Highlight kaca tipis di tepi atas, di dalam balon.
+                    drawLine(
+                        Color.White.copy(alpha = 0.22f),
+                        Offset(20.dp.toPx(), 1.2f),
+                        Offset(size.width - 20.dp.toPx(), 1.2f),
+                        strokeWidth = 1.6f,
+                        cap = StrokeCap.Round,
+                    )
+                }
                 .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         ) {
             content()
         }
         Canvas(Modifier.matchParentSize().graphicsLayer { clip = false }) {
-            // matchParentSize menempel ke balon; ornamen digambar meluap
-            // keluar tepi balon (padding luar memberi ruangnya).
-            drawChatOrnaments(style, phase, animated)
+            // Dibaca di sini = fase draw saja; ornamen meluap keluar tepi
+            // balon ke ruang padding di sekelilingnya.
+            drawChatMotion(style, phaseState.value)
         }
     }
 }
 
+// ---------------------------------------------------------------------------
+// Util gerak
+// ---------------------------------------------------------------------------
+
+private fun fract(x: Float): Float = x - floor(x)
+
+private fun hash01(i: Int, seed: Int = 0): Float =
+    fract(sin(i * 127.1f + seed * 311.7f) * 43758.5453f)
+
+private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
 /** Titik pada keliling persegi membulat (parameter 0..1 searah jarum jam). */
 private fun perimeterPoint(w: Float, h: Float, t: Float): Offset {
     val per = 2f * (w + h)
-    var d = ((t % 1f) + 1f) % 1f * per
+    var d = fract(t) * per
     if (d < w) return Offset(d, 0f)
     d -= w
     if (d < h) return Offset(w, d)
@@ -248,302 +376,1237 @@ private fun perimeterPoint(w: Float, h: Float, t: Float): Offset {
     return Offset(0f, h - d)
 }
 
-private fun DrawScope.drawChatOrnaments(style: ChatBubbleStyle, phase: Float, animated: Boolean) {
+/**
+ * Gambar motion khas gaya. `u` = unit ornamen dari tinggi balon
+ * (balon pendek = ornamen kecil, tidak menelan teks). `mini` mengurangi
+ * jumlah partikel untuk mini-balon grid picker.
+ */
+private fun DrawScope.drawChatMotion(style: ChatBubbleStyle, phase: Float) {
     val w = size.width
     val h = size.height
-    val accent = style.accent
-    val radius = 20.dp.toPx()
+    val a = style.accent
+    val soft = lerp(a, Color.White, 0.45f)
+    val u = min(h * 0.20f, 12.dp.toPx()).coerceAtLeast(4.dp.toPx())
+    val mini = w < 110.dp.toPx()
+    val n = if (mini) 4 else 7
 
-    if (style.developerOnly) {
-        // Glow berdenyut mengelilingi balon.
-        val pulse = 0.5f + 0.5f * sin(phase * 2f * PI.toFloat() * 2f)
+    if (style.isPeak) {
+        // Glow berdenyut mengelilingi balon, khusus tier puncak.
+        val pulse = 0.5f + 0.5f * sin(phase * 4f * PI.toFloat())
         for (i in 3 downTo 1) {
             drawRoundRect(
-                color = accent.copy(alpha = 0.05f + 0.05f * pulse),
+                color = a.copy(alpha = 0.045f + 0.05f * pulse),
                 topLeft = Offset(-i * 3.5f, -i * 3.5f),
                 size = Size(w + i * 7f, h + i * 7f),
-                cornerRadius = CornerRadius(radius + i * 3.5f),
+                cornerRadius = CornerRadius(20.dp.toPx() + i * 3.5f),
                 style = Stroke(width = 3.5f),
             )
         }
-        // Sayap di kedua sisi balon.
-        drawWing(Offset(2f, h * 0.42f), -1f, accent, phase)
-        drawWing(Offset(w - 2f, h * 0.42f), 1f, accent, phase)
-        // Mahkota di tengah atas.
-        drawOrnament(ChatOrnament.CROWN, Offset(w / 2f, -2f), 11.dp.toPx(), accent, 1f, phase)
     }
 
-    if (animated) {
-        // Garis energi mengalir mengelilingi perimeter.
-        val dash = PathEffect.dashPathEffect(
-            floatArrayOf(14f, 10f),
-            phase = -phase * 240f,
-        )
-        drawRoundRect(
-            color = accent.copy(alpha = 0.85f),
-            topLeft = Offset(-3f, -3f),
-            size = Size(w + 6f, h + 6f),
-            cornerRadius = CornerRadius(radius + 3f),
-            style = Stroke(width = 2.2f, pathEffect = dash),
-        )
-        // Ornamen berjalan mengelilingi balon.
-        val count = if (style.developerOnly) 10 else 7
-        for (i in 0 until count) {
-            val t = phase + i.toFloat() / count
-            val p = perimeterPoint(w, h, t)
-            val twinkle = 0.55f + 0.45f * sin((phase * 6f + i * 1.7f) * PI.toFloat())
-            drawOrnament(
-                style.ornament, p,
-                (if (style.developerOnly) 8.5f else 7.5f).dp.toPx() * twinkle.coerceIn(0.6f, 1.15f),
-                accent, twinkle.coerceIn(0.35f, 1f), phase + i * 0.13f,
-            )
-        }
-        // Partikel melayang di luar balon.
-        val particles = if (style.developerOnly) 16 else 9
-        for (i in 0 until particles) {
-            val seed = i * 0.618f
-            val px = ((seed * 7.31f) % 1f) * w
-            val rise = ((phase * (0.7f + seed % 0.5f) + seed) % 1f)
-            val py = h + 6f - rise * (h + 16f)
-            val side = if (i % 2 == 0) -7f else w + 7f
-            val x = if (i % 3 == 0) px else side + sin((phase * 4f + i) * PI.toFloat()) * 3f
-            drawCircle(
-                color = accent.copy(alpha = (1f - rise) * 0.8f),
-                radius = 1.6f + (i % 3),
-                center = Offset(x, py),
-            )
-        }
-    } else {
-        // Gratis: ornamen sudut statis + kilau ringan bergeser.
-        val corners = listOf(
-            Offset(0f, 0f), Offset(w, 0f), Offset(0f, h), Offset(w, h),
-            Offset(w / 2f, 0f), Offset(w / 2f, h),
-        )
-        corners.forEachIndexed { index, p ->
-            val twinkle = 0.7f + 0.3f * sin((phase * 3f + index * 1.3f) * PI.toFloat())
-            drawOrnament(
-                style.ornament, p, 7.dp.toPx() * twinkle, accent,
-                twinkle.coerceIn(0.45f, 1f), phase,
-            )
-        }
-    }
-}
-
-private fun DrawScope.drawWing(anchor: Offset, dir: Float, color: Color, phase: Float) {
-    val flap = sin(phase * 2f * PI.toFloat() * 2f) * 4f
-    for (feather in 0..3) {
-        val len = (30f - feather * 5f).dp.toPx() / 3f
-        val y = anchor.y + feather * 7f + flap * (feather * 0.4f)
-        val path = Path().apply {
-            moveTo(anchor.x, y)
-            quadraticBezierTo(
-                anchor.x + dir * len * 0.6f, y - 10f - feather * 2f,
-                anchor.x + dir * len, y + 3f,
-            )
-            quadraticBezierTo(
-                anchor.x + dir * len * 0.55f, y + 6f,
-                anchor.x, y + 7f,
-            )
-            close()
-        }
-        drawPath(path, color.copy(alpha = 0.85f - feather * 0.14f))
-    }
-}
-
-private fun DrawScope.drawOrnament(
-    kind: ChatOrnament,
-    center: Offset,
-    r: Float,
-    color: Color,
-    alpha: Float,
-    phase: Float,
-) {
-    val c = color.copy(alpha = alpha)
-    when (kind) {
-        ChatOrnament.SPARKLE, ChatOrnament.STAR -> {
-            val path = Path()
-            val points = if (kind == ChatOrnament.SPARKLE) 4 else 5
-            val inner = if (kind == ChatOrnament.SPARKLE) 0.28f else 0.48f
-            for (i in 0 until points * 2) {
-                val ang = -PI / 2 + i * PI / points + phase * 0.6f
-                val rad = if (i % 2 == 0) r else r * inner
-                val x = center.x + (cos(ang) * rad).toFloat()
-                val y = center.y + (sin(ang) * rad).toFloat()
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    when (style.motion) {
+        ChatMotion.PETALS -> {
+            // Kelopak jatuh menyapu di sisi luar balon, berputar pelan.
+            for (i in 0 until n + 2) {
+                val fall = fract(phase * 2f + hash01(i, 1))
+                val sideX = if (i % 2 == 0) -u * 0.55f else w + u * 0.55f
+                val x = sideX + sin((phase * 3f + i * 1.9f) * PI.toFloat()) * u * 0.45f
+                val y = -u + fall * (h + 2f * u)
+                drawPetal(
+                    Offset(x, y), u * (0.55f + hash01(i, 2) * 0.4f),
+                    phase * 360f + i * 47f, a, (1f - fall * 0.35f) * 0.95f,
+                )
             }
-            path.close()
-            drawPath(path, c)
+            drawPetal(Offset(w * 0.16f, -u * 0.35f), u * 0.7f, phase * 360f, soft, 0.9f)
+            drawPetal(Offset(w * 0.84f, -u * 0.35f), u * 0.7f, -phase * 360f, soft, 0.9f)
         }
-        ChatOrnament.HEART -> {
-            drawCircle(c, r * 0.52f, Offset(center.x - r * 0.42f, center.y - r * 0.25f))
-            drawCircle(c, r * 0.52f, Offset(center.x + r * 0.42f, center.y - r * 0.25f))
-            val path = Path().apply {
-                moveTo(center.x - r * 0.92f, center.y - r * 0.05f)
-                lineTo(center.x + r * 0.92f, center.y - r * 0.05f)
-                lineTo(center.x, center.y + r)
-                close()
+        ChatMotion.BUBBLES -> {
+            // Gelembung naik di kedua sisi, bergoyang, memudar di atas.
+            for (i in 0 until n + 3) {
+                val rise = fract(phase * 2f + hash01(i, 3))
+                val sideX = if (i % 2 == 0) -u * 0.6f else w + u * 0.6f
+                val x = sideX + sin((phase * 5f + i * 2.1f) * PI.toFloat()) * u * 0.3f
+                val y = h + u * 0.6f - rise * (h + 2.2f * u)
+                drawBubbleRing(
+                    Offset(x, y), u * (0.32f + hash01(i, 4) * 0.42f),
+                    a, (1f - rise) * 0.9f + 0.1f,
+                )
             }
-            drawPath(path, c)
         }
-        ChatOrnament.FLOWER -> {
-            for (i in 0 until 5) {
-                val ang = i * 2 * PI / 5 + phase * 0.8f
+        ChatMotion.LEAVES -> {
+            // Daun berputar mengelilingi balon dalam lintasan elips.
+            for (i in 0 until n) {
+                val ang = (phase + i.toFloat() / n) * 2f * PI.toFloat()
+                val x = w / 2f + cos(ang) * (w / 2f + u * 0.55f)
+                val y = h / 2f + sin(ang) * (h / 2f + u * 0.75f)
+                drawLeaf(
+                    Offset(x, y), u * 0.62f, phase * 360f + i * 60f,
+                    a, 0.55f + 0.45f * abs(sin(ang)),
+                )
+            }
+        }
+        ChatMotion.SPARKLES -> {
+            // Kilau bintang empat meletup bergantian di sekeliling tepi.
+            for (i in 0 until n + 3) {
+                val p = perimeterPoint(w, h, hash01(i, 5))
+                val pop = 0.5f + 0.5f * sin((phase * 6f + i * 1.37f) * PI.toFloat())
+                val out = Offset(
+                    (p.x - w / 2f).coerceIn(-1f, 1f) * u * 0.5f,
+                    (p.y - h / 2f).coerceIn(-1f, 1f) * u * 0.5f,
+                )
+                drawStar4(p + out, u * (0.35f + pop * 0.55f), a, 0.35f + pop * 0.65f, phase * 180f + i * 30f)
+            }
+        }
+        ChatMotion.SUN -> {
+            // Matahari di sudut kanan atas, sinarnya berputar + glow denyut.
+            val c = Offset(w - u * 0.2f, -u * 0.45f)
+            val pulse = 0.85f + 0.15f * sin(phase * 4f * PI.toFloat())
+            drawCircle(a.copy(alpha = 0.18f), u * 1.5f * pulse, c)
+            for (i in 0 until 8) {
+                val ang = i * PI.toFloat() / 4f + phase * 2f * PI.toFloat() * 0.5f
+                drawLine(
+                    a.copy(alpha = 0.9f),
+                    c + Offset(cos(ang) * u * 0.85f, sin(ang) * u * 0.85f),
+                    c + Offset(cos(ang) * u * 1.3f * pulse, sin(ang) * u * 1.3f * pulse),
+                    strokeWidth = 2.4f, cap = StrokeCap.Round,
+                )
+            }
+            drawCircle(a, u * 0.68f, c)
+            drawCircle(soft, u * 0.42f, c)
+            drawStar4(Offset(u * 0.3f, -u * 0.4f), u * 0.5f, soft, 0.8f, phase * 180f)
+        }
+        ChatMotion.HEARTS -> {
+            // Hati melayang naik di sisi luar sambil berdenyut.
+            for (i in 0 until n) {
+                val rise = fract(phase * 2f + hash01(i, 6))
+                val sideX = if (i % 2 == 0) -u * 0.65f else w + u * 0.65f
+                val x = sideX + sin((phase * 4f + i * 1.7f) * PI.toFloat()) * u * 0.35f
+                val y = h + u * 0.5f - rise * (h + 2f * u)
+                val beat = 1f + 0.18f * sin((phase * 8f + i) * PI.toFloat())
+                drawHeart(Offset(x, y), u * 0.55f * beat, a, (1f - rise * 0.6f))
+            }
+        }
+        ChatMotion.WAVES -> {
+            // Dua gelombang berjalan menyusuri tepi atas dan bawah.
+            for (row in 0..1) {
+                val baseY = if (row == 0) -u * 0.55f else h + u * 0.55f
+                val path = Path()
+                val steps = 28
+                for (i in 0..steps) {
+                    val x = i.toFloat() / steps * w
+                    val y = baseY + sin(
+                        i.toFloat() / steps * 4f * PI.toFloat() +
+                            (if (row == 0) -phase else phase) * 6f * PI.toFloat(),
+                    ) * u * 0.34f
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(
+                    path, (if (row == 0) soft else a).copy(alpha = 0.9f),
+                    style = Stroke(width = 2.6f, cap = StrokeCap.Round),
+                )
+            }
+            drawBubbleRing(Offset(w * 0.12f, -u * 0.9f), u * 0.4f, soft, 0.8f)
+            drawBubbleRing(Offset(w * 0.88f, h + u * 0.9f), u * 0.4f, soft, 0.8f)
+        }
+        ChatMotion.VINES -> {
+            // Sulur melingkar tumbuh di sudut atas, daun bergoyang di tepi.
+            drawTendril(Offset(u * 0.4f, -u * 0.2f), u, 1f, a, phase)
+            drawTendril(Offset(w - u * 0.4f, -u * 0.2f), u, -1f, a, phase + 0.4f)
+            for (i in 0 until n) {
+                val x = (i + 0.5f) / n * w
+                val sway = sin((phase * 4f + i * 1.3f) * PI.toFloat()) * 14f
+                drawLeaf(Offset(x, -u * 0.45f), u * 0.5f, sway - 20f, if (i % 2 == 0) a else soft, 0.95f)
+            }
+        }
+        ChatMotion.POP -> {
+            // Lingkaran permen meletup: cincin membesar lalu memudar.
+            for (i in 0 until n + 2) {
+                val p = perimeterPoint(w, h, hash01(i, 7))
+                val out = Offset(
+                    (p.x - w / 2f).coerceIn(-1f, 1f) * u * 0.55f,
+                    (p.y - h / 2f).coerceIn(-1f, 1f) * u * 0.55f,
+                )
+                val pop = fract(phase * 2f + hash01(i, 8))
                 drawCircle(
-                    c.copy(alpha = alpha * 0.85f), r * 0.52f,
-                    Offset(
-                        center.x + (cos(ang) * r * 0.62).toFloat(),
-                        center.y + (sin(ang) * r * 0.62).toFloat(),
+                    a.copy(alpha = (1f - pop) * 0.85f), u * (0.25f + pop * 0.85f),
+                    p + out, style = Stroke(width = 2.2f),
+                )
+                drawCircle(soft.copy(alpha = 0.9f), u * 0.2f, p + out)
+            }
+        }
+        ChatMotion.STEAM -> {
+            // Uap kopi melengkung naik dari tepi atas balon.
+            for (i in 0 until 3) {
+                val x = w * (0.3f + i * 0.2f)
+                val sway = sin((phase * 4f + i * 2f) * PI.toFloat()) * u * 0.4f
+                val path = Path().apply {
+                    moveTo(x, -u * 0.25f)
+                    cubicTo(
+                        x - u * 0.55f + sway, -u * 0.9f,
+                        x + u * 0.55f - sway, -u * 1.35f,
+                        x + sway, -u * 2.0f,
+                    )
+                }
+                drawPath(
+                    path, soft.copy(alpha = 0.55f),
+                    style = Stroke(width = 2.6f, cap = StrokeCap.Round),
+                )
+            }
+            drawStar4(Offset(w * 0.14f, -u * 0.5f), u * 0.42f, a, 0.8f, phase * 180f)
+            drawStar4(Offset(w * 0.86f, -u * 0.5f), u * 0.42f, a, 0.8f, -phase * 180f)
+        }
+        ChatMotion.ICE -> {
+            // Kristal es tumbuh-menyusut di sudut, salju jatuh di sisi.
+            val grow = 0.8f + 0.25f * sin(phase * 4f * PI.toFloat())
+            drawCrystal(Offset(u * 0.3f, -u * 0.1f), u * 0.95f * grow, a, 0.95f)
+            drawCrystal(Offset(w - u * 0.3f, -u * 0.1f), u * 0.95f * (1.7f - grow), soft, 0.95f)
+            drawCrystal(Offset(w / 2f, h + u * 0.55f), u * 0.7f * grow, a, 0.8f)
+            for (i in 0 until n) {
+                val fall = fract(phase * 1f + hash01(i, 9))
+                val sideX = if (i % 2 == 0) -u * 0.6f else w + u * 0.6f
+                drawSnow(
+                    Offset(sideX, -u + fall * (h + 2f * u)), u * 0.42f,
+                    soft, (1f - fall * 0.4f), phase * 180f + i * 40f,
+                )
+            }
+        }
+        ChatMotion.NOTES -> {
+            // Not musik melayang naik bergoyang di kedua sisi.
+            for (i in 0 until n) {
+                val rise = fract(phase * 2f + hash01(i, 10))
+                val sideX = if (i % 2 == 0) -u * 0.65f else w + u * 0.65f
+                val x = sideX + sin((phase * 4f + i * 2.3f) * PI.toFloat()) * u * 0.35f
+                val y = h + u * 0.4f - rise * (h + 2f * u)
+                drawNote(
+                    Offset(x, y), u * 0.62f, if (i % 2 == 0) a else soft,
+                    1f - rise * 0.55f, sin((phase * 4f + i) * PI.toFloat()) * 16f,
+                )
+            }
+        }
+        ChatMotion.SHOOTING_STAR -> {
+            // Bintang berkelip + bintang jatuh melesat di atas balon.
+            twinkleField(a, soft, phase, u, n + 3, seed = 11)
+            val t = fract(phase * 2f)
+            if (t < 0.45f) {
+                val p = t / 0.45f
+                val head = Offset(lerpF(-u, w + u, p), -u * 1.5f + p * u * 0.9f)
+                for (i in 1..5) {
+                    drawLine(
+                        soft.copy(alpha = 0.65f - i * 0.11f),
+                        head - Offset(u * 0.55f * i, -u * 0.16f * i),
+                        head - Offset(u * 0.55f * (i - 1), -u * 0.16f * (i - 1)),
+                        strokeWidth = 3.2f - i * 0.45f, cap = StrokeCap.Round,
+                    )
+                }
+                drawStar4(head, u * 0.62f, Color.White, 1f, phase * 180f)
+            }
+        }
+        ChatMotion.MOON -> {
+            // Bulan sabit mengambang di kanan atas, bintang mengorbitnya.
+            val bob = sin(phase * 4f * PI.toFloat()) * u * 0.22f
+            val c = Offset(w - u * 0.25f, -u * 0.75f + bob)
+            drawCircle(a.copy(alpha = 0.16f), u * 1.45f, c)
+            drawCircle(a, u * 0.85f, c)
+            drawCircle(Color(0xFF101218), u * 0.72f, c + Offset(u * 0.42f, -u * 0.3f))
+            for (i in 0 until 3) {
+                val ang = (phase + i / 3f) * 2f * PI.toFloat()
+                drawStar4(
+                    c + Offset(cos(ang) * u * 1.35f, sin(ang) * u * 0.8f),
+                    u * 0.34f, soft, 0.9f, phase * 180f,
+                )
+            }
+            drawStar4(Offset(u * 0.35f, -u * 0.5f), u * 0.45f, soft, 0.75f, phase * 180f)
+        }
+        ChatMotion.BLOSSOM -> {
+            // Bunga mekar-menguncup di sudut-sudut balon.
+            val bloom = 0.65f + 0.35f * sin(phase * 4f * PI.toFloat())
+            drawFlower(Offset(u * 0.25f, -u * 0.35f), u * 0.85f, bloom, a, phase * 72f)
+            drawFlower(Offset(w - u * 0.25f, -u * 0.35f), u * 0.85f, 1.3f - bloom, soft, -phase * 72f)
+            drawFlower(Offset(w / 2f, h + u * 0.45f), u * 0.65f, bloom, a, phase * 72f)
+        }
+        ChatMotion.GEM -> {
+            // Permata di sudut berputar, kilau menyapu fasetnya.
+            val glint = 0.5f + 0.5f * sin(phase * 6f * PI.toFloat())
+            drawGem(Offset(u * 0.3f, -u * 0.4f), u * 0.8f, a, 0.95f, sin(phase * 4f * PI.toFloat()) * 18f)
+            drawGem(Offset(w - u * 0.3f, -u * 0.4f), u * 0.8f, soft, 0.95f, -sin(phase * 4f * PI.toFloat()) * 18f)
+            drawGem(Offset(w / 2f, h + u * 0.5f), u * 0.62f, a, 0.9f, phase * 360f)
+            drawStar4(Offset(w * 0.5f, -u * 0.7f), u * (0.3f + glint * 0.5f), Color.White, glint, phase * 180f)
+        }
+        ChatMotion.SWAY -> {
+            // Tangkai lavender bergoyang dari sudut bawah.
+            drawSprig(Offset(u * 0.5f, h + u * 0.3f), -1f, u, a, soft, phase)
+            drawSprig(Offset(w - u * 0.5f, h + u * 0.3f), 1f, u, a, soft, phase + 0.35f)
+            drawPetal(Offset(w * 0.5f, -u * 0.55f), u * 0.55f, sin(phase * 4f * PI.toFloat()) * 30f, soft, 0.85f)
+        }
+        ChatMotion.DIAMOND -> {
+            // Berlian neon berjalan mengelilingi perimeter sambil berputar.
+            for (i in 0 until 4) {
+                val p = perimeterPoint(w, h, phase * (if (mini) 2f else 1f) + i / 4f)
+                drawGem(p, u * 0.62f, if (i % 2 == 0) a else soft, 0.95f, phase * 360f + i * 90f)
+            }
+            val glint = perimeterPoint(w, h, phase * (if (mini) 2f else 1f) + 0.125f)
+            drawCircle(Color.White.copy(alpha = 0.85f), u * 0.22f, glint)
+        }
+        ChatMotion.RAIN -> {
+            // Rintik hujan miring jatuh di sisi + percik di bawah.
+            rainFall(a, soft, phase, u, n + 4, seed = 12)
+        }
+        ChatMotion.BUTTERFLY -> {
+            // Kupu-kupu mengepak menyusuri tepi atas balon.
+            for (i in 0 until 2) {
+                val rawT = fract(phase * 2f + i * 0.5f)
+                val t = 1f - abs(1f - 2f * rawT)
+                val x = lerpF(u, w - u, if (i == 0) t else 1f - t)
+                val y = -u * 0.85f + sin((phase * 6f + i * 2f) * PI.toFloat()) * u * 0.35f
+                drawButterfly(Offset(x, y), u * 0.8f, if (i == 0) a else soft, phase * 10f + i * 0.5f)
+            }
+            drawFlower(Offset(u * 0.3f, h + u * 0.4f), u * 0.55f, 0.9f, soft, phase * 72f)
+            drawFlower(Offset(w - u * 0.3f, h + u * 0.4f), u * 0.55f, 0.9f, a, -phase * 72f)
+        }
+        ChatMotion.LIGHTNING -> {
+            // Petir menyambar dari atas ke tepi balon, bergantian posisi.
+            lightningStrikes(a, soft, phase, u, count = if (mini) 2 else 3, seed = 13)
+            drawStar4(Offset(u * 0.4f, h + u * 0.45f), u * 0.45f, a, 0.8f, phase * 180f)
+            drawStar4(Offset(w - u * 0.4f, h + u * 0.45f), u * 0.45f, a, 0.8f, -phase * 180f)
+        }
+        ChatMotion.FLAMES -> {
+            // Lidah api menjilat sepanjang tepi atas, bara naik.
+            flamesTop(a, soft, phase, u, n + 2, seed = 14)
+            embersRise(a, phase, u, n, seed = 15)
+        }
+        ChatMotion.GALAXY -> {
+            // Cincin orbit elips mengelilingi balon, planet mengorbit.
+            val tilt = -14f
+            rotate(tilt, Offset(w / 2f, h / 2f)) {
+                drawOval(
+                    a.copy(alpha = 0.55f),
+                    topLeft = Offset(-u * 0.7f, -u * 1.15f),
+                    size = Size(w + u * 1.4f, h + u * 2.3f),
+                    style = Stroke(
+                        width = 2f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), -phase * 160f),
                     ),
                 )
             }
-            drawCircle(Color.White.copy(alpha = alpha), r * 0.34f, center)
-        }
-        ChatOrnament.LEAF -> {
-            rotate(degrees = -35f + phase * 40f, pivot = center) {
-                val path = Path().apply {
-                    moveTo(center.x, center.y - r)
-                    quadraticBezierTo(center.x + r, center.y - r * 0.2f, center.x, center.y + r)
-                    quadraticBezierTo(center.x - r, center.y - r * 0.2f, center.x, center.y - r)
-                    close()
-                }
-                drawPath(path, c)
-            }
-        }
-        ChatOrnament.FLAME -> {
-            val flick = 1f + 0.16f * sin(phase * 10f * PI.toFloat())
-            val path = Path().apply {
-                moveTo(center.x, center.y - r * 1.15f * flick)
-                quadraticBezierTo(center.x + r * 0.85f, center.y - r * 0.1f, center.x + r * 0.55f, center.y + r * 0.55f)
-                quadraticBezierTo(center.x + r * 0.25f, center.y + r, center.x, center.y + r)
-                quadraticBezierTo(center.x - r * 0.25f, center.y + r, center.x - r * 0.55f, center.y + r * 0.55f)
-                quadraticBezierTo(center.x - r * 0.85f, center.y - r * 0.1f, center.x, center.y - r * 1.15f * flick)
-                close()
-            }
-            drawPath(path, c)
-            drawCircle(Color.White.copy(alpha = alpha * 0.75f), r * 0.3f, Offset(center.x, center.y + r * 0.45f))
-        }
-        ChatOrnament.BOLT -> {
-            val path = Path().apply {
-                moveTo(center.x + r * 0.25f, center.y - r * 1.15f)
-                lineTo(center.x - r * 0.55f, center.y + r * 0.15f)
-                lineTo(center.x - r * 0.02f, center.y + r * 0.15f)
-                lineTo(center.x - r * 0.25f, center.y + r * 1.15f)
-                lineTo(center.x + r * 0.55f, center.y - r * 0.15f)
-                lineTo(center.x + r * 0.02f, center.y - r * 0.15f)
-                close()
-            }
-            drawPath(path, c)
-        }
-        ChatOrnament.SNOW -> {
-            for (i in 0 until 3) {
-                val ang = i * PI / 3 + phase * 0.5f
-                val dx = (cos(ang) * r).toFloat()
-                val dy = (sin(ang) * r).toFloat()
-                drawLine(c, Offset(center.x - dx, center.y - dy), Offset(center.x + dx, center.y + dy), strokeWidth = 2f)
-            }
-            drawCircle(c, r * 0.22f, center)
-        }
-        ChatOrnament.MOON -> {
-            drawCircle(c, r * 0.85f, center)
-            drawCircle(
-                Color(0xFF101218).copy(alpha = alpha), r * 0.72f,
-                Offset(center.x + r * 0.42f, center.y - r * 0.28f),
+            val ang = phase * 2f * PI.toFloat()
+            val planet = Offset(
+                w / 2f + cos(ang) * (w / 2f + u * 0.7f),
+                h / 2f + sin(ang) * (h / 2f + u * 1.15f),
             )
+            drawCircle(a.copy(alpha = 0.25f), u * 0.85f, planet)
+            drawCircle(soft, u * 0.48f, planet)
+            drawCircle(Color.White, u * 0.2f, planet + Offset(-u * 0.15f, -u * 0.15f))
+            twinkleField(a, soft, phase, u, n, seed = 16)
         }
-        ChatOrnament.GEM, ChatOrnament.DIAMOND -> {
-            val path = Path().apply {
-                moveTo(center.x, center.y - r)
-                lineTo(center.x + r * 0.8f, center.y - r * 0.15f)
-                lineTo(center.x, center.y + r)
-                lineTo(center.x - r * 0.8f, center.y - r * 0.15f)
-                close()
-            }
-            drawPath(path, c)
-            drawLine(
-                Color.White.copy(alpha = alpha * 0.8f),
-                Offset(center.x - r * 0.8f, center.y - r * 0.15f),
-                Offset(center.x + r * 0.8f, center.y - r * 0.15f),
-                strokeWidth = 1.6f,
-            )
-        }
-        ChatOrnament.MUSIC -> {
-            drawCircle(c, r * 0.42f, Offset(center.x - r * 0.3f, center.y + r * 0.55f))
-            drawLine(
-                c,
-                Offset(center.x + r * 0.1f, center.y + r * 0.55f),
-                Offset(center.x + r * 0.1f, center.y - r * 0.9f),
-                strokeWidth = 2.6f,
-            )
-            val flag = Path().apply {
-                moveTo(center.x + r * 0.1f, center.y - r * 0.9f)
-                quadraticBezierTo(center.x + r * 0.85f, center.y - r * 0.65f, center.x + r * 0.7f, center.y - r * 0.05f)
-                quadraticBezierTo(center.x + r * 0.45f, center.y - r * 0.45f, center.x + r * 0.1f, center.y - r * 0.35f)
-                close()
-            }
-            drawPath(flag, c)
-        }
-        ChatOrnament.WAVE -> {
-            val path = Path()
-            for (i in 0..16) {
-                val x = center.x - r + i * (2f * r / 16f)
-                val y = center.y + sin(i / 16f * 2f * PI.toFloat() + phase * 6f) * r * 0.45f
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(path, c, style = Stroke(width = 2.6f))
-        }
-        ChatOrnament.ORBIT -> {
-            drawCircle(c, r * 0.4f, center)
-            rotate(degrees = -24f, pivot = center) {
-                drawOval(
-                    color = c,
-                    topLeft = Offset(center.x - r * 1.25f, center.y - r * 0.45f),
-                    size = Size(r * 2.5f, r * 0.9f),
-                    style = Stroke(width = 1.8f),
+        ChatMotion.GOLD -> {
+            // Sapuan kilau emas mengelilingi tepi + mahkota mengambang.
+            val bob = sin(phase * 4f * PI.toFloat()) * u * 0.18f
+            drawCrown(Offset(w / 2f, -u * 0.85f + bob), u * 0.95f, a, 1f)
+            for (i in 0 until 14) {
+                val p = perimeterPoint(w, h, phase * (if (mini) 2f else 1f) - i * 0.012f)
+                drawCircle(
+                    (if (i == 0) Color.White else a).copy(alpha = 0.95f - i * 0.065f),
+                    u * (0.34f - i * 0.018f).coerceAtLeast(0.06f), p,
                 )
             }
-            val ang = phase * 2f * PI
-            drawCircle(
-                Color.White.copy(alpha = alpha), r * 0.24f,
-                Offset(
-                    center.x + (cos(ang) * r * 1.15).toFloat(),
-                    center.y + (sin(ang) * r * 0.42).toFloat(),
+            drawCoin(Offset(u * 0.45f, -u * 0.5f), u * 0.55f, a, phase * 3f)
+            drawCoin(Offset(w - u * 0.45f, -u * 0.5f), u * 0.55f, a, phase * 3f + 0.5f)
+        }
+        ChatMotion.PRISM -> {
+            // Prisma segitiga berputar di atas, sinar pelangi memancar.
+            val c = Offset(w / 2f, -u * 1.05f)
+            val rainbow = listOf(
+                Color(0xFFFF6B6B), Color(0xFFFFC38A), Color(0xFFFFE94D),
+                Color(0xFF8FF2D2), Color(0xFF6EE7FF), Color(0xFFD3A6FF),
+            )
+            for (i in rainbow.indices) {
+                val ang = (i.toFloat() / rainbow.size + phase) * 2f * PI.toFloat()
+                drawLine(
+                    rainbow[i].copy(alpha = 0.75f),
+                    c + Offset(cos(ang) * u * 0.95f, sin(ang) * u * 0.95f),
+                    c + Offset(cos(ang) * u * 1.65f, sin(ang) * u * 1.65f),
+                    strokeWidth = 2.6f, cap = StrokeCap.Round,
+                )
+            }
+            drawTriangle(c, u * 0.95f, phase * 360f, a, 0.95f)
+            drawTriangle(Offset(u * 0.5f, h + u * 0.5f), u * 0.55f, -phase * 360f, soft, 0.9f)
+            drawTriangle(Offset(w - u * 0.5f, h + u * 0.5f), u * 0.55f, phase * 360f, soft, 0.9f)
+        }
+        ChatMotion.COMET -> {
+            // Komet melintasi atas balon dengan ekor panjang bergradasi.
+            twinkleField(a, soft, phase, u, n, seed = 17)
+            val t = fract(phase * 2f)
+            val head = Offset(lerpF(-u * 2f, w + u * 2f, t), -u * 1.7f + sin(t * PI.toFloat()) * -u * 0.5f)
+            for (i in 1..7) {
+                drawLine(
+                    a.copy(alpha = 0.8f - i * 0.1f),
+                    head - Offset(u * 0.85f * i, -u * 0.1f * i),
+                    head - Offset(u * 0.85f * (i - 1), -u * 0.1f * (i - 1)),
+                    strokeWidth = (4.6f - i * 0.55f).coerceAtLeast(0.8f),
+                    cap = StrokeCap.Round,
+                )
+            }
+            drawCircle(a.copy(alpha = 0.3f), u * 0.95f, head)
+            drawCircle(Color.White, u * 0.45f, head)
+        }
+        ChatMotion.OVERDRIVE -> {
+            // Garis kecepatan melesat horizontal + sayap mengepak di sisi.
+            for (i in 0 until n + 2) {
+                val t = fract(phase * 2.2f + hash01(i, 18))
+                val y = hash01(i, 19) * (h + u) - u * 0.5f
+                val x = lerpF(-u * 2.4f, w + u * 2.4f, t)
+                val len = u * (1.2f + hash01(i, 20) * 1.4f)
+                drawLine(
+                    a.copy(alpha = (1f - abs(t - 0.5f) * 1.6f).coerceIn(0f, 0.85f)),
+                    Offset(x - len, y), Offset(x, y),
+                    strokeWidth = 2.4f, cap = StrokeCap.Round,
+                )
+            }
+            wingsBoth(a, phase, u, flapSpeed = 6f)
+        }
+        ChatMotion.SUPERNOVA -> {
+            // Ledakan bintang: cincin mengembang + sinar berputar.
+            val c = Offset(w - u * 0.3f, -u * 0.8f)
+            for (i in 0 until 3) {
+                val ring = fract(phase * 3f + i / 3f)
+                drawCircle(
+                    a.copy(alpha = (1f - ring) * 0.7f), u * (0.5f + ring * 1.9f),
+                    c, style = Stroke(width = 2.4f),
+                )
+            }
+            for (i in 0 until 8) {
+                val ang = i * PI.toFloat() / 4f + phase * 2f * PI.toFloat()
+                val len = u * (1.15f + 0.35f * sin((phase * 6f + i) * PI.toFloat()))
+                drawLine(
+                    soft.copy(alpha = 0.9f),
+                    c + Offset(cos(ang) * u * 0.55f, sin(ang) * u * 0.55f),
+                    c + Offset(cos(ang) * len, sin(ang) * len),
+                    strokeWidth = 2.6f, cap = StrokeCap.Round,
+                )
+            }
+            drawStar4(c, u * 0.85f, Color.White, 1f, phase * 180f)
+            twinkleField(a, soft, phase, u, n, seed = 21)
+        }
+        ChatMotion.SKY_KING -> {
+            // Sayap besar mengepak, mahkota + sinar cahaya dari atas.
+            wingsBoth(a, phase, u * 1.15f, flapSpeed = 3f)
+            val bob = sin(phase * 4f * PI.toFloat()) * u * 0.16f
+            drawCrown(Offset(w / 2f, -u * 0.95f + bob), u * 1.05f, a, 1f)
+            for (i in -2..2) {
+                val sway = sin((phase * 3f + i) * PI.toFloat()) * u * 0.2f
+                drawLine(
+                    soft.copy(alpha = 0.4f),
+                    Offset(w / 2f + i * u * 1.1f + sway, -u * 0.35f),
+                    Offset(w / 2f + i * u * 1.35f + sway, u * 0.55f),
+                    strokeWidth = 3f, cap = StrokeCap.Round,
+                )
+            }
+            sparkleFall(a, soft, phase, u, n, seed = 22)
+        }
+        ChatMotion.TORCH -> {
+            // Obor menyala di kedua sisi, bara beterbangan naik.
+            drawTorch(Offset(-u * 0.85f, h * 0.42f), u, a, soft, phase)
+            drawTorch(Offset(w + u * 0.85f, h * 0.42f), u, a, soft, phase + 0.37f)
+            embersRise(a, phase, u, n + 2, seed = 23)
+        }
+        ChatMotion.CONSTELLATION -> {
+            // Rasi: bintang-bintang dihubungkan garis yang menyala berjalan.
+            val pts = (0 until 8).map { i ->
+                val p = perimeterPoint(w, h, i / 8f + 0.03f)
+                val out = Offset(
+                    (p.x - w / 2f).coerceIn(-1f, 1f) * u * 0.7f,
+                    (p.y - h / 2f).coerceIn(-1f, 1f) * u * 0.7f,
+                )
+                p + out
+            }
+            for (i in pts.indices) {
+                val next = pts[(i + 1) % pts.size]
+                val glow = 0.5f + 0.5f * sin((phase * 4f - i * 0.8f) * PI.toFloat())
+                drawLine(
+                    a.copy(alpha = 0.25f + glow * 0.55f), pts[i], next,
+                    strokeWidth = 1.8f, cap = StrokeCap.Round,
+                )
+                val tw = 0.6f + 0.4f * sin((phase * 6f + i * 1.9f) * PI.toFloat())
+                drawStar4(pts[i], u * 0.5f * tw, soft, tw, phase * 180f + i * 45f)
+            }
+        }
+        ChatMotion.AURA -> {
+            // Aura berdenyut: cincin membulat mengembang keluar lalu pudar,
+            // kilau berputar spiral mengelilingi balon.
+            for (i in 0 until 3) {
+                val ring = fract(phase * 2f + i / 3f)
+                val grow = ring * u * 1.5f
+                drawRoundRect(
+                    color = a.copy(alpha = (1f - ring) * 0.55f),
+                    topLeft = Offset(-grow, -grow),
+                    size = Size(w + grow * 2f, h + grow * 2f),
+                    cornerRadius = CornerRadius(20.dp.toPx() + grow),
+                    style = Stroke(width = 2.6f),
+                )
+            }
+            for (i in 0 until n + 2) {
+                val ang = (phase + i.toFloat() / (n + 2)) * 2f * PI.toFloat()
+                val x = w / 2f + cos(ang) * (w / 2f + u * 0.8f)
+                val y = h / 2f + sin(ang) * (h / 2f + u * 0.95f)
+                drawStar4(Offset(x, y), u * 0.48f, soft, 0.9f, phase * 180f + i * 40f)
+            }
+        }
+        ChatMotion.DIVINE -> {
+            // Halo berputar di atas, sayap putih-emas, sinar turun lembut.
+            val haloC = Offset(w / 2f, -u * 1.25f + sin(phase * 4f * PI.toFloat()) * u * 0.14f)
+            drawOval(
+                a.copy(alpha = 0.95f),
+                topLeft = haloC - Offset(u * 1.25f, u * 0.42f),
+                size = Size(u * 2.5f, u * 0.84f),
+                style = Stroke(
+                    width = 3f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 7f), -phase * 190f),
                 ),
             )
-        }
-        ChatOrnament.CROWN -> {
-            val path = Path().apply {
-                moveTo(center.x - r, center.y + r * 0.65f)
-                lineTo(center.x - r * 0.85f, center.y - r * 0.55f)
-                lineTo(center.x - r * 0.3f, center.y + r * 0.05f)
-                lineTo(center.x, center.y - r * 0.85f)
-                lineTo(center.x + r * 0.3f, center.y + r * 0.05f)
-                lineTo(center.x + r * 0.85f, center.y - r * 0.55f)
-                lineTo(center.x + r, center.y + r * 0.65f)
-                close()
-            }
-            drawPath(path, c)
-        }
-        ChatOrnament.WING -> drawWing(center, 1f, color, phase)
-        ChatOrnament.BUBBLE -> {
-            drawCircle(c.copy(alpha = alpha * 0.35f), r * 0.8f, center)
-            drawCircle(c, r * 0.8f, center, style = Stroke(width = 1.8f))
-            drawCircle(
-                Color.White.copy(alpha = alpha * 0.85f), r * 0.22f,
-                Offset(center.x - r * 0.3f, center.y - r * 0.32f),
-            )
-        }
-        ChatOrnament.SUN -> {
-            drawCircle(c, r * 0.55f, center)
-            for (i in 0 until 8) {
-                val ang = i * PI / 4 + phase * 0.7f
+            wingsBoth(soft, phase, u, flapSpeed = 2.4f)
+            for (i in -2..2) {
                 drawLine(
-                    c,
-                    Offset(center.x + (cos(ang) * r * 0.72).toFloat(), center.y + (sin(ang) * r * 0.72).toFloat()),
-                    Offset(center.x + (cos(ang) * r * 1.1).toFloat(), center.y + (sin(ang) * r * 1.1).toFloat()),
-                    strokeWidth = 2.2f,
+                    a.copy(alpha = 0.32f),
+                    Offset(w / 2f + i * u * 1.2f, -u * 0.55f),
+                    Offset(w / 2f + i * u * 1.45f, u * 0.7f),
+                    strokeWidth = 3.4f, cap = StrokeCap.Round,
                 )
             }
+            sparkleFall(a, soft, phase, u, n, seed = 24)
         }
+        ChatMotion.ECLIPSE -> {
+            // Gerhana: bulan melintasi matahari di sudut, korona menyala.
+            val c = Offset(w - u * 0.35f, -u * 0.85f)
+            val slide = sin(phase * 2f * PI.toFloat())
+            val covered = 1f - abs(slide)
+            for (i in 0 until 10) {
+                val ang = i * PI.toFloat() / 5f + phase * PI.toFloat()
+                val len = u * (1.05f + covered * 0.55f)
+                drawLine(
+                    a.copy(alpha = 0.35f + covered * 0.6f),
+                    c + Offset(cos(ang) * u * 0.8f, sin(ang) * u * 0.8f),
+                    c + Offset(cos(ang) * len, sin(ang) * len),
+                    strokeWidth = 2.4f, cap = StrokeCap.Round,
+                )
+            }
+            drawCircle(a, u * 0.78f, c)
+            drawCircle(
+                Color(0xFF101018), u * 0.72f,
+                c + Offset(slide * u * 1.15f, -abs(slide) * u * 0.18f),
+            )
+            twinkleField(soft, a, phase, u, n, seed = 25)
+        }
+        ChatMotion.CENTURY_FLAME -> {
+            // Api seratus hari: lidah api mengelilingi seluruh perimeter.
+            flamesTop(a, soft, phase, u, n + 3, seed = 26)
+            for (i in 0 until n + 3) {
+                val x = (i + 0.5f) / (n + 3) * w
+                val flick = 0.75f + 0.35f * sin((phase * 9f + i * 2.2f) * PI.toFloat())
+                drawFlame(Offset(x, h + u * 0.15f), u * 0.62f, u * 1.05f * flick, a, 0.95f, 0f, flip = true)
+            }
+            drawTorch(Offset(-u * 0.8f, h * 0.5f), u * 0.9f, a, soft, phase)
+            drawTorch(Offset(w + u * 0.8f, h * 0.5f), u * 0.9f, a, soft, phase + 0.5f)
+            embersRise(a, phase, u, n + 4, seed = 27)
+        }
+        ChatMotion.ETERNAL_CROWN -> {
+            // Mahkota abadi: mahkota besar + permata mengorbit + sapuan emas.
+            val bob = sin(phase * 4f * PI.toFloat()) * u * 0.16f
+            drawCrown(Offset(w / 2f, -u * 1.0f + bob), u * 1.2f, a, 1f)
+            for (i in 0 until 6) {
+                val ang = (phase + i / 6f) * 2f * PI.toFloat()
+                val p = Offset(
+                    w / 2f + cos(ang) * (w / 2f + u * 0.65f),
+                    h / 2f + sin(ang) * (h / 2f + u * 0.85f),
+                )
+                drawGem(p, u * 0.52f, if (i % 2 == 0) a else soft, 0.95f, phase * 360f + i * 60f)
+            }
+            for (i in 0 until 10) {
+                val p = perimeterPoint(w, h, -phase * (if (mini) 2f else 1f) + i * 0.012f)
+                drawCircle(a.copy(alpha = 0.9f - i * 0.085f), u * (0.3f - i * 0.02f).coerceAtLeast(0.06f), p)
+            }
+        }
+        ChatMotion.APOCALYPSE -> {
+            // Sayap raksasa mengepak, api di atas, bara + petir merah.
+            wingsBoth(a, phase, u * 1.3f, flapSpeed = 3.2f)
+            flamesTop(a, soft, phase, u, n + 2, seed = 28)
+            embersRise(a, phase, u, n + 6, seed = 29)
+            lightningStrikes(Color(0xFFFF5A6E), soft, phase, u, count = 2, seed = 30)
+            val bob = sin(phase * 4f * PI.toFloat()) * u * 0.14f
+            drawCrown(Offset(w / 2f, -u * 1.15f + bob), u * 0.95f, soft, 0.95f)
+        }
+        ChatMotion.DRAGON_STORM -> {
+            // Naga badai melintas di atas balon, petir + pusaran angin.
+            lightningStrikes(a, soft, phase, u, count = 2, seed = 31)
+            rainFall(a, soft, phase, u, n, seed = 32)
+            dragonTraverse(a, soft, phase, u, dir = 1f, speed = 2f)
+        }
+        ChatMotion.GOLD_DRAGON -> {
+            // Naga emas melintas berlawanan arah, koin & kilau berjatuhan.
+            sparkleFall(a, soft, phase, u, n + 4, seed = 33)
+            drawCoin(Offset(u * 0.5f, h + u * 0.55f), u * 0.55f, a, phase * 3f)
+            drawCoin(Offset(w - u * 0.5f, h + u * 0.55f), u * 0.55f, a, phase * 3f + 0.5f)
+            dragonTraverse(a, soft, phase, u, dir = -1f, speed = 2f)
+        }
+        ChatMotion.VOID -> {
+            // Gerbang void: portal berputar di atas, partikel tersedot masuk.
+            val c = Offset(w / 2f, -u * 1.15f)
+            for (ring in 0..2) {
+                val r = u * (1.35f - ring * 0.36f)
+                drawArc(
+                    color = (if (ring % 2 == 0) a else soft).copy(alpha = 0.9f - ring * 0.18f),
+                    startAngle = phase * 360f * (if (ring % 2 == 0) 2f else -1f) + ring * 70f,
+                    sweepAngle = 250f,
+                    useCenter = false,
+                    topLeft = c - Offset(r, r * 0.82f),
+                    size = Size(r * 2f, r * 1.64f),
+                    style = Stroke(width = 3f - ring * 0.6f, cap = StrokeCap.Round),
+                )
+            }
+            drawCircle(Color(0xFF0A0518), u * 0.42f, c)
+            drawCircle(a.copy(alpha = 0.5f), u * 0.42f, c, style = Stroke(width = 2f))
+            for (i in 0 until n + 5) {
+                val suck = fract(phase * 2f + hash01(i, 34))
+                val ang = hash01(i, 35) * 2f * PI.toFloat() + suck * 4.5f
+                val dist = (1f - suck) * (w * 0.42f + u)
+                val p = c + Offset(cos(ang) * dist, sin(ang) * dist * 0.55f)
+                drawCircle(
+                    soft.copy(alpha = 0.25f + suck * 0.75f),
+                    u * (0.1f + suck * 0.16f), p,
+                )
+            }
+            wingsBoth(a, phase, u * 0.9f, flapSpeed = 2f)
+        }
+        ChatMotion.RED_STORM -> {
+            // Badai petir merah: awan bergulung di atas, sambaran beruntun.
+            for (i in 0 until 5) {
+                val drift = sin((phase * 3f + i * 1.4f) * PI.toFloat()) * u * 0.4f
+                val cx = (i + 0.5f) / 5f * w + drift
+                val cy = -u * (0.95f + (i % 2) * 0.35f)
+                drawCircle(Color(0xFF3A0E16).copy(alpha = 0.92f), u * 0.85f, Offset(cx, cy))
+                drawCircle(a.copy(alpha = 0.28f), u * 0.85f, Offset(cx, cy - u * 0.18f))
+            }
+            lightningStrikes(a, Color.White, phase, u, count = if (mini) 2 else 4, seed = 36)
+            rainFall(a, soft, phase, u, n + 3, seed = 37)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gerakan gabungan yang dipakai beberapa gaya puncak
+// ---------------------------------------------------------------------------
+
+private fun DrawScope.twinkleField(
+    a: Color, soft: Color, phase: Float, u: Float, count: Int, seed: Int,
+) {
+    val w = size.width
+    val h = size.height
+    for (i in 0 until count) {
+        val p = perimeterPoint(w, h, hash01(i, seed))
+        val out = Offset(
+            (p.x - w / 2f).coerceIn(-1f, 1f) * u * 0.6f,
+            (p.y - h / 2f).coerceIn(-1f, 1f) * u * 0.6f,
+        )
+        val tw = 0.45f + 0.55f * abs(sin((phase * 5f + i * 1.61f) * PI.toFloat()))
+        drawStar4(p + out, u * 0.55f * tw, if (i % 2 == 0) a else soft, tw, phase * 180f + i * 40f)
+    }
+}
+
+private fun DrawScope.embersRise(a: Color, phase: Float, u: Float, count: Int, seed: Int) {
+    val w = size.width
+    val h = size.height
+    for (i in 0 until count) {
+        val rise = fract(phase * (1f + (i % 2)) + hash01(i, seed + 1))
+        val x = hash01(i, seed + 2) * w + sin((phase * 6f + i * 2.4f) * PI.toFloat()) * u * 0.35f
+        val y = h + u * 0.4f - rise * (h + 2.4f * u)
+        // Bara hanya di jalur tepi atas/bawah supaya tidak menutupi teks:
+        // yang melintasi badan balon dibuat sangat tipis.
+        val overBody = y in 0f..h && x in u..(w - u)
+        drawCircle(
+            a.copy(alpha = (1f - rise) * if (overBody) 0.22f else 0.9f),
+            u * (0.1f + hash01(i, seed + 3) * 0.12f), Offset(x, y),
+        )
+    }
+}
+
+private fun DrawScope.sparkleFall(
+    a: Color, soft: Color, phase: Float, u: Float, count: Int, seed: Int,
+) {
+    val w = size.width
+    val h = size.height
+    for (i in 0 until count) {
+        val fall = fract(phase * 1f + hash01(i, seed))
+        val sideX = if (i % 2 == 0) -u * 0.6f else w + u * 0.6f
+        val x = if (i % 3 == 0) hash01(i, seed + 1) * w else sideX
+        val y = -u * 1.2f + fall * (h + 2.2f * u)
+        val overBody = y in 0f..h && x in u..(w - u)
+        drawStar4(
+            Offset(x, y), u * 0.42f, if (i % 2 == 0) a else soft,
+            (1f - fall * 0.4f) * if (overBody) 0.25f else 0.95f,
+            phase * 180f + i * 50f,
+        )
+    }
+}
+
+private fun DrawScope.rainFall(
+    a: Color, soft: Color, phase: Float, u: Float, count: Int, seed: Int,
+) {
+    val w = size.width
+    val h = size.height
+    for (i in 0 until count) {
+        val fall = fract(phase * 4f + hash01(i, seed))
+        val sideX = if (i % 2 == 0) -u * (0.35f + hash01(i, seed + 1) * 0.7f)
+        else w + u * (0.35f + hash01(i, seed + 1) * 0.7f)
+        val x = if (i % 4 == 0) hash01(i, seed + 2) * w else sideX
+        val y = -u * 1.4f + fall * (h + 2.6f * u)
+        val overBody = y in 0f..h && x in u..(w - u)
+        drawLine(
+            (if (i % 2 == 0) a else soft).copy(alpha = if (overBody) 0.18f else 0.8f),
+            Offset(x, y), Offset(x - u * 0.22f, y + u * 0.72f),
+            strokeWidth = 2f, cap = StrokeCap.Round,
+        )
+    }
+}
+
+private fun DrawScope.flamesTop(
+    a: Color, soft: Color, phase: Float, u: Float, count: Int, seed: Int,
+) {
+    val w = size.width
+    for (i in 0 until count) {
+        val x = (i + 0.5f) / count * w
+        val flick = 0.72f + 0.4f * sin((phase * 9f + i * 1.93f) * PI.toFloat()) +
+            0.16f * sin((phase * 15f + i * 3.1f) * PI.toFloat())
+        val lean = sin((phase * 5f + i * 1.3f) * PI.toFloat()) * u * 0.22f
+        drawFlame(Offset(x, u * 0.12f), u * 0.66f, u * 1.25f * flick, a, 0.95f, lean)
+        drawFlame(
+            Offset(x, u * 0.12f), u * 0.36f, u * 0.72f * flick,
+            soft, 0.9f, lean * 0.6f,
+        )
+    }
+}
+
+private fun DrawScope.lightningStrikes(
+    a: Color, soft: Color, phase: Float, u: Float, count: Int, seed: Int,
+) {
+    val w = size.width
+    for (i in 0 until count) {
+        val cycle = fract(phase * 3f + hash01(i, seed))
+        if (cycle > 0.22f) continue
+        val flash = 1f - cycle / 0.22f
+        val x = (0.14f + hash01(i, seed + 1) * 0.72f) * w
+        drawBoltJagged(Offset(x, -u * 2.3f), u * 2.35f, a, flash, seed + i * 7)
+        drawCircle(soft.copy(alpha = flash * 0.35f), u * 1.15f, Offset(x, -u * 0.2f))
+    }
+}
+
+private fun DrawScope.wingsBoth(a: Color, phase: Float, u: Float, flapSpeed: Float) {
+    val w = size.width
+    val h = size.height
+    val flap = sin(phase * flapSpeed * 2f * PI.toFloat())
+    drawWingSide(Offset(u * 0.25f, h * 0.4f), -1f, u, a, 0.92f, flap)
+    drawWingSide(Offset(w - u * 0.25f, h * 0.4f), 1f, u, a, 0.92f, flap)
+}
+
+/** Naga melintas di atas balon: badan bergelombang, sayap mengepak. */
+private fun DrawScope.dragonTraverse(
+    a: Color, soft: Color, phase: Float, u: Float, dir: Float, speed: Float,
+) {
+    val w = size.width
+    val seg = u * 0.62f
+    val segments = 15
+    val bodyLen = seg * segments
+    val t = fract(phase * speed)
+    val headX = if (dir > 0) lerpF(-bodyLen * 0.4f, w + bodyLen, t)
+    else lerpF(w + bodyLen * 0.4f, -bodyLen, t)
+    val baseY = -u * 1.05f - sin(t * PI.toFloat()) * u * 0.75f
+    val wavePhase = phase * 26f * PI.toFloat()
+    // Badan: lingkaran menyusut dari kepala ke ekor (sisik terbaca).
+    for (i in segments downTo 0) {
+        val x = headX - dir * i * seg
+        val y = baseY + sin(wavePhase - i * 0.72f) * u * 0.34f + i * u * 0.035f
+        val r = u * (0.52f - i * 0.026f).coerceAtLeast(0.1f)
+        drawCircle(if (i % 3 == 0) soft else a, r, Offset(x, y))
+        if (i % 2 == 0 && i > 0) {
+            // Sirip punggung kecil.
+            val fin = Path().apply {
+                moveTo(x - r * 0.7f, y - r * 0.6f)
+                lineTo(x, y - r * 1.9f)
+                lineTo(x + r * 0.7f, y - r * 0.6f)
+                close()
+            }
+            drawPath(fin, soft.copy(alpha = 0.85f))
+        }
+    }
+    // Sayap di dekat kepala, mengepak.
+    val wingBase = Offset(
+        headX - dir * seg * 3.2f,
+        baseY + sin(wavePhase - 3.2f * 0.72f) * u * 0.34f - u * 0.3f,
+    )
+    val flap = sin(phase * 14f * PI.toFloat())
+    val wing = Path().apply {
+        moveTo(wingBase.x, wingBase.y)
+        quadraticBezierTo(
+            wingBase.x - dir * u * 1.5f, wingBase.y - u * (1.7f + flap * 0.7f),
+            wingBase.x - dir * u * 2.7f, wingBase.y - u * (0.7f + flap * 0.9f),
+        )
+        quadraticBezierTo(
+            wingBase.x - dir * u * 1.4f, wingBase.y - u * 0.25f,
+            wingBase.x - dir * u * 0.4f, wingBase.y + u * 0.35f,
+        )
+        close()
+    }
+    drawPath(wing, a.copy(alpha = 0.88f))
+    drawPath(wing, soft.copy(alpha = 0.35f), style = Stroke(width = 1.6f))
+    // Kepala: moncong, tanduk, mata menyala.
+    val headY = baseY + sin(wavePhase) * u * 0.34f
+    val head = Offset(headX, headY)
+    val snout = Path().apply {
+        moveTo(head.x - dir * u * 0.35f, head.y - u * 0.5f)
+        lineTo(head.x + dir * u * 1.05f, head.y - u * 0.08f)
+        lineTo(head.x + dir * u * 0.8f, head.y + u * 0.38f)
+        lineTo(head.x - dir * u * 0.35f, head.y + u * 0.5f)
+        close()
+    }
+    drawPath(snout, a)
+    drawLine(
+        soft, head + Offset(-dir * u * 0.2f, -u * 0.45f),
+        head + Offset(-dir * u * 0.95f, -u * 1.15f),
+        strokeWidth = 2.8f, cap = StrokeCap.Round,
+    )
+    drawLine(
+        soft, head + Offset(dir * u * 0.15f, -u * 0.5f),
+        head + Offset(-dir * u * 0.45f, -u * 1.3f),
+        strokeWidth = 2.4f, cap = StrokeCap.Round,
+    )
+    drawCircle(Color.White, u * 0.17f, head + Offset(dir * u * 0.32f, -u * 0.18f))
+    // Semburan napas kecil di depan moncong.
+    val breath = 0.5f + 0.5f * sin(phase * 12f * PI.toFloat())
+    drawCircle(
+        soft.copy(alpha = 0.35f + breath * 0.4f), u * (0.22f + breath * 0.2f),
+        head + Offset(dir * u * 1.45f, u * 0.12f),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Bentuk ornamen dasar
+// ---------------------------------------------------------------------------
+
+private fun DrawScope.drawStar4(
+    center: Offset, r: Float, color: Color, alpha: Float, rotDeg: Float,
+) {
+    if (r <= 0f || alpha <= 0.01f) return
+    rotate(rotDeg, center) {
+        val path = Path()
+        for (i in 0 until 8) {
+            val ang = -PI / 2 + i * PI / 4
+            val rad = if (i % 2 == 0) r else r * 0.3f
+            val x = center.x + (cos(ang) * rad).toFloat()
+            val y = center.y + (sin(ang) * rad).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        drawPath(path, color.copy(alpha = alpha.coerceIn(0f, 1f)))
+    }
+}
+
+private fun DrawScope.drawPetal(
+    center: Offset, r: Float, rotDeg: Float, color: Color, alpha: Float,
+) {
+    rotate(rotDeg, center) {
+        val path = Path().apply {
+            moveTo(center.x, center.y - r)
+            quadraticBezierTo(center.x + r * 0.85f, center.y - r * 0.25f, center.x, center.y + r)
+            quadraticBezierTo(center.x - r * 0.85f, center.y - r * 0.25f, center.x, center.y - r)
+            close()
+        }
+        drawPath(path, color.copy(alpha = alpha.coerceIn(0f, 1f)))
+        drawLine(
+            Color.White.copy(alpha = alpha * 0.55f),
+            Offset(center.x, center.y - r * 0.7f), Offset(center.x, center.y + r * 0.7f),
+            strokeWidth = 1.4f,
+        )
+    }
+}
+
+private fun DrawScope.drawLeaf(
+    center: Offset, r: Float, rotDeg: Float, color: Color, alpha: Float,
+) {
+    rotate(rotDeg, center) {
+        val path = Path().apply {
+            moveTo(center.x, center.y - r)
+            quadraticBezierTo(center.x + r * 0.95f, center.y - r * 0.1f, center.x, center.y + r)
+            quadraticBezierTo(center.x - r * 0.95f, center.y - r * 0.1f, center.x, center.y - r)
+            close()
+        }
+        drawPath(path, color.copy(alpha = alpha.coerceIn(0f, 1f)))
+        drawLine(
+            Color.White.copy(alpha = alpha * 0.6f),
+            Offset(center.x, center.y - r * 0.85f), Offset(center.x, center.y + r * 1.15f),
+            strokeWidth = 1.5f, cap = StrokeCap.Round,
+        )
+    }
+}
+
+private fun DrawScope.drawHeart(center: Offset, r: Float, color: Color, alpha: Float) {
+    val c = color.copy(alpha = alpha.coerceIn(0f, 1f))
+    drawCircle(c, r * 0.52f, Offset(center.x - r * 0.42f, center.y - r * 0.28f))
+    drawCircle(c, r * 0.52f, Offset(center.x + r * 0.42f, center.y - r * 0.28f))
+    val path = Path().apply {
+        moveTo(center.x - r * 0.92f, center.y - r * 0.08f)
+        lineTo(center.x + r * 0.92f, center.y - r * 0.08f)
+        lineTo(center.x, center.y + r)
+        close()
+    }
+    drawPath(path, c)
+    drawCircle(
+        Color.White.copy(alpha = alpha * 0.7f), r * 0.18f,
+        Offset(center.x - r * 0.42f, center.y - r * 0.42f),
+    )
+}
+
+private fun DrawScope.drawBubbleRing(center: Offset, r: Float, color: Color, alpha: Float) {
+    drawCircle(color.copy(alpha = alpha * 0.28f), r, center)
+    drawCircle(color.copy(alpha = alpha.coerceIn(0f, 1f)), r, center, style = Stroke(width = 1.8f))
+    drawCircle(
+        Color.White.copy(alpha = alpha * 0.9f), r * 0.24f,
+        Offset(center.x - r * 0.32f, center.y - r * 0.36f),
+    )
+}
+
+private fun DrawScope.drawFlame(
+    base: Offset, width: Float, height: Float, color: Color, alpha: Float,
+    lean: Float, flip: Boolean = false,
+) {
+    val dirY = if (flip) 1f else -1f
+    val tip = Offset(base.x + lean, base.y + dirY * height)
+    val path = Path().apply {
+        moveTo(base.x - width * 0.5f, base.y)
+        quadraticBezierTo(
+            base.x - width * 0.62f, base.y + dirY * height * 0.45f,
+            tip.x, tip.y,
+        )
+        quadraticBezierTo(
+            base.x + width * 0.62f, base.y + dirY * height * 0.45f,
+            base.x + width * 0.5f, base.y,
+        )
+        quadraticBezierTo(base.x, base.y - dirY * height * 0.16f, base.x - width * 0.5f, base.y)
+        close()
+    }
+    drawPath(path, color.copy(alpha = alpha.coerceIn(0f, 1f)))
+}
+
+private fun DrawScope.drawTorch(
+    center: Offset, u: Float, a: Color, soft: Color, phase: Float,
+) {
+    // Gagang obor + api besar berdenyut di atasnya.
+    drawLine(
+        soft.copy(alpha = 0.9f),
+        center + Offset(0f, u * 0.55f), center + Offset(0f, u * 1.55f),
+        strokeWidth = u * 0.34f, cap = StrokeCap.Round,
+    )
+    val flick = 0.85f + 0.3f * sin((phase * 10f) * PI.toFloat()) +
+        0.12f * sin((phase * 17f) * PI.toFloat())
+    val lean = sin(phase * 6f * PI.toFloat()) * u * 0.2f
+    drawCircle(a.copy(alpha = 0.22f), u * 1.25f * flick, center - Offset(0f, u * 0.55f))
+    drawFlame(center + Offset(0f, u * 0.6f), u * 1.05f, u * 1.85f * flick, a, 0.96f, lean)
+    drawFlame(center + Offset(0f, u * 0.6f), u * 0.58f, u * 1.1f * flick, soft, 0.95f, lean * 0.6f)
+    drawCircle(Color.White.copy(alpha = 0.9f), u * 0.2f, center + Offset(lean * 0.4f, -u * 0.15f))
+}
+
+private fun DrawScope.drawBoltJagged(
+    top: Offset, len: Float, color: Color, alpha: Float, seed: Int,
+) {
+    val pts = mutableListOf(top)
+    var x = top.x
+    val steps = 5
+    for (i in 1..steps) {
+        x += (hash01(i, seed) - 0.5f) * len * 0.34f
+        pts.add(Offset(x, top.y + len * i / steps))
+    }
+    for (pass in 0..1) {
+        val width = if (pass == 0) 7f else 2.8f
+        val col = if (pass == 0) color.copy(alpha = alpha * 0.3f)
+        else Color.White.copy(alpha = alpha)
+        for (i in 0 until pts.size - 1) {
+            drawLine(col, pts[i], pts[i + 1], strokeWidth = width, cap = StrokeCap.Round)
+        }
+    }
+    // Cabang kecil di tengah sambaran.
+    val mid = pts[2]
+    drawLine(
+        color.copy(alpha = alpha * 0.85f), mid,
+        mid + Offset(len * 0.22f, len * 0.24f),
+        strokeWidth = 2f, cap = StrokeCap.Round,
+    )
+}
+
+private fun DrawScope.drawCrystal(center: Offset, r: Float, color: Color, alpha: Float) {
+    val c = color.copy(alpha = alpha.coerceIn(0f, 1f))
+    val shards = listOf(-0.62f to 0.72f, 0f to 1.15f, 0.62f to 0.8f)
+    for ((dx, hgt) in shards) {
+        val baseX = center.x + dx * r
+        val path = Path().apply {
+            moveTo(baseX - r * 0.3f, center.y + r * 0.55f)
+            lineTo(baseX, center.y - r * hgt)
+            lineTo(baseX + r * 0.3f, center.y + r * 0.55f)
+            close()
+        }
+        drawPath(path, c)
+        drawLine(
+            Color.White.copy(alpha = alpha * 0.75f),
+            Offset(baseX, center.y - r * hgt), Offset(baseX, center.y + r * 0.5f),
+            strokeWidth = 1.4f,
+        )
+    }
+}
+
+private fun DrawScope.drawSnow(
+    center: Offset, r: Float, color: Color, alpha: Float, rotDeg: Float,
+) {
+    rotate(rotDeg, center) {
+        for (i in 0 until 3) {
+            val ang = i * PI.toFloat() / 3f
+            val d = Offset(cos(ang) * r, sin(ang) * r)
+            drawLine(
+                color.copy(alpha = alpha.coerceIn(0f, 1f)),
+                center - d, center + d, strokeWidth = 1.8f, cap = StrokeCap.Round,
+            )
+        }
+        drawCircle(color.copy(alpha = alpha.coerceIn(0f, 1f)), r * 0.22f, center)
+    }
+}
+
+private fun DrawScope.drawNote(
+    center: Offset, r: Float, color: Color, alpha: Float, rotDeg: Float,
+) {
+    val c = color.copy(alpha = alpha.coerceIn(0f, 1f))
+    rotate(rotDeg, center) {
+        drawOval(
+            c, topLeft = Offset(center.x - r * 0.72f, center.y + r * 0.28f),
+            size = Size(r * 0.95f, r * 0.68f),
+        )
+        drawLine(
+            c, Offset(center.x + r * 0.2f, center.y + r * 0.55f),
+            Offset(center.x + r * 0.2f, center.y - r * 1.05f),
+            strokeWidth = 2.6f, cap = StrokeCap.Round,
+        )
+        val flag = Path().apply {
+            moveTo(center.x + r * 0.2f, center.y - r * 1.05f)
+            quadraticBezierTo(
+                center.x + r * 0.95f, center.y - r * 0.8f,
+                center.x + r * 0.8f, center.y - r * 0.1f,
+            )
+            quadraticBezierTo(
+                center.x + r * 0.5f, center.y - r * 0.55f,
+                center.x + r * 0.2f, center.y - r * 0.45f,
+            )
+            close()
+        }
+        drawPath(flag, c)
+    }
+}
+
+private fun DrawScope.drawFlower(
+    center: Offset, r: Float, bloom: Float, color: Color, rotDeg: Float,
+) {
+    for (i in 0 until 5) {
+        val ang = i * 2f * PI.toFloat() / 5f + rotDeg * PI.toFloat() / 180f
+        val dist = r * 0.58f * bloom
+        drawPetal(
+            center + Offset(cos(ang) * dist, sin(ang) * dist),
+            r * 0.52f * (0.7f + bloom * 0.3f),
+            rotDeg + i * 72f + 90f, color, 0.92f,
+        )
+    }
+    drawCircle(Color.White.copy(alpha = 0.95f), r * 0.3f, center)
+    drawCircle(color, r * 0.16f, center)
+}
+
+private fun DrawScope.drawGem(
+    center: Offset, r: Float, color: Color, alpha: Float, rotDeg: Float,
+) {
+    rotate(rotDeg, center) {
+        val path = Path().apply {
+            moveTo(center.x, center.y - r)
+            lineTo(center.x + r * 0.82f, center.y - r * 0.18f)
+            lineTo(center.x, center.y + r)
+            lineTo(center.x - r * 0.82f, center.y - r * 0.18f)
+            close()
+        }
+        drawPath(path, color.copy(alpha = alpha.coerceIn(0f, 1f)))
+        drawLine(
+            Color.White.copy(alpha = alpha * 0.85f),
+            Offset(center.x - r * 0.82f, center.y - r * 0.18f),
+            Offset(center.x + r * 0.82f, center.y - r * 0.18f),
+            strokeWidth = 1.6f,
+        )
+        drawLine(
+            Color.White.copy(alpha = alpha * 0.5f),
+            Offset(center.x, center.y - r), Offset(center.x, center.y + r),
+            strokeWidth = 1.2f,
+        )
+    }
+}
+
+private fun DrawScope.drawCrown(center: Offset, r: Float, color: Color, alpha: Float) {
+    val c = color.copy(alpha = alpha.coerceIn(0f, 1f))
+    val path = Path().apply {
+        moveTo(center.x - r, center.y + r * 0.62f)
+        lineTo(center.x - r * 0.88f, center.y - r * 0.58f)
+        lineTo(center.x - r * 0.32f, center.y + r * 0.02f)
+        lineTo(center.x, center.y - r * 0.92f)
+        lineTo(center.x + r * 0.32f, center.y + r * 0.02f)
+        lineTo(center.x + r * 0.88f, center.y - r * 0.58f)
+        lineTo(center.x + r, center.y + r * 0.62f)
+        close()
+    }
+    drawPath(path, c)
+    drawRoundRect(
+        Color.White.copy(alpha = alpha * 0.55f),
+        topLeft = Offset(center.x - r, center.y + r * 0.62f),
+        size = Size(r * 2f, r * 0.24f),
+        cornerRadius = CornerRadius(r * 0.12f),
+    )
+    drawCircle(Color.White.copy(alpha = alpha), r * 0.17f, Offset(center.x, center.y + r * 0.28f))
+    drawCircle(c, r * 0.15f, Offset(center.x - r * 0.88f, center.y - r * 0.72f))
+    drawCircle(c, r * 0.17f, Offset(center.x, center.y - r * 1.05f))
+    drawCircle(c, r * 0.15f, Offset(center.x + r * 0.88f, center.y - r * 0.72f))
+}
+
+private fun DrawScope.drawCoin(center: Offset, r: Float, color: Color, spinPhase: Float) {
+    val squish = abs(cos(spinPhase * PI.toFloat())).coerceAtLeast(0.16f)
+    drawOval(
+        color.copy(alpha = 0.95f),
+        topLeft = Offset(center.x - r * squish, center.y - r),
+        size = Size(r * 2f * squish, r * 2f),
+    )
+    drawOval(
+        Color.White.copy(alpha = 0.65f),
+        topLeft = Offset(center.x - r * 0.62f * squish, center.y - r * 0.62f),
+        size = Size(r * 1.24f * squish, r * 1.24f),
+        style = Stroke(width = 1.6f),
+    )
+}
+
+private fun DrawScope.drawTriangle(
+    center: Offset, r: Float, rotDeg: Float, color: Color, alpha: Float,
+) {
+    rotate(rotDeg, center) {
+        val path = Path().apply {
+            moveTo(center.x, center.y - r)
+            lineTo(center.x + r * 0.9f, center.y + r * 0.72f)
+            lineTo(center.x - r * 0.9f, center.y + r * 0.72f)
+            close()
+        }
+        drawPath(path, color.copy(alpha = alpha * 0.4f))
+        drawPath(path, color.copy(alpha = alpha.coerceIn(0f, 1f)), style = Stroke(width = 2.4f))
+        drawCircle(Color.White.copy(alpha = alpha), r * 0.16f, center)
+    }
+}
+
+private fun DrawScope.drawTendril(
+    anchor: Offset, u: Float, dir: Float, color: Color, phase: Float,
+) {
+    // Spiral sulur yang menggulung-membuka mengikuti fase.
+    val path = Path()
+    val steps = 26
+    val grow = 0.72f + 0.28f * sin(phase * 4f * PI.toFloat())
+    for (i in 0..steps) {
+        val t = i.toFloat() / steps
+        val ang = t * 3.4f * PI.toFloat() * grow
+        val rad = u * (0.15f + t * 0.95f)
+        val x = anchor.x + dir * cos(ang) * rad
+        val y = anchor.y - sin(ang) * rad * 0.72f - t * u * 0.35f
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    drawPath(
+        path, color.copy(alpha = 0.9f),
+        style = Stroke(width = 2.4f, cap = StrokeCap.Round),
+    )
+    drawLeaf(anchor + Offset(dir * u * 0.9f, -u * 0.75f), u * 0.5f, dir * 38f, color, 0.95f)
+}
+
+private fun DrawScope.drawSprig(
+    base: Offset, dir: Float, u: Float, a: Color, soft: Color, phase: Float,
+) {
+    val sway = sin(phase * 4f * PI.toFloat()) * u * 0.35f
+    val top = base + Offset(dir * u * 0.55f + sway, -u * 2.1f)
+    val stem = Path().apply {
+        moveTo(base.x, base.y)
+        quadraticBezierTo(base.x + dir * u * 0.15f, base.y - u * 1.1f, top.x, top.y)
+    }
+    drawPath(stem, soft.copy(alpha = 0.75f), style = Stroke(width = 2.2f, cap = StrokeCap.Round))
+    for (i in 0 until 5) {
+        val t = 0.35f + i * 0.16f
+        val p = Offset(
+            lerpF(base.x, top.x, t) + (if (i % 2 == 0) -1f else 1f) * u * 0.24f,
+            lerpF(base.y, top.y, t),
+        )
+        drawCircle((if (i % 2 == 0) a else soft).copy(alpha = 0.95f), u * (0.3f - i * 0.025f), p)
+    }
+    drawCircle(a, u * 0.34f, top)
+}
+
+private fun DrawScope.drawButterfly(center: Offset, u: Float, color: Color, flapPhase: Float) {
+    val flap = abs(sin(flapPhase * PI.toFloat()))
+    val wingW = u * (0.35f + flap * 0.75f)
+    for (dir in listOf(-1f, 1f)) {
+        rotate(dir * -24f, center) {
+            drawOval(
+                color.copy(alpha = 0.92f),
+                topLeft = Offset(
+                    if (dir < 0) center.x - wingW else center.x,
+                    center.y - u * 0.72f,
+                ),
+                size = Size(wingW, u * 0.95f),
+            )
+            drawOval(
+                color.copy(alpha = 0.7f),
+                topLeft = Offset(
+                    if (dir < 0) center.x - wingW * 0.8f else center.x,
+                    center.y + u * 0.05f,
+                ),
+                size = Size(wingW * 0.8f, u * 0.7f),
+            )
+        }
+    }
+    drawLine(
+        Color.White.copy(alpha = 0.95f),
+        center + Offset(0f, -u * 0.55f), center + Offset(0f, u * 0.65f),
+        strokeWidth = 2.6f, cap = StrokeCap.Round,
+    )
+    drawLine(
+        color, center + Offset(0f, -u * 0.55f),
+        center + Offset(-u * 0.42f, -u * 1.05f),
+        strokeWidth = 1.6f, cap = StrokeCap.Round,
+    )
+    drawLine(
+        color, center + Offset(0f, -u * 0.55f),
+        center + Offset(u * 0.42f, -u * 1.05f),
+        strokeWidth = 1.6f, cap = StrokeCap.Round,
+    )
+}
+
+private fun DrawScope.drawWingSide(
+    anchor: Offset, dir: Float, u: Float, color: Color, alpha: Float, flap: Float,
+) {
+    // Sayap berbulu: tiga lapis bulu mengepak mengikuti flap -1..1.
+    for (feather in 0..3) {
+        val len = u * (3.1f - feather * 0.42f)
+        val lift = flap * u * (0.55f - feather * 0.09f)
+        val y = anchor.y + feather * u * 0.42f
+        val path = Path().apply {
+            moveTo(anchor.x, y)
+            quadraticBezierTo(
+                anchor.x + dir * len * 0.55f, y - u * (0.95f - feather * 0.14f) - lift,
+                anchor.x + dir * len, y - u * 0.15f - lift * 1.25f,
+            )
+            quadraticBezierTo(
+                anchor.x + dir * len * 0.5f, y + u * 0.34f - lift * 0.5f,
+                anchor.x, y + u * 0.46f,
+            )
+            close()
+        }
+        drawPath(path, color.copy(alpha = (alpha - feather * 0.15f).coerceIn(0.2f, 1f)))
     }
 }
 
@@ -606,16 +1669,18 @@ internal fun ChatBubbleStylePicker(
                 }
             }
 
-            // Pratinjau percakapan: balon lawan polos kiri, balon sendiri
-            // kanan memakai gaya terpilih + animasinya jalan.
+            // Pratinjau percakapan. Padding dalam lega (terutama atas dan
+            // kanan) supaya animasi khas gaya — naga melintas, petir
+            // menyambar, sayap mengepak — terbaca penuh dan tidak
+            // terpotong clip kartu pratinjau.
             GlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
                 shape = RoundedCornerShape(22.dp),
             ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                    Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 8.dp)) {
                         GlassSurface(shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)) {
                             Text(
                                 "Halo! Lagi dengar lagu apa?",
@@ -626,35 +1691,59 @@ internal fun ChatBubbleStylePicker(
                         }
                         Spacer(Modifier.weight(1f))
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(20.dp))
+                    Row(Modifier.fillMaxWidth().padding(end = 10.dp)) {
                         Spacer(Modifier.weight(1f))
                         ChatBubbleSurface(style = selected, isOwn = true) {
-                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                Text(
-                                    "Lagi galau bareng, masuk ruangku yuk!",
-                                    color = Color.White,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 19.sp,
-                                )
-                            }
+                            Text(
+                                "Lagi galau bareng, masuk ruangku yuk!",
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        when {
-                            selected == null -> "Polos — tanpa gaya balon"
-                            selectedUnlocked ->
-                                "${selected.name} · ${selected.requirementLabel()}" +
-                                    if (selectedId == currentId) " · Terpasang" else ""
-                            else -> "${selected.name} terkunci — syarat: ${selected.requirementLabel()}"
-                        },
-                        color = DbMuted,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Spacer(Modifier.height(6.dp))
+                    // Balon teks pendek: bukti ornamen proporsional,
+                    // tidak menelan balon kecil.
+                    Row(Modifier.fillMaxWidth().padding(end = 10.dp)) {
+                        Spacer(Modifier.weight(1f))
+                        ChatBubbleSurface(style = selected, isOwn = true) {
+                            Text(
+                                "Siap!",
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    // Satu label, tinggi tetap, satu baris: berganti pilihan
+                    // tidak pernah menumpuk dua teks (tanpa crossfade teks).
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(22.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            when {
+                                selected == null -> "Polos — tanpa gaya balon"
+                                selectedUnlocked ->
+                                    "${selected.name} · ${selected.requirementLabel()}" +
+                                        if (selectedId == currentId) " · Terpasang" else ""
+                                else -> "${selected.name} terkunci — syarat: ${selected.requirementLabel()}"
+                            },
+                            color = DbMuted,
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -667,7 +1756,7 @@ internal fun ChatBubbleStylePicker(
                     .weight(1f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = ChatBubbleStyles.NONE_ID) {
                     ChatStyleGridItem(
@@ -704,9 +1793,14 @@ private fun ChatStyleGridItem(
     locked: Boolean,
     onClick: () -> Unit,
 ) {
+    // Tinggi item TETAP + teks satu baris ellipsis + ruang pratinjau
+    // tetap: nama/syarat tidak pernah tumpang tindih antar baris grid,
+    // dan ornamen mini-balon punya ruang sendiri tidak menimpa teks.
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = Modifier
+            .height(128.dp)
             .clip(RoundedCornerShape(16.dp))
             .then(
                 if (selected) {
@@ -717,14 +1811,19 @@ private fun ChatStyleGridItem(
             )
             .background(Color.White.copy(alpha = if (selected) 0.08f else 0.03f))
             .clickable { onClick() }
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
     ) {
-        Box(Modifier.height(52.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(66.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             ChatBubbleSurface(style = style, isOwn = true) {
                 Box(
                     Modifier
-                        .width(52.dp)
-                        .height(22.dp),
+                        .width(46.dp)
+                        .height(20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -757,22 +1856,30 @@ private fun ChatStyleGridItem(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            name,
-            color = Color.White,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            requirement,
-            color = DbMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.height(18.dp), contentAlignment = Alignment.Center) {
+            Text(
+                name,
+                color = Color.White,
+                fontSize = 12.5.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Box(Modifier.height(15.dp), contentAlignment = Alignment.Center) {
+            Text(
+                requirement,
+                color = DbMuted,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }

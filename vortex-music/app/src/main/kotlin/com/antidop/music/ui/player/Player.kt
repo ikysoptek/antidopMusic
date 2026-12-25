@@ -2442,7 +2442,14 @@ fun BottomSheetPlayer(
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
                                     PlayerActiveLyricLine(
-                                        positionProvider = { sliderPosition ?: effectivePosition },
+                                        // Posisi asli player langsung, bukan effectivePosition
+                                        // (state progress 100 ms): dulu sorotan kata
+                                        // melompat tiap 100 ms dan telat dari nyanyian.
+                                        positionProvider = {
+                                            sliderPosition
+                                                ?: if (isCasting) effectivePosition
+                                                else playerConnection.player.currentPosition
+                                        },
                                         karaokeMode = GlassCardMode.coverLyricMode == 1,
                                         color = TextBackgroundColor,
                                         fontSize = 16.5.sp,

@@ -54,7 +54,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -133,33 +135,48 @@ fun AmbientModeOverlay(
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            val pl = playerConnection?.player
-            if (pl != null) {
-                positionMs = pl.currentPosition.coerceAtLeast(0L)
-                durationMs = pl.duration.coerceAtLeast(1L)
-            }
-            // 50 ms saat berputar agar pergantian baris tidak telat sampai
-            // 120 ms; sorotan per kata membaca posisi tiap frame sendiri.
-            // Posisi asli player apa adanya (tanpa interpolasi jam dinding):
-            // beku saat pause/buffering, lompat bersih saat seek.
-            delay(if (pl?.isPlaying == true) 50L else 250L)
-        }
-    }
-
-    val timeStr = remember(nowMs / 60_000L) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
-    val dateStr = remember(nowMs / 60_000L) { SimpleDateFormat("EEEE, d MMM", Locale("id", "ID")).format(Date(nowMs)) }
-
     val lines: List<LiveLine> = if (lyricsState.mediaId == songId) lyricsState.lines else emptyList()
     // Satu sumber posisi + offset yang sama dengan island/lockscreen/pemutar:
     // posisi efektif = posisi asli player + lyricsOffset per lagu, TANPA
     // lead antisipasi (dulu +150 ms dan offset tidak diterapkan sama sekali,
     // jadi Ambient mendahului nyanyian dan mengabaikan geseran Antidop AI).
     val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
-    val lyricPositionMs = (positionMs + lyricsOffsetMs).coerceAtLeast(0L)
-    val activeIndex = lines.indexOfLast { it.startMs <= lyricPositionMs }
+    val linesState = rememberUpdatedState(lines)
+    val lyricsOffsetState = rememberUpdatedState(lyricsOffsetMs)
+    // Indeks aktif state tersendiri: diperbarui tiap 16 ms saat berputar
+    // (polling lama 50 ms membuat baris telat sampai 50 ms) tapi hanya
+    // ditulis saat berubah; jam & progress cukup diperbarui berkala
+    // supaya layar tidak recompose 60x/detik. Posisi asli player apa
+    // adanya: beku saat pause/buffering, lompat bersih saat seek.
+    var activeIndex by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) {
+        var lastSlowAt = 0L
+        while (true) {
+            val pl = playerConnection?.player
+            val now = System.currentTimeMillis()
+            if (pl != null) {
+                val idx = linesState.value.indexOfLast {
+                    it.startMs <= pl.currentPosition.coerceAtLeast(0L) +
+                        lyricsOffsetState.value
+                }
+                if (idx != activeIndex) activeIndex = idx
+            }
+            if (now - lastSlowAt >= 100L) {
+                lastSlowAt = now
+                nowMs = now
+                if (pl != null) {
+                    positionMs = pl.currentPosition.coerceAtLeast(0L)
+                    durationMs = pl.duration.coerceAtLeast(1L)
+                }
+            }
+            // Pause: 120 ms supaya seek saat jeda cepat tercermin di
+            // baris aktif (dulu 250 ms terasa telat).
+            delay(if (pl?.isPlaying == true) 16L else 120L)
+        }
+    }
+
+    val timeStr = remember(nowMs / 60_000L) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs)) }
+    val dateStr = remember(nowMs / 60_000L) { SimpleDateFormat("EEEE, d MMM", Locale("id", "ID")).format(Date(nowMs)) }
 
     // Orientasi saat ini WAJIB dari ukuran jendela dialog (layoutLandscape),
     // bukan LocalConfiguration: di dalam Dialog nilai Configuration basi
@@ -482,8 +499,8 @@ private fun AmbientLyricLine(
             AnimatedContent(
                 targetState = activeIndex,
                 transitionSpec = {
-                    (slideInVertically(tween(280)) { it / 2 } + fadeIn(tween(280))) togetherWith
-                        (slideOutVertically(tween(220)) { -it / 2 } + fadeOut(tween(180)))
+                    (slideInVertically(tween(280)) { it / 2 } + fadeIn(tween(240))) togetherWith
+                        (slideOutVertically(tween(200)) { -it / 2 } + fadeOut(tween(110)))
                 },
                 label = "ambientLyric",
             ) { idx ->

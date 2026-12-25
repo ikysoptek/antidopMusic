@@ -13,12 +13,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -370,9 +368,12 @@ fun AppleMusicLyricsView(
         if (isAutoScrollEnabled && activeMergedIndex >= 0) {
             val viewportHeight = listState.layoutInfo.viewportSize.height
             val targetOffset = -(viewportHeight * 0.36f).roundToInt()
+            // Tween easing tanpa overshoot (default animateScrollToItem
+            // adalah spring yang bisa memantul melewati tengah).
             listState.animateScrollToItem(
                 index = activeMergedIndex,
-                scrollOffset = targetOffset
+                scrollOffset = targetOffset,
+                animationSpec = tween(520, easing = FastOutSlowInEasing)
             )
         }
     }
@@ -432,11 +433,15 @@ fun AppleMusicLyricsView(
                 ) { _, listItem ->
                     when (listItem) {
                         is LyricsListItem.Indicator -> {
-                            val isActive = currentPositionState in listItem.gapStartMs..listItem.gapEndMs
+                            // Waktu gap = waktu lirik, jadi posisi
+                            // dibandingkan harus + lyricsOffset.
+                            val effectivePos = currentPositionState +
+                                (currentSong?.song?.lyricsOffset ?: 0)
+                            val isActive = effectivePos in listItem.gapStartMs..listItem.gapEndMs
                             AppleMusicInstrumentalDots(
                                 gapStartMs = listItem.gapStartMs,
                                 gapEndMs = listItem.gapEndMs,
-                                currentPosMs = currentPositionState,
+                                currentPosMs = effectivePos,
                                 isActive = isActive
                             )
                         }
@@ -665,12 +670,11 @@ private fun AppleMusicLyricLine(
     onLineClick: () -> Unit,
     onLineLongClick: () -> Unit
 ) {
+    // Tween tanpa overshoot: spring damping 0,75 lama memantul
+    // melewati ukuran akhir (terasa kepental) tiap baris berganti.
     val scale by animateFloatAsState(
         targetValue = if (isActive) 1.06f else 0.94f,
-        animationSpec = spring(
-            dampingRatio = 0.75f,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "appleMusicLineScale"
     )
 
@@ -687,8 +691,15 @@ private fun AppleMusicLyricLine(
     val hasWords = !entry.words.isNullOrEmpty()
     val lyricsFontFamily = com.antidop.music.ui.theme.LocalResolvedFonts.current.lyrics.fontFamily
 
+    // Blur dianimasikan kontinu, bukan menyala/mati mendadak saat
+    // baris berganti (snap blur terbaca sebagai ghosting sesaat).
+    val blurDp by animateFloatAsState(
+        targetValue = if (isActive) 0f else 0.8f,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "appleMusicLineBlur"
+    )
     val blurRadius = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (isActive) 0.dp else 0.8.dp
+        blurDp.dp
     } else 0.dp
 
     Column(
@@ -725,7 +736,9 @@ private fun AppleMusicLyricLine(
                 text = entry.text,
                 fontFamily = lyricsFontFamily,
                 fontSize = if (entry.isBackground) 22.sp else 28.sp,
-                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                // Bobot tetap: ganti Bold<->ExtraBold saat aktif mengubah
+                // lebar teks dan memicu rewrap di tengah transisi.
+                fontWeight = FontWeight.ExtraBold,
                 color = Color.White.copy(alpha = alpha),
                 lineHeight = if (entry.isBackground) 30.sp else 38.sp,
                 style = TextStyle(
@@ -795,6 +808,9 @@ private fun AppleMusicKaraokeWord(
     val textStyle = TextStyle(
         fontFamily = lyricsFontFamily,
         fontSize = if (isBackground) 22.sp else 28.sp,
+        // LineHeight sama dengan teks polos supaya pergantian
+        // karaoke<->polos tidak mengubah tinggi baris.
+        lineHeight = if (isBackground) 30.sp else 38.sp,
         fontWeight = FontWeight.ExtraBold,
         shadow = Shadow(
             color = if (isDark) Color.Black.copy(alpha = 0.35f) else Color.Transparent,

@@ -261,7 +261,6 @@ fun EnhancedLyricsView(
     }
 
     val isSynced = remember(lyrics) { lyricsTextLooksSynced(lyrics) }
-    val hasWordTimings = remember(lines) { lines.any { it.words?.isNotEmpty() == true } }
 
     DisposableEffect(Unit) {
         LyricsTranslationHelper.setCompositionActive(true)
@@ -447,7 +446,10 @@ fun EnhancedLyricsView(
                 val scrubbingNow = sliderPositionProvider() != null
                 delay(if (isPlaying || scrubbingNow) 16 else 250)
                 if (!isPlaying && sliderPositionProvider() == null &&
-                    (currentSong?.song?.lyricsOffset ?: 0) == lastKnownOffset
+                    (currentSong?.song?.lyricsOffset ?: 0) == lastKnownOffset &&
+                    // Seek saat pause harus tetap tercermin: posisi
+                    // player berubah walau tidak sedang berputar.
+                    playerConnection.player.currentPosition == lastPlayerPos
                 ) {
                     continue
                 }
@@ -489,7 +491,12 @@ fun EnhancedLyricsView(
             val effectivePosition = position + lyricsOffset
 
             val initialActiveIndices = findActiveLineIndices(lines, effectivePosition)
-            val scrollActiveIndicesRaw = findActiveLineIndices(lines, effectivePosition + (if (hasWordTimings) 0L else 250L))
+            // TANPA lead antisipasi: dulu target scroll dimajukan
+            // +250 ms untuk lirik tanpa timing kata, sehingga daftar
+            // bergerak sebelum barisnya dinyanyikan dan terasa tidak
+            // sinkron dengan sorotan. Scroll & sorotan kini memakai
+            // posisi efektif yang sama persis.
+            val scrollActiveIndicesRaw = findActiveLineIndices(lines, effectivePosition)
 
             val scrollActiveIndices = scrollActiveIndicesRaw.toMutableSet()
             for (i in scrollActiveIndicesRaw) {
@@ -866,14 +873,17 @@ fun EnhancedLyricsView(
                                     val isIntroGap = listItem.afterLineIndex == 0
                                     if (isIntroGap) {
                                         // Intro gap before first vocal line: keep the wavy circular indicator
+                                        // Waktu gap adalah waktu lirik:
+                                            // bandingkan dengan posisi efektif
+                                            // (+ lyricsOffset), bukan posisi mentah.
                                         val visible =
                                             isAutoScrollEnabled &&
-                                                currentPositionState >= listItem.gapStartMs &&
-                                                currentPositionState <= listItem.gapEndMs - 650L
+                                                currentEffectivePosition >= listItem.gapStartMs &&
+                                                currentEffectivePosition <= listItem.gapEndMs - 650L
                                         IntervalIndicator(
                                             listItem.gapStartMs,
                                             listItem.gapEndMs - 650L,
-                                            currentPositionState,
+                                            currentEffectivePosition,
                                             visible,
                                             expressiveAccent,
                                             Modifier.fillMaxWidth()
@@ -887,8 +897,8 @@ fun EnhancedLyricsView(
                                         val gapStart = listItem.gapStartMs
                                         val gapEnd = listItem.gapEndMs
                                         val duration = (gapEnd - gapStart).coerceAtLeast(1L)
-                                        val rawProgress = ((currentPositionState - gapStart).toFloat() / duration).coerceIn(0f, 1f)
-                                        val isActive = currentPositionState in gapStart..gapEnd
+                                        val rawProgress = ((currentEffectivePosition - gapStart).toFloat() / duration).coerceIn(0f, 1f)
+                                        val isActive = currentEffectivePosition in gapStart..gapEnd
 
                                         InstrumentalIndicator(
                                             modifier = Modifier

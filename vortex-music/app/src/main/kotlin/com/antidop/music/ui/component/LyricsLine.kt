@@ -239,7 +239,16 @@ internal fun LyricsLine(
                         if (words.isEmpty()) emptyList()
                         else {
                             val count = words.size
-                            val lineDurSec = (count * 0.42).coerceIn(1.8, 4.5)
+                            // Pakai jendela baris sebenarnya bila
+                            // diketahui (endTime), bukan estimasi
+                            // 0,42 dtk/kata yang membuat kata terakhir
+                            // menyala selesai sebelum baris selesai.
+                            val lineDurSec = if (item.endTime > item.time) {
+                                ((item.endTime - item.time) / 1000.0)
+                                    .coerceIn(0.8, 12.0)
+                            } else {
+                                (count * 0.42).coerceIn(1.8, 4.5)
+                            }
                             val wordDurSec = lineDurSec / count
                             val startTimeSec = item.time / 1000.0
                             words.mapIndexed { idx, wordText ->
@@ -347,7 +356,9 @@ private fun WordLevelLyrics(
 
     var smoothPosition by remember { mutableLongStateOf(currentPositionState + lyricsOffset) }
 
-    LaunchedEffect(isActiveLine) {
+    // lyricsOffset ikut kunci: geseran offset saat baris aktif harus
+    // langsung berlaku, bukan menunggu baris berganti.
+    LaunchedEffect(isActiveLine, lyricsOffset) {
         if (isActiveLine) {
             var lastPlayerPos = playerConnection.player.currentPosition
             var lastUpdateTime = System.currentTimeMillis()

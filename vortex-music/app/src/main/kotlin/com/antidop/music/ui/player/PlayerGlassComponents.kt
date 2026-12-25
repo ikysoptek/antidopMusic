@@ -358,10 +358,11 @@ fun KaraokeLyricText(
         while (true) {
             withFrameMillis {
                 val p = positionProvider()
-                // Kuantisasi ~30fps: sapuan kata tetap halus, tapi teks
-                // karaoke tidak recompose + rebuild annotated string di
-                // setiap frame 60/120Hz (hemat CPU di pemutar landscape).
-                if (p - posMs >= 33L || p < posMs) posMs = p
+                // Kuantisasi 16 ms: sapuan kata mengikuti frame 60Hz
+                // tanpa rebuild annotated string di setiap frame
+                // 120Hz. Kuantisasi lama 33 ms membuat kata aktif
+                // telat sampai 33 ms dan sapuan terasa patah-patah.
+                if (p - posMs >= 16L || p < posMs) posMs = p
             }
         }
     }
@@ -374,20 +375,21 @@ fun KaraokeLyricText(
                     now <= word.startMs ->
                         withStyle(SpanStyle(color = color.copy(alpha = dimAlpha))) { append(word.text) }
                     else -> {
-                        // Kata aktif: sapuan per huruf mengikuti progres kata,
-                        // ukuran sedikit lebih besar agar terasa "menyala".
+                        // Kata aktif: sapuan per huruf mengikuti progres
+                        // kata. TANPA membesarkan font kata aktif (dulu
+                        // 1,05x): perubahan ukuran span mengubah metrik
+                        // baris di tengah kata, memicu rewrap/tinggi
+                        // berubah dan teks terlihat melompat/ghosting.
                         val frac = ((now - word.startMs).toFloat() /
                             (word.endMs - word.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
                         val body = word.text.trimEnd()
                         val tail = word.text.substring(body.length)
                         val sung = (frac * body.length).roundToInt().coerceIn(0, body.length)
-                        val big = SpanStyle(color = color, fontSize = fontSize * 1.05f)
-                        if (sung > 0) withStyle(big) { append(body.substring(0, sung)) }
+                        if (sung > 0) withStyle(SpanStyle(color = color)) { append(body.substring(0, sung)) }
                         if (sung < body.length) {
                             withStyle(
                                 SpanStyle(
                                     color = color.copy(alpha = dimAlpha + (1f - dimAlpha) * frac * 0.75f),
-                                    fontSize = fontSize * 1.05f,
                                 )
                             ) { append(body.substring(sung)) }
                         }
@@ -490,8 +492,11 @@ fun PlayerActiveLyricLine(
     var pos by remember { mutableLongStateOf(positionProvider() + lyricsOffsetMs) }
     LaunchedEffect(lines, lyricsOffsetMs) {
         while (true) {
+            // 32 ms: polling lama 100 ms membuat baris aktif portrait
+            // telat sampai 100 ms dari nyanyian. State sama tidak
+            // memicu recompose, jadi rapat di sini murah.
             pos = positionProvider() + lyricsOffsetMs
-            delay(100)
+            delay(32)
         }
     }
     val idx = LyricsUtils.findCurrentLineIndex(lines, pos + KARAOKE_LEAD_MS)
