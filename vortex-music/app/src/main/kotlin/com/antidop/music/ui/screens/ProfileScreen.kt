@@ -1109,6 +1109,80 @@ fun ProfileScreen(
             // =========================================================================
             // 3. LEVEL PENDENGAR CARD (Hexagonal Winged Headphone Emblem + XP Bar)
             // =========================================================================
+            // Pill ala Auvalys di bawah banner: identitas kiri, pintu Dengar Bersama kanan
+            item(key = "profile_dengar_bersama_pills") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.White.copy(alpha = 0.11f), Color.White.copy(alpha = 0.04f))
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(26.dp))
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Text(
+                            text = "∞",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = displayName.uppercase(),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.sp,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFFE8262D).copy(alpha = 0.38f), Color.White.copy(alpha = 0.09f))
+                                )
+                            )
+                            .border(1.dp, Color(0xFFFF6B6B).copy(alpha = 0.45f), RoundedCornerShape(26.dp))
+                            .clickable { navController.navigate("listen_together") }
+                            .semantics { contentDescription = "Dengar Bersama" }
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.speaker_group),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Spacer(modifier = Modifier.width(9.dp))
+                        Text(
+                            text = com.antidop.music.utils.AppLocaleManager.localized("Listen Together", "Dengar Bersama"),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             item(key = "profile_kamu_section") {
                 ProfileKamuSection(
                     navController = navController,
