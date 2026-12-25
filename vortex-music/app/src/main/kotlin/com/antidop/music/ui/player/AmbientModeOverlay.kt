@@ -547,6 +547,23 @@ private fun ambientKaraokeWords(line: LiveLine, nextStartMs: Long?): List<Karaok
     if (line.words.isEmpty()) {
         return karaokeWords(line.text, line.startMs, line.endMs, nextStartMs, rich = null)
     }
+    // Jalur utama: rentang karakter dari LiveLyrics (sumber bersama).
+    // Teks tiap token adalah irisan persis teks baris utuh sampai awal
+    // token berikut, jadi spasi antar kata asli dipertahankan dan suku
+    // kata di dalam kata tidak pernah terpisah spasi.
+    if (line.words.all { it.charStart >= 0 && it.charEnd >= it.charStart }) {
+        val rich = line.words.mapIndexed { i, w ->
+            val from = if (i == 0) 0 else w.charStart
+            val until = line.words.getOrNull(i + 1)?.charStart ?: line.text.length
+            KaraokeWord(
+                text = line.text.substring(from, until.coerceIn(from, line.text.length)),
+                startMs = w.startMs,
+                endMs = w.endMs,
+            )
+        }
+        return karaokeWords(line.text, line.startMs, line.endMs, nextStartMs, rich = rich)
+    }
+    // Fallback (rentang tidak terpetakan): cari token berurutan di teks utuh.
     val starts = IntArray(line.words.size) { -1 }
     var pos = 0
     line.words.forEachIndexed { i, w ->

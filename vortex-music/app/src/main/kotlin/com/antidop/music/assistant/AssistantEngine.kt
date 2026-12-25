@@ -12,6 +12,7 @@
 package com.antidop.music.assistant
 
 import android.content.Context
+import com.antidop.music.BuildConfig
 import com.antidop.innertube.YouTube
 import com.antidop.innertube.models.Album
 import com.antidop.innertube.models.Artist
@@ -74,6 +75,17 @@ class AssistantEngine(
         // menafsirkannya jadi menu/navigasi). Sapaan + perintah, mis.
         // "halo putar lagu x", tidak cocok pola murni ini dan lanjut ke bawah.
         greetingCommand(t)?.let { return it }
+
+        // Fakta aplikasi (pencipta, versi) + jam/tanggal perangkat:
+        // deterministik lokal SEBELUM API, supaya tidak dijawab dari
+        // pengetahuan/jam server. Juga sebelum parser lain sempat
+        // menafsirkannya jadi judul lagu atau navigasi.
+        appFactCommand(t)?.let { return it }
+
+        // Topik cara pakai spesifik yang sering ditanya tanpa kata "cara"
+        // (border balon, latar ruang, hapus riwayat saat ditutup, lirik
+        // tidak sinkron) — sebelum aksi lirik/pemutar menelannya.
+        specificHowToCommand(t)?.let { return it }
 
         // Lirik: geser / kembalikan / sinkronkan
         lyricsCommand(t)?.let { return it }
@@ -183,6 +195,249 @@ class AssistantEngine(
             }
             else -> null
         }
+    }
+
+    // ----------------------------------------------------------------------------------
+    // Fakta aplikasi + jam perangkat (deterministik lokal, sebelum API)
+    // ----------------------------------------------------------------------------------
+
+    /**
+     * Pencipta, versi terpasang, dan jam/tanggal perangkat dijawab dari
+     * data lokal, tidak pernah diteruskan ke provider: model server tidak
+     * tahu siapa pencipta Antidop dan jamnya jam server (pernah menjawab
+     * EST padahal HP menunjukkan WIB). Pencocokan toleran typo/singkatan
+     * wajar, tapi pertanyaan umum yang bukan faktual aplikasi (pencipta
+     * lagu/film, versi Android, jam di kota lain) tetap diteruskan ke API.
+     */
+    private fun appFactCommand(t: String): AssistantReply? {
+        val tokens = t.split(' ').filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return null
+        // Perintah aksi bukan pertanyaan fakta: "putar lagu jam berapa"
+        // tetap urusan pemutar, kecuali kalimatnya memang diawali
+        // pertanyaan fakta ("siapa pencipta antidop, putar lagunya").
+        val playVerb = tokens.any {
+            it in setOf("putar", "play", "mainkan", "dengarkan", "nyalakan", "cari", "carikan")
+        }
+        val questionStart = tokens.first() in setOf(
+            "siapa", "sapa", "berapa", "jam", "pukul", "tanggal", "hari",
+            "versi", "developer", "founder", "pencipta", "pembuat",
+        )
+        if (playVerb && !questionStart) return null
+        creatorReply(tokens)?.let { return it }
+        versionReply(t, tokens)?.let { return it }
+        return deviceTimeReply(t, tokens)
+    }
+
+    private fun creatorReply(tokens: List<String>): AssistantReply? {
+        val creatorTargets = arrayOf(
+            "pencipta", "pembuat", "developer", "founder", "pendiri", "creator",
+        )
+        val creatorVerbs = setOf(
+            "buat", "bikin", "membuat", "menciptakan", "ngebuat",
+            "dibuat", "dibikin", "diciptakan",
+        )
+        val hasCreatorWord = hasWordLike(tokens, *creatorTargets) ||
+            tokens.any { stemToken(it) == "dev" } ||
+            (tokens.any { it in setOf("siapa", "sapa", "yang", "yg") } &&
+                tokens.any { stemToken(it) in creatorVerbs }) ||
+            hasWordLike(tokens, "dibuat", "dibikin", "diciptakan")
+        if (!hasCreatorWord) return null
+
+        val hasAntidop = tokens.any { it.startsWith("antidop") }
+        // Objek lain yang jelas bukan aplikasi ini: serahkan ke API,
+        // kecuali Antidop disebut eksplisit ("pencipta apk antidop musik").
+        val otherObject = tokens.any {
+            stemToken(it) in setOf(
+                "lagu", "film", "buku", "novel", "anime", "game", "manga",
+                "komik", "drama", "video", "whatsapp", "google", "apple",
+                "spotify", "youtube", "tiktok", "instagram", "facebook",
+                "samsung", "android", "iphone", "perusahaan",
+            )
+        }
+        if (otherObject && !hasAntidop) return null
+
+        // Sisa kata di luar pengisi + kata aplikasi + kata pencipta.
+        // Kosong = pertanyaan memang soal aplikasi ini ("siapa penciptanya",
+        // "siapa yang buat kamu", "developer apk ini siapa"). Ada sisa
+        // berarti ada objek lain ("siapa founder perusahaan itu") -> API.
+        val fillers = setOf(
+            "siapa", "sapa", "yg", "ya", "dong", "sih", "kak", "bang", "min", "nih", "tuh",
+            "adalah", "yang", "di", "ke", "dari", "untuk", "oleh", "tolong",
+            "kasih", "tau", "tahu", "info", "plis", "coba", "sebutkan",
+            "sebut", "nama",
+        )
+        val appWords = setOf(
+            "antidop", "antidopmusik", "musik", "aplikasi", "apk", "app",
+            "ini", "kamu",
+        )
+        val leftover = tokens.filter { tok ->
+            stemToken(tok) !in fillers && stemToken(tok) !in appWords &&
+                stemToken(tok) !in creatorVerbs && stemToken(tok) != "dev" &&
+                !tok.startsWith("antidop") &&
+                creatorTargets.none { wordLike(tok, it) } &&
+                !wordLike(tok, "dibuat") && !wordLike(tok, "dibikin") &&
+                !wordLike(tok, "diciptakan")
+        }
+        if (!hasAntidop && leftover.isNotEmpty()) return null
+        return AssistantReply(
+            message = msg(
+                text = AssistantKnowledge.CREATOR_ANSWER,
+                actions = listOf(
+                    AssistantAction("Buka Tentang", "__nav:settings/about", primary = true),
+                    AssistantAction("Versi aplikasi", "versi aplikasi berapa"),
+                ),
+            ),
+        )
+    }
+
+    private fun versionReply(t: String, tokens: List<String>): AssistantReply? {
+        if (!hasWordLike(tokens, "versi", "version")) return null
+        val hasAntidop = tokens.any { it.startsWith("antidop") }
+        val otherObject = tokens.any {
+            stemToken(it) in setOf(
+                "android", "ios", "hp", "iphone", "whatsapp", "wa", "youtube",
+                "spotify", "google", "chrome", "tiktok", "instagram",
+            )
+        }
+        if (otherObject && !hasAntidop) return null
+        val fillers = setOf(
+            "berapa", "brp", "brapa", "apa", "ya", "dong", "sih", "kak", "bang",
+            "sekarang", "skrg", "yang", "dipakai", "pakai", "terpasang",
+            "terbaru", "update", "pembaruan", "ini", "kamu", "antidop",
+            "antidopmusik", "musik", "aplikasi", "apk", "app", "tolong",
+            "kasih", "tau", "tahu", "cek", "lihat",
+        )
+        val leftover = tokens.filter { tok ->
+            stemToken(tok) !in fillers && !tok.startsWith("antidop") &&
+                !wordLike(tok, "versi") && !wordLike(tok, "version")
+        }
+        if (!hasAntidop && leftover.isNotEmpty()) return null
+        val version = BuildConfig.VERSION_NAME.trim()
+        val asksLatest = listOf("terbaru", "update", "pembaruan").any { it in t }
+        val text = when {
+            version.isBlank() ->
+                "Versi aplikasi tidak terbaca di build ini. Cek di Pengaturan, Tentang atau Pembaruan."
+            asksLatest ->
+                "Versi Antidop Musik yang terpasang di HP kamu: $version. " +
+                    "Ada yang lebih baru atau tidak bisa dicek di Pengaturan, Pembaruan."
+            else -> "Versi Antidop Musik yang terpasang di HP kamu: $version."
+        }
+        return AssistantReply(
+            message = msg(
+                text = text,
+                actions = listOf(
+                    AssistantAction("Cek Pembaruan", "__nav:settings/updater", primary = true),
+                    AssistantAction("Siapa penciptanya", "siapa pencipta antidop musik"),
+                ),
+            ),
+        )
+    }
+
+    private fun deviceTimeReply(t: String, tokens: List<String>): AssistantReply? {
+        // Timer/alarm adalah perintah aksi, bukan tanya jam.
+        if (tokens.any { stemToken(it) in setOf("timer", "alarm") }) return null
+        val hasJam = tokens.any { stemToken(it) in setOf("jam", "pukul", "jm") }
+        val hasTanggal = tokens.any { stemToken(it) in setOf("tanggal", "tgl") }
+        val asksAmount = tokens.any { it in setOf("berapa", "brp", "brapa") }
+        val pattern = (hasJam && asksAmount) || (hasTanggal && asksAmount) ||
+            "hari apa" in t || t == "jam sekarang" || t == "pukul sekarang" ||
+            t == "tanggal hari ini"
+        if (!pattern) return null
+        // Sisa kata berarti konteks lain ("jam berapa di Tokyo", "tanggal
+        // berapa kemerdekaan", "hari apa libur nasional") -> API yang jawab.
+        val fillers = setOf(
+            "sekarang", "skrg", "saat", "ini", "hari", "ya", "dong", "sih",
+            "kak", "bang", "nih", "tolong", "kasih", "tau", "tahu", "waktu",
+            "jam", "pukul", "jm", "berapa", "brp", "brapa", "tanggal", "tgl", "apa",
+            "di", "sini", "perangkat", "hp", "antidop", "aplikasi",
+        )
+        if (tokens.any { stemToken(it) !in fillers }) return null
+        return AssistantReply(
+            message = msg(text = "Sekarang ${AssistantKnowledge.deviceNowLine()}."),
+        )
+    }
+
+    /** Buang akhiran -nya/-ku/-mu: "penciptanya" -> "pencipta", "jamnya" -> "jam". */
+    private fun stemToken(token: String): String {
+        for (suffix in listOf("nya", "ku", "mu")) {
+            if (token.length - suffix.length >= 3 && token.endsWith(suffix)) {
+                return token.dropLast(suffix.length)
+            }
+        }
+        return token
+    }
+
+    /** Cocok persis atau typo ringan (jarak edit 1, kata panjang 2). */
+    private fun wordLike(token: String, target: String): Boolean {
+        val x = stemToken(token)
+        if (x == target) return true
+        val maxDist = when {
+            target.length >= 8 -> 2
+            target.length >= 5 -> 1
+            else -> 0
+        }
+        return maxDist > 0 && abs(x.length - target.length) <= maxDist &&
+            editDistance(x, target) <= maxDist
+    }
+
+    private fun hasWordLike(tokens: List<String>, vararg targets: String): Boolean =
+        tokens.any { tok -> targets.any { wordLike(tok, it) } }
+
+    private fun editDistance(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                cur[j] = minOf(
+                    prev[j] + 1,
+                    cur[j - 1] + 1,
+                    prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1,
+                )
+            }
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    /**
+     * Topik cara pakai yang sering ditanya tanpa kata "cara" dan bisa
+     * tertelan parser aksi: "ganti latar ruang", "border balon gimana",
+     * "hapus riwayat saat ditutup", "kenapa lirik tidak sinkron" (yang
+     * terakhir dulu malah menjalankan reset offset). Dijawab dari
+     * AssistantKnowledge; aksi aslinya tetap tersedia lewat chip kartu.
+     */
+    private fun specificHowToCommand(t: String): AssistantReply? {
+        val specificPhrases = listOf(
+            "border balon", "border chat", "gaya balon", "balon chat",
+            "latar ruang", "background ruang", "hapus latar",
+            "hapus riwayat saat", "riwayat saat aplikasi ditutup",
+            "riwayat saat ditutup",
+            "lirik tidak sinkron", "lirik nggak sinkron", "lirik ga sinkron",
+            "lirik gak sinkron", "lirik tidak pas", "lirik meleset",
+        )
+        val lyricQuestion = "lirik" in t &&
+            listOf("kenapa", "mengapa", "gimana", "bagaimana", "cara").any { it in t } &&
+            listOf("sinkron", "telat", "terlalu cepat", "terlalu lambat", "meleset", "tidak pas")
+                .any { it in t }
+        val requestSongQuestion = ("minta lagu" in t || "request lagu" in t) &&
+            listOf("ruang", "dengar bersama", "cara", "gimana", "bagaimana", "kenapa")
+                .any { it in t }
+        val generalChatQuestion = "obrolan umum" in t &&
+            (t == "obrolan umum" ||
+                listOf("cara", "gimana", "bagaimana", "apa", "kenapa", "dimana", "di mana")
+                    .any { it in t })
+        if (specificPhrases.none { it in t } && !lyricQuestion &&
+            !requestSongQuestion && !generalChatQuestion
+        ) return null
+        val entry = howToEntryFor(t) ?: if (lyricQuestion) {
+            // "kenapa lirik terlalu cepat" / "gimana sinkronkan lirik"
+            // tidak mengandung keyword entri apa pun secara persis.
+            AssistantKnowledge.howTos.firstOrNull { "lirik tidak sinkron" in it.keywords }
+        } else {
+            null
+        } ?: return null
+        return howToReply(entry)
     }
 
     // ----------------------------------------------------------------------------------
@@ -379,7 +634,7 @@ class AssistantEngine(
         val honest = if (marker != null) {
             "Ketemu penanda reff di liriknya."
         } else {
-            "Perkiraan dari baris yang paling sering berulang di lirik: \"${target.text.trim().take(60)}\""
+            "Perkiraan dari baris yang paling sering berulang di lirik: \"${truncateQuote(cleanLyricQuote(target))}\""
         }
         return AssistantReply(
             message = msg(
@@ -393,8 +648,58 @@ class AssistantEngine(
         )
     }
 
+    /**
+     * Kunci pengelompokan baris berulang: hanya huruf/angka, spasi dibuang
+     * semua, supaya varian bersuku kata ("Sung guh ke la bu") dan varian
+     * bersih ("Sungguh kelabu") terhitung baris yang sama.
+     */
     private fun normalizeLyricLine(s: String): String =
-        s.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        s.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
+    /**
+     * Teks baris utuh bersih untuk dikutip di jawaban. Sumbernya teks baris
+     * (entry.text) yang dinormalisasi seperti LyricsUtils.normalizeLyricText,
+     * BUKAN token kata/suku kata yang digabung spasi — penggabungan token
+     * itulah yang menghasilkan kutipan "Sung guh ke la bu". Token hanya
+     * dipakai untuk merapatkan baris yang memang tersimpan bersuku kata:
+     * bila huruf hasil rakitan token (spasi hanya sesudah token yang
+     * hasTrailingSpace) persis sama dengan barisnya dan spasinya lebih
+     * sedikit, rakitan itu yang benar ("Sung"+"guh" -> "Sungguh"). Bila
+     * token bisa dipetakan ke baris utuh (LyricsUtils.wordCharRanges),
+     * baris utuh dari provider yang dipakai apa adanya.
+     */
+    private fun cleanLyricQuote(
+        entry: com.antidop.music.lyrics.LyricsEntry,
+    ): String {
+        val line = LyricsUtils.normalizeLyricText(entry.text)
+            .replace('\n', ' ').trim()
+        val words = entry.words.orEmpty().filter { it.text.isNotBlank() }
+        if (words.isEmpty()) return line
+        val rebuilt = buildString {
+            words.forEachIndexed { i, w ->
+                append(LyricsUtils.normalizeLyricText(w.text))
+                if (w.hasTrailingSpace && i < words.lastIndex) append(' ')
+            }
+        }.trim()
+        val sameLetters = rebuilt.filterNot { it.isWhitespace() }
+            .equals(line.filterNot { it.isWhitespace() }, ignoreCase = true)
+        return when {
+            sameLetters && rebuilt.count { it == ' ' } < line.count { it == ' ' } ->
+                rebuilt
+            LyricsUtils.wordCharRanges(line, words.map { it.text.trim() }).size ==
+                words.size -> line
+            sameLetters -> rebuilt.ifBlank { line }
+            else -> line
+        }
+    }
+
+    /** Potong kutipan di batas kata, bukan di tengah kata. */
+    private fun truncateQuote(text: String, max: Int = 60): String {
+        if (text.length <= max) return text
+        val cut = text.take(max)
+        val boundary = cut.lastIndexOf(' ')
+        return (if (boundary > max / 2) cut.take(boundary) else cut).trimEnd() + "…"
+    }
 
     private suspend fun seekBy(deltaMs: Long): AssistantReply {
         val pc = playerConnection
@@ -1746,23 +2051,33 @@ class AssistantEngine(
     // Cara pakai, tools, navigasi, sapaan
     // ----------------------------------------------------------------------------------
 
-    private fun howToCommand(t: String): AssistantReply? {
-        val asksHow = listOf("cara", "gimana", "bagaimana", "tutorial", "langkah", "gmn", "gmana")
-            .any { it in t }
-        if (!asksHow) return null
-        // Entri dengan keyword terpanjang yang cocok menang (paling spesifik).
-        val entry = AssistantKnowledge.howTos
+    /** Entri cara pakai dengan keyword terpanjang yang cocok (paling spesifik). */
+    private fun howToEntryFor(t: String): HowToEntry? =
+        AssistantKnowledge.howTos
             .flatMap { e -> e.keywords.map { k -> k to e } }
             .filter { (k, _) -> k in t }
             .maxByOrNull { it.first.length }
-            ?.second ?: return null
-        return AssistantReply(
+            ?.second
+
+    private fun howToReply(entry: HowToEntry): AssistantReply =
+        AssistantReply(
             message = msg(
                 title = entry.title,
                 text = entry.body,
-                actions = listOf(AssistantAction(entry.actionLabel, entry.actionCommand, primary = true)),
+                actions = listOf(
+                    AssistantAction(entry.actionLabel, entry.actionCommand, primary = true),
+                ),
             ),
         )
+
+    private fun howToCommand(t: String): AssistantReply? {
+        val asksHow = listOf(
+            "cara", "gimana", "bagaimana", "tutorial", "langkah", "gmn",
+            "gmana", "kenapa", "mengapa", "di mana", "dimana", "itu apa", "apa itu",
+        ).any { it in t }
+        if (!asksHow) return null
+        val entry = howToEntryFor(t) ?: return null
+        return howToReply(entry)
     }
 
     private fun toolsCommand(t: String): AssistantReply? {
@@ -1898,7 +2213,7 @@ class AssistantEngine(
                         "• Buka halaman/mode/tool: \"buka statistik\", \"buka mode anime\", \"buka tool cek resi\"\n" +
                         "• Cara pakai: \"cara bikin poster\", \"cara kompres hd\", \"cara ganti border\"\n" +
                         "• \"urungkan\" untuk membatalkan aksi terakhir\n" +
-                        "Pertanyaan umum di luar itu dijawab AI milikmu sendiri bila API key sudah diatur di Pengaturan AI.",
+                        "Pertanyaan soal pencipta, versi, jam, dan fitur aplikasi kujawab langsung dari data aplikasi dan jam HP kamu; pertanyaan umum lain dijawab sebagai Antidop AI.",
                     actions = suggestionChips(),
                 ),
             )
@@ -1906,7 +2221,10 @@ class AssistantEngine(
             t in setOf("siapa kamu", "kamu siapa", "namamu siapa", "nama kamu siapa") ||
                 t.startsWith("siapa kamu ") || t.startsWith("kamu siapa ") -> AssistantReply(
                 message = msg(
-                    text = "Aku Antidop AI, asisten di dalam aplikasi ini. Perintah lokal (putar lagu, lirik, pemutar, timer, navigasi, statistik) kujalankan langsung. Pertanyaan umum kujawab lewat AI yang kamu hubungkan sendiri di Pengaturan AI.",
+                    text = "Aku Antidop AI, asisten di dalam Antidop Musik yang dibuat dan dikembangkan oleh " +
+                        "${AssistantKnowledge.CREATOR_NAME} — ${AssistantKnowledge.CREATOR_TITLE}. " +
+                        "Perintah lokal (putar lagu, lirik, pemutar, timer, navigasi, statistik) kujalankan langsung, " +
+                        "dan pertanyaan soal fitur aplikasi, versi, atau jam kujawab dari data aplikasi dan jam HP kamu.",
                     actions = suggestionChips(),
                 ),
             )
@@ -2019,8 +2337,16 @@ class AssistantEngine(
     fun currentSongLine(): String? {
         val meta = currentMetadata() ?: return null
         val artists = meta.artists.joinToString(", ") { it.name }
-        return "\"${meta.title}\"${if (artists.isNotBlank()) " — $artists" else ""}" +
+        val base = "\"${meta.title}\"${if (artists.isNotBlank()) " — $artists" else ""}" +
             (meta.album?.title?.takeIf { it.isNotBlank() }?.let { " (album $it)" } ?: "")
+        val pc = playerConnection ?: return base
+        val pos = runCatching { pc.player.currentPosition }.getOrDefault(0L)
+        val durationMs = runCatching { pc.player.duration }.getOrDefault(0L)
+            .takeIf { it > 0 } ?: (meta.duration * 1000L)
+        val state = if (pc.isEffectivelyPlaying.value) "sedang diputar" else "sedang dijeda"
+        return "$base, posisi ${formatClock(pos)}" +
+            (if (durationMs > 0) " dari ${formatClock(durationMs)}" else "") +
+            ", $state"
     }
 
     suspend fun statsLine(): String? {
@@ -2037,7 +2363,17 @@ class AssistantEngine(
             MusicJourneyManager.state.value
         }.getOrNull() ?: return null
         val streak = runCatching { StreakManager.getCurrentStreakFast(context) }.getOrDefault(0)
-        return "level ${journey.levelSpec.level} (${journey.xp} XP), streak $streak hari"
+        val level = journey.levelSpec.level
+        val borderId = runCatching { ProfileBorderStore.get(context) }.getOrNull()
+        val border = runCatching {
+            ProfileBorders.byId(borderId)
+                ?: ProfileBorders.resolve(borderId, level, streak, isDeveloper = false)
+        }.getOrNull()
+        // Nama/username profil hanya ada di DataStore (async) dan mode aktif
+        // tidak diketahui mesin ini, jadi keduanya tidak dikarang di sini;
+        // yang disuntikkan yang memang tersedia sinkron: level, streak, border.
+        return "level $level (${journey.xp} XP), streak $streak hari" +
+            (border?.let { ", border avatar ${it.name}" } ?: "")
     }
 
     // ----------------------------------------------------------------------------------

@@ -158,6 +158,7 @@ import com.antidop.music.constants.OpenRouterApiKey
 import com.antidop.music.constants.OpenRouterBaseUrlKey
 import com.antidop.music.constants.OpenRouterModelKey
 import com.antidop.music.constants.AutoTranslateLyricsKey
+import com.antidop.music.constants.AutoTranslateLyricsMigratedKey
 import com.antidop.music.constants.AutoTranslateLyricsMismatchKey
 import com.antidop.music.constants.TranslateLanguageKey
 import com.antidop.music.constants.TranslateModeKey
@@ -302,7 +303,13 @@ fun OriginalLyrics(
     val openRouterApiKey by rememberPreference(OpenRouterApiKey, "")
     val openRouterBaseUrl by rememberPreference(OpenRouterBaseUrlKey, "https://openrouter.ai/api/v1/chat/completions")
     val openRouterModel by rememberPreference(OpenRouterModelKey, "mistralai/mistral-small-3.1-24b-instruct:free")
-    val autoTranslateLyrics by rememberPreference(AutoTranslateLyricsKey, true)
+    val autoTranslateLyricsPref by rememberPreference(AutoTranslateLyricsKey, false)
+    val autoTranslateMigrated by rememberPreference(AutoTranslateLyricsMigratedKey, false)
+    // Default lama yang menyala sendiri dimatikan sekali oleh migrasi di
+    // MusicService. Sebelum penanda migrasi ada, auto-translate tidak
+    // boleh menyala walau nilai tersimpan lama masih true; pilihan manual
+    // sesudah migrasi bekerja seperti biasa.
+    val autoTranslateLyrics = autoTranslateLyricsPref && autoTranslateMigrated
     val autoTranslateLyricsMismatch by rememberPreference(AutoTranslateLyricsMismatchKey, false)
     val translateLanguage by rememberPreference(TranslateLanguageKey, "id")
     val translateMode by rememberPreference(TranslateModeKey, "Literal")
@@ -413,8 +420,10 @@ fun OriginalLyrics(
             val isKyrgyzLyrics = romanizeKyrgyzLyrics && !romanizeCyrillicByLine && isKyrgyz(lyrics)
             val isMacedonianLyrics = romanizeMacedonianLyrics && !romanizeCyrillicByLine && isMacedonian(lyrics)
 
-            lyrics.lines().mapIndexed { index, rawLine ->
-                val (line, agent, isBg) = com.antidop.music.lyrics.LyricsUtils.extractVocalistAndCleanText(rawLine)
+            lyrics.lines().mapIndexedNotNull { index, rawLine ->
+                val (cleanedLine, agent, isBg) = com.antidop.music.lyrics.LyricsUtils.extractVocalistAndCleanText(rawLine)
+                val line = com.antidop.music.lyrics.LyricsUtils.normalizeLyricText(cleanedLine)
+                if (line.isBlank()) return@mapIndexedNotNull null
                 val newEntry = LyricsEntry(index * 100L, line, agent = agent, isBackground = isBg)
 
                 if (romanizeJapaneseLyrics && isJapanese(line) && !isChinese(line)) {
@@ -2025,7 +2034,9 @@ fun OriginalLyrics(
                         }
                         
                         // Show translated text if available
-                        if (autoTranslateLyrics || openRouterApiKey.isNotBlank()) {
+                        // Tampil hanya bila memang ada hasil terjemahan
+                        // (dari auto-translate atau trigger manual).
+                        run {
                             val translatedText by item.translatedTextFlow.collectAsState()
                             translatedText?.let { translated ->
                                 Text(

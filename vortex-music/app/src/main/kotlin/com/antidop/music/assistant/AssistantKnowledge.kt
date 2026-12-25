@@ -8,6 +8,10 @@
 
 package com.antidop.music.assistant
 
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+
 data class HowToEntry(
     val keywords: List<String>,
     val title: String,
@@ -30,6 +34,102 @@ data class ModeEntry(
 )
 
 object AssistantKnowledge {
+
+    /** Nama pencipta, ditulis persis seperti ini di semua jawaban. */
+    const val CREATOR_NAME = "ɪᴋʏ ᴠᴏʀᴛᴇx | 技術者"
+    const val CREATOR_TITLE = "Founder Of Antidop Music"
+    const val CREATOR_TIKTOK = "@ikysoptek_"
+
+    /** Jawaban deterministik pencipta (dipakai mesin lokal, tanpa API). */
+    val CREATOR_ANSWER =
+        "Antidop Musik dibuat dan dikembangkan oleh $CREATOR_NAME — $CREATOR_TITLE. " +
+            "TikTok penciptanya: $CREATOR_TIKTOK."
+
+    private val dayNames = listOf(
+        "Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu",
+    )
+    private val monthNames = listOf(
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+    )
+
+    /**
+     * Singkatan zona dari zona waktu perangkat: zona Indonesia dipetakan
+     * pasti (WIB/WITA/WIT), zona lain memakai nama singkat TimeZone.
+     */
+    fun deviceZoneAbbreviation(
+        zone: TimeZone = TimeZone.getDefault(),
+        nowMillis: Long = System.currentTimeMillis(),
+    ): String {
+        when (zone.id) {
+            "Asia/Jakarta", "Asia/Pontianak" -> return "WIB"
+            "Asia/Makassar", "Asia/Ujung_Pandang" -> return "WITA"
+            "Asia/Jayapura" -> return "WIT"
+        }
+        val cal = Calendar.getInstance(zone).apply { timeInMillis = nowMillis }
+        val short = zone.getDisplayName(
+            zone.inDaylightTime(cal.time),
+            TimeZone.SHORT,
+            Locale("id", "ID"),
+        ).orEmpty().trim()
+        return short.ifBlank { zone.id }
+    }
+
+    /**
+     * Jam + tanggal perangkat sekarang, format Indonesia, mis.
+     * "17.16 WIB, Jumat 25 Desember 2026". Selalu dari jam dan zona waktu
+     * HP pengguna — bukan jam server API.
+     */
+    fun deviceNowLine(
+        nowMillis: Long = System.currentTimeMillis(),
+        zone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val cal = Calendar.getInstance(zone).apply { timeInMillis = nowMillis }
+        val hour = cal.get(Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
+        val minute = cal.get(Calendar.MINUTE).toString().padStart(2, '0')
+        val day = dayNames[(cal.get(Calendar.DAY_OF_WEEK) - 1).coerceIn(0, 6)]
+        val month = monthNames[cal.get(Calendar.MONTH).coerceIn(0, 11)]
+        return "$hour.$minute ${deviceZoneAbbreviation(zone, nowMillis)}, " +
+            "$day ${cal.get(Calendar.DAY_OF_MONTH)} $month ${cal.get(Calendar.YEAR)}"
+    }
+
+    /**
+     * Basis pengetahuan aplikasi untuk prompt provider (versi penuh).
+     * [versionName] dari BuildConfig pemanggil; waktu selalu waktu
+     * perangkat saat prompt dibuat. Tanpa email/secret/key apa pun.
+     */
+    fun promptKnowledge(versionName: String): String = buildString {
+        appendLine("FAKTA APLIKASI ANTIDOP (sumber kebenaran; jangan dibantah, jangan bilang tidak tahu untuk hal-hal ini):")
+        appendLine("- Antidop Musik (antidopMusic) dibuat dan dikembangkan oleh $CREATOR_NAME — $CREATOR_TITLE. TikTok penciptanya $CREATOR_TIKTOK. Kalau ditanya pencipta/pembuat/developer/founder Antidop, jawab nama itu persis seperti tertulis, jangan sebut nama lain.")
+        appendLine("- Versi aplikasi yang terpasang di HP pengguna: ${versionName.ifBlank { "(tidak terbaca)" }}. Kalau ditanya versi aplikasi, sebut versi terpasang itu; untuk tahu ada pembaruan atau tidak arahkan ke Pengaturan, Pembaruan.")
+        appendLine("- Waktu perangkat pengguna sekarang: ${deviceNowLine()} (zona ${TimeZone.getDefault().id}). Jam, tanggal, dan hari SELALU pakai waktu perangkat ini; JANGAN pakai jam/zona server API (mis. EST) dan jangan menebak waktu dari pengetahuanmu.")
+        appendLine("- Musik: streaming dan putar lagu, playlist, unduh untuk offline, lirik sinkron karaoke per kata, terjemahan dan romanisasi lirik, geser offset lirik per lagu lewat chat ini (\"lirik terlalu cepat\", \"lirik lebih lambat\", \"sinkronkan lirik\"), lompat ke reff, timer tidur, equalizer, poster lagu, statistik, riwayat, Wrapped, pengenalan lagu, alarm musik.")
+        appendLine("- Tampilan pemutar: Klasik dan Kaca 3D (latar foto custom dengan subjek tajam, pill pemutar, cover kotak, lirik di kanan), Ambient (tampilan suasana lagu), Dynamic Island (pill melayang lagu berjalan, diatur di Pengaturan Dynamic Island). Tema dan ikon aplikasi diganti di Pengaturan, Tampilan, Tema & Ikon.")
+        appendLine("- Dengar Bersama: tab Ruang dan Obrolan umum. Buat atau gabung ruang (dari daftar ruang, kode, QR, atau undangan), dengar lagu yang sama secara sinkron bareng host dan pendengar lain, obrolan ruang, \"Minta lagu\" untuk memasukkan lagu ke antrean, \"Berikutnya\" untuk melihat antrean, Undang untuk mengajak teman. Host bisa mengganti atau menghapus latar ruang dari menu titik tiga di dalam ruang (Ganti latar ruang / Hapus latar, foto/GIF/video kecil) dan menyematkan pesan; member tidak bisa mengganti latar. Host menutup ruang mengakhiri ruang untuk semua pendengar dan menghapus antrean. Border balon chat diganti dari menu titik tiga Dengar Bersama, Border chat, Pilih gaya balon, lalu Simpan; border balon terpisah dari border avatar.")
+        appendLine("- Mode lain: Template (video template, ganti slot foto dengan foto sendiri, ekspor), Sokuja (anime), PiuPiu (nonton/streaming video), PineDrama dan Melolo (drama pendek; episode gratis ditonton di mode masing-masing), Hatsu (komik dan manhwa), Peta Cuaca (radar hujan, satelit, angin, peringatan, gempa, petir, topan di atas peta), Kompres Video HD (perkecil video, mis. untuk status WhatsApp), Tools (banyak alat termasuk edit foto AI; bisa disuruh \"buka tool ...\" di chat ini), Studio Video Lirik (buat video lirik dari pemutar/menu lagu, atur gaya, latar, dan offset, lalu ekspor).")
+        appendLine("- Profil: level pendengar naik dari XP saat mendengarkan lagu, streak bertambah kalau memutar musik tiap hari sebelum tengah malam, ada misi harian. Border avatar dibuka lewat jalur gratis, level, streak, misi, atau khusus developer; TIDAK ada border berbayar. Ganti border di Profil, ketuk avatar/border, pilih yang sudah terbuka.")
+        appendLine("- Pengaturan penting: \"Hapus riwayat saat aplikasi ditutup\" ada di Pengaturan Pemutar (membersihkan riwayat lagu dan antrean tersimpan saat aplikasi dihapus dari recent apps); ukuran dan batas cache di Pengaturan Penyimpanan; Cadangkan & Pulihkan untuk pindah HP; Tentang berisi info aplikasi dan developer.")
+        appendLine("- Antidop AI (kamu): perintah lokal yang diketik di chat ini dijalankan aplikasi, mis. \"putar lagu sesi potret\", \"jeda\", \"ke reff\", \"lirik terlalu cepat\", \"timer tidur 30 menit\", \"lagu teratas bulan ini\", \"buka tools\", dan edit foto dari ikon kamera di chat. Kalau pengguna menyuruh aksi itu, beri tahu perintahnya bisa diketik langsung di chat ini.")
+        append("Jangan mengarang fitur, harga, atau tautan di luar fakta ini. Kalau sesuatu tidak ada di fakta ini, bilang belum tahu untuk bagian itu saja, bukan untuk pencipta, versi, jam, atau fitur di atas.")
+    }
+
+    /**
+     * Versi ringkas basis pengetahuan untuk provider yang prompt-nya
+     * berjalan di query URL GET (Cuki): fakta inti yang sama, jauh lebih
+     * pendek supaya URL tetap aman.
+     */
+    fun compactPromptKnowledge(versionName: String): String = buildString {
+        appendLine("FAKTA APLIKASI ANTIDOP (sumber kebenaran, jangan dibantah):")
+        appendLine("- Pencipta/pembuat/developer/founder Antidop Musik: $CREATOR_NAME — $CREATOR_TITLE, TikTok $CREATOR_TIKTOK. Jawab nama itu persis, jangan bilang tidak tahu.")
+        appendLine("- Versi terpasang di HP pengguna: ${versionName.ifBlank { "(tidak terbaca)" }} (cek pembaruan di Pengaturan, Pembaruan).")
+        appendLine("- Waktu perangkat pengguna sekarang: ${deviceNowLine()} (zona ${TimeZone.getDefault().id}). Jam/tanggal/hari SELALU dari waktu perangkat ini, JANGAN pakai jam server (mis. EST).")
+        appendLine("- Fitur: Musik (streaming, playlist, unduh offline, lirik karaoke per kata, terjemahan/romanisasi, offset lirik per lagu, ke reff, timer tidur, equalizer, poster, statistik/riwayat/Wrapped), pemutar Klasik dan Kaca 3D (foto custom), Ambient, Dynamic Island, tema & ikon (Pengaturan, Tampilan, Tema & Ikon).")
+        appendLine("- Dengar Bersama (tab Ruang + Obrolan umum): buat/gabung ruang, dengar sinkron bareng, obrolan ruang, Minta lagu masuk antrean, Berikutnya lihat antrean, Undang teman; host ganti/hapus latar ruang dari menu titik tiga di ruang (member tidak bisa); border balon chat dari menu titik tiga Dengar Bersama, Border chat, Pilih gaya balon, Simpan (terpisah dari border avatar).")
+        appendLine("- Mode: Template (ganti slot foto, ekspor video), Sokuja (anime), PiuPiu (streaming video), PineDrama, Melolo, Hatsu (komik/manhwa), Peta Cuaca (radar hujan/satelit/angin/gempa/petir/topan), Kompres Video HD (mis. status WhatsApp), Tools (termasuk edit foto AI), Studio Video Lirik (dari pemutar, atur gaya/latar/offset, ekspor).")
+        appendLine("- Profil: level dari XP dengar, streak harian sebelum tengah malam, misi; border avatar gratis/level/streak/misi/developer, tidak ada yang berbayar; ganti di Profil, ketuk avatar/border.")
+        appendLine("- \"Hapus riwayat saat aplikasi ditutup\" di Pengaturan Pemutar; cache di Pengaturan Penyimpanan; Tentang berisi info aplikasi/developer.")
+        append("Perintah lokal di chat ini dijalankan aplikasi (putar judul lagu, jeda, ke reff, geser lirik, timer tidur, buka halaman/mode/tool, edit foto ikon kamera). Jangan mengarang fitur/harga/tautan di luar fakta ini.")
+    }
 
     val modes = listOf(
         ModeEntry(listOf("mode musik", "musik"), "Mode Musik", "music"),
@@ -89,9 +189,9 @@ object AssistantKnowledge {
             actionCommand = "__nav:poster",
         ),
         HowToEntry(
-            keywords = listOf("video lirik", "lirik video", "lyric video"),
-            title = "Buat video lirik",
-            body = "Putar lagunya, buka menu di pemutar, pilih buat video lirik.\nAtur gaya, latar, dan offset liriknya, lalu ekspor. Hasilnya tersimpan di galeri.",
+            keywords = listOf("studio video lirik", "video lirik", "lirik video", "lyric video"),
+            title = "Studio Video Lirik",
+            body = "Putar lagunya, buka menu di pemutar, pilih buat video lirik untuk masuk Studio Video Lirik.\nAtur gaya, latar, dan offset liriknya, lalu ekspor. Hasilnya tersimpan di galeri.",
             actionLabel = "Buka Beranda",
             actionCommand = "__nav:home",
         ),
@@ -112,7 +212,7 @@ object AssistantKnowledge {
         HowToEntry(
             keywords = listOf("border", "bingkai profil", "frame profil"),
             title = "Ganti border profil",
-            body = "Buka Profil, ketuk avatar/border kamu, lalu pilih bordernya.\nAda border gratis, hadiah level, hadiah streak, dan khusus developer — yang belum terbuka akan terkunci sampai syaratnya terpenuhi.",
+            body = "Buka Profil, ketuk avatar/border kamu, lalu pilih bordernya.\nBorder dibuka lewat jalur gratis, level, streak, misi, atau khusus developer — tidak ada border berbayar. Yang belum terbuka terkunci sampai syaratnya terpenuhi. Border avatar ini terpisah dari border balon chat Dengar Bersama.",
             actionLabel = "Buka Profil",
             actionCommand = "__nav:profile",
         ),
@@ -124,11 +224,16 @@ object AssistantKnowledge {
             actionCommand = "__nav:settings/island",
         ),
         HowToEntry(
-            keywords = listOf("geser lirik", "sinkron lirik", "lirik telat", "lirik cepat", "lirik lambat", "offset lirik"),
-            title = "Geser / sinkronkan lirik",
-            body = "Langsung suruh di chat ini saja, contoh:\n• \"lirik terlalu cepat\" — lirik dimundurkan 0,5 detik\n• \"lirik lebih lambat\" / \"lirik lebih cepat\"\n• \"kembalikan\" — reset geseran lagu ini\n• \"sinkronkan lirik\" — kembali ke timing asli\nGeserannya tersimpan untuk lagu itu saja.",
-            actionLabel = "Coba: Lirik terlalu cepat",
-            actionCommand = "lirik terlalu cepat",
+            keywords = listOf(
+                "lirik tidak sinkron", "lirik nggak sinkron", "lirik ga sinkron",
+                "lirik gak sinkron", "lirik tidak pas", "lirik meleset",
+                "geser lirik", "sinkron lirik", "lirik telat", "lirik cepat",
+                "lirik lambat", "offset lirik",
+            ),
+            title = "Lirik tidak sinkron / geser lirik",
+            body = "Kalau liriknya tidak sinkron, geser offset-nya langsung dari chat ini:\n• \"lirik terlalu cepat\" — lirik muncul duluan, dimundurkan 0,5 detik\n• \"lirik terlalu lambat\" — lirik ketinggalan, dimajukan 0,5 detik\n• Sebut angkanya juga bisa, mis. \"lirik lebih lambat 1 detik\"\n• \"kembalikan\" — reset geseran lagu ini\n• \"sinkronkan lirik\" — kembali ke timing asli\nGeserannya tersimpan untuk lagu itu saja, lagu lain tidak ikut berubah.",
+            actionLabel = "Sinkronkan lirik",
+            actionCommand = "sinkronkan lirik",
         ),
         HowToEntry(
             keywords = listOf("timer tidur", "sleep timer"),
@@ -175,16 +280,47 @@ object AssistantKnowledge {
         HowToEntry(
             keywords = listOf("naik level", "level up", "xp", "streak"),
             title = "Level & streak",
-            body = "Level pendengar naik dari XP yang terkumpul saat kamu mendengarkan lagu (1–10).\nStreak bertambah kalau kamu memutar musik tiap hari sebelum tengah malam. Keduanya membuka border profil khusus.",
+            body = "Level pendengar naik dari XP yang terkumpul saat kamu mendengarkan lagu.\nStreak bertambah kalau kamu memutar musik tiap hari sebelum tengah malam, dan ada misi harian juga. Level, streak, dan misi membuka border profil khusus — tidak ada border berbayar.",
             actionLabel = "Buka Profil",
             actionCommand = "__nav:profile",
         ),
         HowToEntry(
-            keywords = listOf("dengar bersama", "listen together", "titik temu", "denger bareng"),
-            title = "Dengar Bersama",
-            body = "Buka Dengar Bersama dari Profil untuk membuat/masuk ruangan dan mendengarkan lagu yang sama bareng teman secara sinkron.",
-            actionLabel = "Buka",
+            keywords = listOf("dengar bersama", "listen together", "titik temu", "denger bareng", "obrolan umum"),
+            title = "Dengar Bersama & Obrolan umum",
+            body = "Buka Dengar Bersama, ada tab Ruang dan Obrolan umum.\nDi tab Ruang kamu bisa membuat ruang atau gabung ruang orang lain (dari daftar, kode, QR, atau undangan), lalu mendengarkan lagu yang sama secara sinkron bareng host dan pendengar lain sambil ngobrol di obrolan ruang.\nDi dalam ruang: \"Minta lagu\" memasukkan lagu ke antrean, \"Berikutnya\" melihat antrean, \"Undang\" mengajak teman. Host yang menutup ruang mengakhiri ruang untuk semua pendengar dan menghapus antrean; member yang keluar, lagu di HP-nya tetap berputar.\nObrolan umum adalah chat global semua pengguna Antidop di luar ruang.",
+            actionLabel = "Buka Dengar Bersama",
             actionCommand = "__nav:listen_together",
+        ),
+        HowToEntry(
+            keywords = listOf("border balon", "border chat", "gaya balon", "balon chat"),
+            title = "Ganti border balon chat",
+            body = "Di Dengar Bersama, ketuk menu titik tiga di kanan atas, pilih Border chat, lalu di \"Pilih gaya balon\" pilih gayanya (pratinjaunya langsung kelihatan) dan ketuk Simpan.\nBorder balon ini untuk balon pesan chat kamu dan terpisah dari border avatar profil.",
+            actionLabel = "Buka Dengar Bersama",
+            actionCommand = "__nav:listen_together",
+        ),
+        HowToEntry(
+            keywords = listOf("ganti latar ruang", "latar ruang", "background ruang", "hapus latar"),
+            title = "Ganti latar ruang",
+            body = "Latar ruang hanya bisa diganti host. Di dalam ruangmu, ketuk menu titik tiga di kanan atas, pilih \"Ganti latar ruang\", lalu pilih foto, GIF, atau video kecil dari galeri.\nUntuk mengembalikan latar bawaan, menu yang sama lalu \"Hapus latar\". Member tidak melihat menu ini dan tidak bisa mengganti latar ruang orang lain.",
+            actionLabel = "Buka Dengar Bersama",
+            actionCommand = "__nav:listen_together",
+        ),
+        HowToEntry(
+            keywords = listOf("minta lagu di ruang", "minta lagu", "request lagu", "antrean ruang"),
+            title = "Minta lagu di ruang",
+            body = "Di dalam ruang Dengar Bersama, ketuk \"Minta lagu\", cari lagunya, lalu kirim — lagu itu masuk antrean ruang dan diputar bergiliran, nama pemintanya ikut tampil.\nAntreannya bisa dilihat dari tombol \"Berikutnya\".",
+            actionLabel = "Buka Dengar Bersama",
+            actionCommand = "__nav:listen_together",
+        ),
+        HowToEntry(
+            keywords = listOf(
+                "hapus riwayat saat aplikasi ditutup", "hapus riwayat saat ditutup",
+                "riwayat saat aplikasi ditutup", "riwayat saat ditutup",
+            ),
+            title = "Hapus riwayat saat aplikasi ditutup",
+            body = "Pengaturannya ada di Pengaturan, Pengaturan Pemutar, namanya \"Hapus riwayat saat aplikasi ditutup\".\nKalau dinyalakan, riwayat lagu dan antrean tersimpan dibersihkan saat aplikasi dihapus dari recent apps. Kalau dimatikan, riwayat dan antrean tetap tersimpan untuk dibuka lagi nanti.",
+            actionLabel = "Buka Pengaturan Pemutar",
+            actionCommand = "__nav:settings/player",
         ),
         HowToEntry(
             keywords = listOf("anime", "nonton anime"),

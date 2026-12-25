@@ -60,6 +60,7 @@ import com.antidop.music.constants.AudioNormalizationKey
 import com.antidop.music.constants.AudioOffload
 import com.antidop.music.constants.AudioQuality
 import com.antidop.music.constants.AudioQualityKey
+import com.antidop.music.constants.ClearHistoryOnCloseKey
 import com.antidop.music.constants.AutoDownloadOnLikeKey
 import com.antidop.music.constants.CrossfadeCurve
 import com.antidop.music.constants.CrossfadeCurveKey
@@ -174,6 +175,10 @@ fun PlayerSettings(
     val (persistentQueue, onPersistentQueueChange) = rememberPreference(
         PersistentQueueKey,
         defaultValue = true
+    )
+    val (clearHistoryOnClose, onClearHistoryOnCloseChange) = rememberPreference(
+        ClearHistoryOnCloseKey,
+        defaultValue = false
     )
     val (skipSilence, onSkipSilenceChange) = rememberPreference(
         SkipSilenceKey,
@@ -1128,6 +1133,29 @@ fun PlayerSettings(
                         )
                     },
                     onClick = { onPersistentQueueChange(!persistentQueue) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.history),
+                    title = { Text("Hapus riwayat saat aplikasi ditutup") },
+                    description = {
+                        Text("Bersihkan riwayat lagu dan antrean tersimpan saat aplikasi dihapus dari recent apps")
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = clearHistoryOnClose,
+                            onCheckedChange = onClearHistoryOnCloseChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (clearHistoryOnClose) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onClearHistoryOnCloseChange(!clearHistoryOnClose) }
                 ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.playlist_add),

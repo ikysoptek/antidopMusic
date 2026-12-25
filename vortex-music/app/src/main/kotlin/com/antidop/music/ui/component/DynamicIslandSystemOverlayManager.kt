@@ -423,12 +423,10 @@ private fun SystemDynamicIslandContent(
     val liveLyrics by LiveLyricsRepository.state.collectAsState()
     val islandLyricLines = if (liveLyrics.mediaId == metadata?.id) liveLyrics.lines else emptyList()
     val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
-    var lyricPosMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(mode, isPlaying, metadata?.id, lyricsOffsetMs) {
-        while (isActive) {
-            lyricPosMs = (service.player.currentPosition + lyricsOffsetMs).coerceAtLeast(0L)
-            delay(if (isPlaying) 16L else 400L)
-        }
+    // Posisi lirik dibaca per frame oleh teks karaoke saja (provider), bukan state
+    // 16 ms di level kapsul yang me-recompose seluruh island 60x/detik.
+    val lyricPositionProvider = remember(service, lyricsOffsetMs) {
+        { (service.player.currentPosition + lyricsOffsetMs).coerceAtLeast(0L) }
     }
 
     val isLiked = currentSong?.song?.liked == true
@@ -516,7 +514,7 @@ private fun SystemDynamicIslandContent(
             onOpenFullPlayer = { onOpenApp() },
             onOpenCustomizeOrApp = { onOpenApp() },
             lyricLines = islandLyricLines,
-            lyricPositionMs = lyricPosMs
+            lyricPositionProvider = lyricPositionProvider
         )
     }
 }

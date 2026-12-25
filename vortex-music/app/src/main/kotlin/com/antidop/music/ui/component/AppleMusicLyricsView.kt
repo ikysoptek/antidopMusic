@@ -105,6 +105,7 @@ import com.antidop.music.constants.LyricsRomanizeRussianKey
 import com.antidop.music.constants.LyricsRomanizeSerbianKey
 import com.antidop.music.constants.LyricsRomanizeUkrainianKey
 import com.antidop.music.constants.AutoTranslateLyricsKey
+import com.antidop.music.constants.AutoTranslateLyricsMigratedKey
 import com.antidop.music.constants.AutoTranslateLyricsMismatchKey
 import com.antidop.music.constants.OpenRouterApiKey
 import com.antidop.music.constants.OpenRouterBaseUrlKey
@@ -207,7 +208,13 @@ fun AppleMusicLyricsView(
     val openRouterApiKey by rememberPreference(OpenRouterApiKey, "")
     val openRouterBaseUrl by rememberPreference(OpenRouterBaseUrlKey, OpenRouterDefaultBaseUrl)
     val openRouterModel by rememberPreference(OpenRouterModelKey, OpenRouterDefaultModel)
-    val autoTranslateLyrics by rememberPreference(AutoTranslateLyricsKey, true)
+    val autoTranslateLyricsPref by rememberPreference(AutoTranslateLyricsKey, false)
+    val autoTranslateMigrated by rememberPreference(AutoTranslateLyricsMigratedKey, false)
+    // Default lama yang menyala sendiri dimatikan sekali oleh migrasi di
+    // MusicService. Sebelum penanda migrasi ada, auto-translate tidak
+    // boleh menyala walau nilai tersimpan lama masih true; pilihan manual
+    // sesudah migrasi bekerja seperti biasa.
+    val autoTranslateLyrics = autoTranslateLyricsPref && autoTranslateMigrated
     val autoTranslateLyricsMismatch by rememberPreference(AutoTranslateLyricsMismatchKey, false)
     val translateLanguage by rememberPreference(TranslateLanguageKey, "id")
     val translateMode by rememberPreference(TranslateModeKey, "Literal")

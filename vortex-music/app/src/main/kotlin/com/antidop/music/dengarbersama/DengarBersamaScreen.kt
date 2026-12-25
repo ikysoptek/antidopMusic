@@ -53,13 +53,19 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +81,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +90,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -504,13 +512,24 @@ internal fun DbChatInput(
     sending: Boolean,
     onSend: (String) -> Unit,
     extraAction: (@Composable () -> Unit)? = null,
+    // Input sekarang selalu tepat di atas pill pemutar; inset bawah
+    // (ime + navigation bar) diurus kolom induk yang memuat input+pill
+    // sekaligus, supaya keyboard naik mengangkat keduanya dan input
+    // tidak tertutup pill/keyboard. Parameter ini hanya untuk pemakaian
+    // input berdiri sendiri tanpa pill di bawahnya.
+    applyBottomInsets: Boolean = false,
 ) {
     var text by remember { mutableStateOf("") }
     Column(
         Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
+            .then(
+                if (applyBottomInsets) {
+                    Modifier.navigationBarsPadding().imePadding()
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         if (replyTo != null) {
@@ -604,6 +623,181 @@ internal fun DbChatInput(
                         contentDescription = "Kirim",
                         tint = if (canSend) Color.Black else DbMuted,
                         modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Baris kecil "Diminta <nama>" dengan avatar peminta, dipakai header lagu
+ * ruang dan sheet Berikutnya. Avatar kosong = inisial (DbAvatar).
+ */
+@Composable
+internal fun DbRequesterLine(
+    name: String,
+    avatarUrl: String,
+    suffix: String = "",
+    fontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        DbAvatar(name = name, avatarUrl = avatarUrl, size = 18.dp)
+        Spacer(Modifier.width(5.dp))
+        Text(
+            if (suffix.isBlank()) "Diminta $name" else "Diminta $name · $suffix",
+            color = DbMuted,
+            fontSize = fontSize,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Satu-satunya pill pemutar di Dengar Bersama (obrolan umum + ruang),
+ * persis referensi: cover, judul, badge jumlah pendengar (khusus ruang),
+ * artis, hati, play/pause, next. Pill global aplikasi disembunyikan
+ * selama rute ini (MainActivity) supaya tidak dobel, dan input chat
+ * selalu tepat di atas pill ini.
+ *
+ * Semua tombol nyata: hati membaca status suka dari database dan
+ * men-toggle lewat MusicService.toggleLike (jalur yang sama dengan
+ * miniplayer), play/pause + next diteruskan ke pemanggil (host ruang /
+ * pemutar lokal). [likeSongId] hanya diisi bila lagu yang tampil memang
+ * lagu yang sedang jalan di pemutar lokal — toggleLike bekerja pada lagu
+ * lokal, jadi hati tidak ditampilkan bila keduanya beda (tidak ada
+ * tombol palsu). Tanpa lagu sama sekali, kontrol tidak ditampilkan.
+ */
+@Composable
+internal fun DbPlayerPill(
+    title: String,
+    artist: String,
+    thumbnailUrl: String,
+    isPlaying: Boolean,
+    listenerCount: Int? = null,
+    likeSongId: String? = null,
+    onTogglePlay: (() -> Unit)? = null,
+    onNext: (() -> Unit)? = null,
+) {
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 10.dp),
+        shape = RoundedCornerShape(28.dp),
+        strong = true,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(DbGlassStrong),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thumbnailUrl.startsWith("http")) {
+                    AsyncImage(
+                        model = thumbnailUrl,
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = DbMuted,
+                        modifier = Modifier.size(23.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (listenerCount != null) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Rounded.Headphones,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "$listenerCount",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(7.dp))
+                    }
+                    Text(
+                        artist,
+                        color = DbMuted,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (likeSongId != null) {
+                val database = LocalDatabase.current
+                val playerConnection = LocalPlayerConnection.current
+                val librarySong by database.song(likeSongId)
+                    .collectAsState(initial = null)
+                val isLiked = librarySong?.song?.liked == true
+                IconButton(
+                    onClick = { playerConnection?.service?.toggleLike() },
+                    modifier = Modifier.size(42.dp),
+                ) {
+                    Icon(
+                        if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isLiked) "Hapus dari disukai" else "Sukai lagu ini",
+                        tint = if (isLiked) DbAccent else Color.White,
+                        modifier = Modifier.size(23.dp),
+                    )
+                }
+            }
+            if (onTogglePlay != null) {
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Jeda" else "Putar",
+                        tint = Color.White,
+                        modifier = Modifier.size(29.dp),
+                    )
+                }
+            }
+            if (onNext != null) {
+                IconButton(onClick = onNext, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = "Lagu berikutnya",
+                        tint = Color.White,
+                        modifier = Modifier.size(27.dp),
                     )
                 }
             }
@@ -1269,13 +1463,19 @@ internal fun DbBlockedSheet(
 // Layar utama
 // ---------------------------------------------------------------------------
 
-internal fun MediaMetadata.toDbSong(requestedByName: String = ""): DbSong = DbSong(
+internal fun MediaMetadata.toDbSong(
+    requestedByName: String = "",
+    requestedById: String = "",
+    requestedByAvatar: String = "",
+): DbSong = DbSong(
     id = id,
     title = title,
     artist = artists.joinToString(", ") { it.name },
     thumbnailUrl = thumbnailUrl.orEmpty(),
     durationSec = duration.coerceAtLeast(0),
     requestedByName = requestedByName,
+    requestedById = requestedById,
+    requestedByAvatar = requestedByAvatar,
 )
 
 internal fun DbSong.toMediaMetadata(): MediaMetadata = MediaMetadata(
@@ -1292,6 +1492,21 @@ fun DengarBersamaScreen(navController: NavController) {
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current
     val scope = rememberCoroutineScope()
+    // Lagu lokal untuk pill di bawah tab. produceState (bukan
+    // collectAsState kondisional) supaya aman saat playerConnection
+    // berubah dari null menjadi terisi setelah service terhubung.
+    val localMetadata by produceState<MediaMetadata?>(
+        initialValue = playerConnection?.mediaMetadata?.value,
+        playerConnection,
+    ) {
+        playerConnection?.mediaMetadata?.collect { value = it }
+    }
+    val localPlaying by produceState(
+        initialValue = playerConnection?.isPlaying?.value == true,
+        playerConnection,
+    ) {
+        playerConnection?.isPlaying?.collect { value = it }
+    }
 
     var identity by remember { mutableStateOf<DbIdentity?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -1406,10 +1621,19 @@ fun DengarBersamaScreen(navController: NavController) {
         }
     }
 
-    fun refreshActiveRoom() {
+    fun refreshActiveRoom(includeBackground: Boolean = false) {
         val room = activeRoom ?: return
         scope.launch {
-            runCatching { DengarBersamaClient.fetchRoom(room.id) }
+            // Fetch ringan tanpa data URI latar: fungsi ini terpicu event
+            // realtime rooms (termasuk publish playback host tiap +-10
+            // detik) dan polling cadangan, jadi mengunduh latar beberapa
+            // MB di sini akan boros kuota. Latar yang sudah diketahui
+            // dipertahankan; perubahan latar diantar fetch penuh berkala
+            // sinkron member (+-30 detik) dan fetch penuh saat masuk
+            // ruang / override lokal host.
+            runCatching {
+                DengarBersamaClient.fetchRoom(room.id, includeBackground = includeBackground)
+            }
                 .onSuccess { fresh ->
                     if (fresh == null) {
                         if (identity != null && room.hostId != identity?.userId) {
@@ -1421,7 +1645,18 @@ fun DengarBersamaScreen(navController: NavController) {
                         queue.clear()
                         roomMessages.clear()
                     } else {
-                        activeRoom = fresh
+                        val prev = activeRoom
+                        activeRoom = if (!fresh.backgroundKnown && prev != null &&
+                            prev.id == fresh.id && prev.backgroundUrl.isNotBlank()
+                        ) {
+                            fresh.copy(
+                                backgroundUrl = prev.backgroundUrl,
+                                backgroundType = prev.backgroundType,
+                                backgroundKnown = prev.backgroundKnown,
+                            )
+                        } else {
+                            fresh
+                        }
                     }
                 }
         }
@@ -1434,10 +1669,32 @@ fun DengarBersamaScreen(navController: NavController) {
         scope.launch {
             runCatching { DengarBersamaClient.joinRoom(room.id, me) }
                 .onSuccess {
-                    activeRoom = room
+                    val prevRoom = activeRoom
+                    activeRoom = if (prevRoom != null && prevRoom.id == room.id &&
+                        !room.backgroundKnown
+                    ) {
+                        room.copy(
+                            backgroundUrl = prevRoom.backgroundUrl,
+                            backgroundType = prevRoom.backgroundType,
+                            backgroundKnown = prevRoom.backgroundKnown,
+                        )
+                    } else {
+                        room
+                    }
                     viewingRoom = true
                     refreshRoomParts(room.id)
                     refreshRooms()
+                    // Daftar ruang tidak mengambil background_url (data URI
+                    // besar); ambil baris penuh sekali supaya latar ruang
+                    // langsung tampil untuk host maupun member.
+                    scope.launch {
+                        runCatching { DengarBersamaClient.fetchRoom(room.id) }
+                            .onSuccess { fresh ->
+                                if (fresh != null && activeRoom?.id == room.id) {
+                                    activeRoom = fresh
+                                }
+                            }
+                    }
                 }
                 .onFailure { if (it is Exception) fail(it) }
             busy = false
@@ -1602,7 +1859,24 @@ fun DengarBersamaScreen(navController: NavController) {
             queue = queue.toList(),
             playerConnection = playerConnection,
             memberCount = members.size,
-            onRoomUpdated = { fresh -> activeRoom = fresh },
+            onRoomUpdated = { fresh ->
+                // Fetch ringan sinkron member tidak membawa kolom latar:
+                // pertahankan latar yang sudah diketahui. Fetch penuh
+                // (backgroundKnown) tetap otoritatif, termasuk saat host
+                // menghapus latar.
+                val prev = activeRoom
+                activeRoom = if (!fresh.backgroundKnown && prev != null &&
+                    prev.id == fresh.id && prev.backgroundUrl.isNotBlank()
+                ) {
+                    fresh.copy(
+                        backgroundUrl = prev.backgroundUrl,
+                        backgroundType = prev.backgroundType,
+                        backgroundKnown = prev.backgroundKnown,
+                    )
+                } else {
+                    fresh
+                }
+            },
             onQueueChanged = { refreshRoomParts(roomNow.id) },
         )
     }
@@ -1623,12 +1897,14 @@ fun DengarBersamaScreen(navController: NavController) {
                 onProfileClick = { openProfile(it) },
                 onInvite = { inviteRoom = roomNow },
                 onRefresh = { refreshActiveRoom() },
+                onBackgroundChanged = { refreshActiveRoom(includeBackground = true) },
             )
         } else {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .statusBarsPadding(),
+                    .statusBarsPadding()
+                    .imePadding(),
             ) {
                 // Header
                 Row(
@@ -1906,6 +2182,44 @@ fun DengarBersamaScreen(navController: NavController) {
                         )
                     }
                 }
+
+                // Satu pill pemutar untuk seluruh Dengar Bersama di luar
+                // layar ruang (di dalam ruang pill-nya sendiri, ber-badge
+                // pendengar). Pill global aplikasi disembunyikan selama
+                // rute ini, jadi tidak dobel dan input tidak tertutup.
+                val inRoomAsMember = roomNow != null && me != null &&
+                    roomNow.hostId != me.userId
+                DbPlayerPill(
+                    title = localMetadata?.title ?: "Belum ada lagu",
+                    artist = localMetadata?.artists
+                        ?.joinToString(", ") { it.name }
+                        ?: "Putar lagu dari Beranda",
+                    thumbnailUrl = localMetadata?.thumbnailUrl.orEmpty(),
+                    isPlaying = localPlaying,
+                    likeSongId = localMetadata?.id,
+                    onTogglePlay = if (localMetadata == null || playerConnection == null) {
+                        null
+                    } else {
+                        {
+                            if (inRoomAsMember) {
+                                toast(context, "Yang ngatur lagu host ruang ini.")
+                            } else {
+                                playerConnection.togglePlayPause()
+                            }
+                        }
+                    },
+                    onNext = if (localMetadata == null || playerConnection == null) {
+                        null
+                    } else {
+                        {
+                            if (inRoomAsMember) {
+                                toast(context, "Yang ngatur lagu host ruang ini.")
+                            } else {
+                                playerConnection.seekToNext()
+                            }
+                        }
+                    },
+                )
             }
         }
     }
@@ -2409,6 +2723,7 @@ internal fun DbRoomSync(
     val isHost = room.hostId == identity.userId
     val queueState = rememberUpdatedStateCompat(queue)
     val memberCountState = rememberUpdatedStateCompat(memberCount)
+    val roomState = rememberUpdatedStateCompat(room)
 
     if (isHost) {
         LaunchedEffect(room.id) {
@@ -2418,6 +2733,19 @@ internal fun DbRoomSync(
             var lastPublishedPosition = 0L
             var lastAdvanceAt = 0L
             var lastHeartbeatAt = 0L
+            // Peminta lagu yang sedang jalan, dilacak per putaran lagu.
+            // Dulu publish berkala mencari peminta di antrean SAAT ITU:
+            // begitu lagu antrean diputar, itemnya ditandai played dan
+            // hilang dari antrean, jadi publish berikutnya (<=10 detik)
+            // menimpa requested_by_name jadi kosong dan label "Diminta X"
+            // hilang dari header/Berikutnya. Sekarang peminta ditangkap
+            // saat lagu mulai dan dipertahankan selama lagu itu jalan;
+            // lagu pilihan host sendiri tetap tanpa label.
+            var attributedSongId = ""
+            var attributedAt = 0L
+            var requesterName = ""
+            var requesterId = ""
+            var requesterAvatar = ""
             while (true) {
                 delay(1_500)
                 val metadata = playerConnection.mediaMetadata.value
@@ -2446,7 +2774,22 @@ internal fun DbRoomSync(
                                 position = 0L,
                             ),
                         )
-                        DengarBersamaClient.updateRoomPlayback(room.id, nextItem.song, 0L, true)
+                        DengarBersamaClient.updateRoomPlayback(
+                            room.id,
+                            nextItem.song.copy(
+                                requestedByName = nextItem.song.requestedByName
+                                    .ifBlank { nextItem.username },
+                                requestedById = nextItem.song.requestedById
+                                    .ifBlank { nextItem.requestedBy },
+                            ),
+                            0L,
+                            true,
+                        )
+                        attributedSongId = nextItem.song.id
+                        attributedAt = now
+                        requesterName = nextItem.username
+                        requesterId = nextItem.requestedBy
+                        requesterAvatar = nextItem.song.requestedByAvatar
                         lastSongId = nextItem.song.id
                         lastPlaying = true
                         lastPublishedAt = now
@@ -2457,6 +2800,42 @@ internal fun DbRoomSync(
                 }
 
                 if (metadata == null) continue
+
+                // Atribusi peminta untuk putaran lagu ini. Sumber, urut:
+                // item antrean dengan lagu yang sama (host baru menekan
+                // putar dari Berikutnya / lagu antrean mulai), lalu baris
+                // ruang yang sudah terisi peminta (host masuk lagi /
+                // aplikasi dibuka ulang di tengah lagu permintaan).
+                // Atribusi kosong hanya boleh naik jadi terisi dalam 8
+                // detik pertama lagu, supaya lagu pilihan host yang
+                // kebetulan diminta orang lain di tengah jalan tidak
+                // tiba-tiba berlabel "Diminta".
+                if (metadata.id != attributedSongId) {
+                    attributedSongId = metadata.id
+                    attributedAt = now
+                    requesterName = ""
+                    requesterId = ""
+                    requesterAvatar = ""
+                }
+                if (requesterName.isBlank() && now - attributedAt <= 8_000) {
+                    val queueMatch = queueState.value
+                        .firstOrNull { it.song.id == metadata.id }
+                    val roomSong = roomState.value.currentSong
+                    when {
+                        queueMatch != null -> {
+                            requesterName = queueMatch.username
+                            requesterId = queueMatch.requestedBy
+                            requesterAvatar = queueMatch.song.requestedByAvatar
+                        }
+                        roomSong != null && roomSong.id == metadata.id &&
+                            roomSong.requestedByName.isNotBlank() -> {
+                            requesterName = roomSong.requestedByName
+                            requesterId = roomSong.requestedById
+                            requesterAvatar = roomSong.requestedByAvatar
+                        }
+                    }
+                }
+
                 val expected = if (lastPlaying == true) {
                     lastPublishedPosition + (now - lastPublishedAt)
                 } else {
@@ -2468,12 +2847,10 @@ internal fun DbRoomSync(
                     drift > 3_000 ||
                     now - lastPublishedAt > 10_000
                 if (shouldPublish) {
-                    val requestedBy = queueState.value
-                        .firstOrNull { it.song.id == metadata.id }?.username.orEmpty()
                     runCatching {
                         DengarBersamaClient.updateRoomPlayback(
                             room.id,
-                            metadata.toDbSong(requestedBy),
+                            metadata.toDbSong(requesterName, requesterId, requesterAvatar),
                             position,
                             playing,
                         )
@@ -2534,12 +2911,21 @@ internal fun DbRoomSync(
                 }
             }
         }
-        // Koreksi drift berkala tanpa fetch agresif.
+        // Koreksi drift berkala tanpa fetch agresif. Fetch ringan tanpa
+        // data URI latar (bisa beberapa MB) tiap 5 detik; fetch penuh
+        // tiap +-30 detik supaya ganti/hapus latar host tetap sampai ke
+        // member walau event realtime-nya terlewat, tanpa keluar ruang.
         LaunchedEffect(room.id) {
+            var tick = 0
             while (true) {
                 delay(5_000)
-                val fresh = runCatching { DengarBersamaClient.fetchRoom(room.id) }
-                    .getOrNull()
+                tick++
+                val fresh = runCatching {
+                    DengarBersamaClient.fetchRoom(
+                        room.id,
+                        includeBackground = tick % 6 == 0,
+                    )
+                }.getOrNull()
                 if (fresh != null) onRoomUpdated(fresh)
             }
         }

@@ -185,9 +185,14 @@ object AssistantLlm {
     }
 
     /**
-     * Peta pengetahuan aplikasi untuk system prompt. Digenerate dari registry
-     * nyata (ToolsRegistry) + daftar mode/route/fitur yang memang ada.
-     * TIDAK berisi email, token, credential, atau isi chat lama.
+     * System prompt: persona + basis pengetahuan lokal aplikasi
+     * (AssistantKnowledge.promptKnowledge: pencipta, versi terpasang dari
+     * BuildConfig, waktu perangkat, mode/fitur dan cara pakainya) + daftar
+     * tools nyata dari registry + konteks pengguna yang tersedia (lagu
+     * berjalan, statistik, profil). TIDAK berisi email, token, credential,
+     * atau isi chat lama. Tanpa ini model hanya menebak dari pengetahuan
+     * servernya — itulah kenapa dulu pencipta dijawab tidak tahu dan jam
+     * dijawab memakai zona server (EST).
      */
     fun buildSystemPrompt(
         currentSongLine: String?,
@@ -202,25 +207,22 @@ object AssistantLlm {
         }.getOrDefault("- (daftar tools tidak terbaca)")
 
         return buildString {
-            appendLine("Kamu adalah asisten di dalam aplikasi musik Antidop (antidopMusic). Namamu \"Antidop AI\".")
-            appendLine("Jawab dalam Bahasa Indonesia santai, ringkas, dan jujur. Jangan mengarang fitur yang tidak ada di peta di bawah.")
-            appendLine("Kalau pengguna menyuruh aksi (geser lirik, timer tidur, putar/jeda, volume, buka halaman), beri tahu bahwa perintah itu bisa langsung diketik di chat ini dan akan dijalankan aplikasi, contoh: \"putar lagu sesi potret\", \"lirik terlalu cepat\", \"ke reff\", \"timer tidur 30 menit\", \"lagu teratas bulan ini\", \"buka tools\". Perintah putar judul langsung dicari ke katalog dan diputar aplikasi.")
+            appendLine("Kamu adalah Antidop AI, asisten di dalam aplikasi Antidop Musik (antidopMusic).")
+            appendLine("Jawab dalam Bahasa Indonesia santai, ringkas, dan jujur. Fakta aplikasi di bawah adalah sumber kebenaranmu tentang aplikasi ini; jangan mengarang fitur yang tidak ada di sana.")
             appendLine()
-            appendLine("PETA APLIKASI ANTIDOP:")
-            appendLine("Mode (9): Musik (streaming lagu, playlist, lirik karaoke kata-per-kata), Baca/Story (komik & cerita), Template (video template viral pakai foto sendiri), Anime (katalog + link nonton resmi), PineDrama (drama pendek), Melolo (drama pendek), Hatsu (komik & manhwa), Peta Cuaca (radar hujan, satelit, cuaca, angin, peringatan, gempa, petir, topan), Kompres Video HD (perkecil video untuk status WhatsApp).")
-            appendLine("Halaman Musik: Beranda, Pencarian, Pustaka, Profil/Kamu, Statistik, Riwayat, Poster, Mood & Genre, Podcast, Mixes, Top Charts, Explore, Rilis Baru, Dengar Bersama (listen together), Pengenalan Lagu, Equalizer, Wrapped/kilas balik.")
-            appendLine("Fitur pemutar: lirik sinkron karaoke, terjemahan & romanisasi lirik (AI kustom bila API key diisi di Pengaturan AI), geser/sinkron lirik per lagu lewat chat ini, video lirik, poster lagu (sampai 5 lagu + foto), timer tidur dengan fade-out, Dynamic Island, tema & ikon, border profil (gratis/level/streak/developer), level pendengar 1-10 dari XP, streak harian.")
-            appendLine("Pengaturan: Tampilan/Tema & Ikon, Konten, AI, Pemutar, Alarm, Penyimpanan/cache, Privasi, Cadangkan & Pulihkan, Integrasi (Discord/Last.fm/Dengar Bersama), Pembaruan, Tentang, Dynamic Island, Gaya Lirik.")
-            appendLine("Cara bikin poster: buka pemutar lagu, ketuk Buat poster, pilih sampai 5 lagu dan foto, lalu simpan/bagikan. Atau buka halaman Poster.")
-            appendLine("Cara video lirik: buka pemutar, menu lagu, pilih buat video lirik, atur gaya/offset, ekspor.")
-            appendLine("Cara kompres HD: buka mode Kompres Video HD, pilih video, pilih kualitas target, kompres, simpan.")
-            appendLine("Cara template: buka mode Template, pilih template, ganti slot foto dengan fotomu, ekspor video.")
-            appendLine("Cara ganti border profil: Profil, ketuk avatar/border, pilih border yang sudah terbuka (sebagian butuh level/streak tertentu).")
+            appendLine(AssistantKnowledge.promptKnowledge(BuildConfig.VERSION_NAME))
+            appendLine()
             appendLine("Tools yang tersedia (nama asli dari registry):")
             appendLine(toolsByGroup)
-            if (!currentSongLine.isNullOrBlank()) appendLine("Lagu yang sedang diputar: $currentSongLine")
-            if (!statsLine.isNullOrBlank()) appendLine("Ringkasan statistik pengguna: $statsLine")
-            if (!profileLine.isNullOrBlank()) appendLine("Profil pengguna: $profileLine")
+            if (!currentSongLine.isNullOrBlank()) {
+                appendLine("Lagu yang sedang diputar pengguna: $currentSongLine")
+            }
+            if (!statsLine.isNullOrBlank()) {
+                appendLine("Ringkasan statistik pengguna: $statsLine")
+            }
+            if (!profileLine.isNullOrBlank()) {
+                appendLine("Profil pengguna: $profileLine")
+            }
         }
     }
 
@@ -522,47 +524,47 @@ object AssistantLlm {
     }
 
     /**
-     * Prompt ringkas untuk Cuki: persona + konteks aplikasi seperlunya +
-     * beberapa giliran terakhir. Peta aplikasi penuh tidak dikirim karena
-     * prompt berjalan di query URL GET (harus tetap pendek).
+     * Prompt ringkas untuk Cuki. Dulu fungsi ini hanya mengambil 2 baris
+     * persona + baris mode dari system prompt, jadi fakta pencipta, versi,
+     * dan waktu perangkat tidak pernah sampai ke model (jawabannya lalu
+     * memakai pengetahuan/jam server). Sekarang fakta inti disuntikkan
+     * utuh lewat AssistantKnowledge.compactPromptKnowledge — dibuat segar
+     * di sini supaya jam perangkatnya waktu pesan dikirim — plus konteks
+     * pengguna dari system prompt dan beberapa giliran terakhir. Tetap
+     * ringkas karena prompt berjalan di query URL GET.
      */
     private fun buildCukiPrompt(
         systemPrompt: String,
         history: List<Pair<Boolean, String>>,
         userText: String,
     ): String {
-        val lines = systemPrompt.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val persona = lines.take(2)
-        val modeLine = lines.firstOrNull { it.startsWith("Mode (") }
-        val contextLines = lines.filter {
-            it.startsWith("Lagu yang sedang diputar:") ||
-                it.startsWith("Ringkasan statistik pengguna:") ||
-                it.startsWith("Profil pengguna:")
-        }
+        val contextLines = systemPrompt.lines()
+            .map { it.trim() }
+            .filter {
+                it.startsWith("Lagu yang sedang diputar pengguna:") ||
+                    it.startsWith("Ringkasan statistik pengguna:") ||
+                    it.startsWith("Profil pengguna:")
+            }
         return buildString {
-            persona.forEach { appendLine(it) }
-            appendLine(
-                "Kamu asisten di aplikasi musik Antidop (mode: Musik, Baca/Story, Template, " +
-                    "Anime, PineDrama, Melolo, Hatsu, Kompres Video HD; ada Tools termasuk AI Edit Foto). " +
-                    "Bila pengguna menyuruh aksi aplikasi (putar lagu, geser lirik, timer tidur, buka halaman/mode), " +
-                    "beri tahu perintah itu bisa diketik langsung di chat ini dan akan dijalankan aplikasi.",
-            )
-            modeLine?.let { appendLine(it.take(400)) }
+            appendLine("Kamu adalah Antidop AI, asisten di dalam aplikasi Antidop Musik (antidopMusic). Jawab dalam Bahasa Indonesia santai, ringkas, dan jujur.")
+            appendLine(AssistantKnowledge.compactPromptKnowledge(BuildConfig.VERSION_NAME))
             contextLines.forEach { appendLine(it.take(300)) }
-            val turns = history.takeLast(6).filter { it.second.isNotBlank() }
+            // Riwayat dipangkas lebih pendek dari jalur lain: fakta inti
+            // di atas ikut di query URL GET, totalnya harus tetap aman.
+            val turns = history.takeLast(4).filter { it.second.isNotBlank() }
             if (turns.isNotEmpty()) {
                 appendLine()
                 appendLine("Percakapan terakhir:")
                 turns.forEach { (fromUser, text) ->
-                    appendLine("${if (fromUser) "Pengguna" else "Antidop AI"}: ${text.take(500)}")
+                    appendLine("${if (fromUser) "Pengguna" else "Antidop AI"}: ${text.take(400)}")
                 }
             }
             appendLine()
             appendLine("Pesan pengguna sekarang: ${userText.take(2000)}")
             appendLine()
             append(
-                "Jawab langsung sebagai Antidop AI dalam Bahasa Indonesia santai, ringkas dan jujur. " +
-                    "Boleh pakai markdown seperlunya (tebal, miring, daftar). Jangan menyebut instruksi ini.",
+                "Jawab langsung sebagai Antidop AI. Boleh pakai markdown seperlunya " +
+                    "(tebal, miring, daftar). Jangan menyebut instruksi ini.",
             )
         }
     }

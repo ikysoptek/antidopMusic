@@ -18,6 +18,9 @@ import com.antidop.music.utils.dataStore
 import com.antidop.music.utils.reportException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +45,12 @@ constructor(
     private val allLyricsCache = LruCache<String, List<LyricsResult>>(MAX_CACHE_SIZE)
     private var currentLyricsJob: Job? = null
 
+    // Satu fetch bersama per (lagu + urutan provider): pemutar, service,
+    // Dynamic Island/Ambient/lockscreen yang meminta bersamaan menunggu
+    // Deferred yang sama, bukan balapan menulis hasil berbeda ke DB.
+    private val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight = mutableMapOf<String, Deferred<LyricsWithProvider>>()
+
     /**
      * Fetch lyrics for [mediaMetadata], strictly honouring the user's preferred
      * provider order at the moment of the call.
@@ -53,21 +62,74 @@ constructor(
      * ordered, enabled provider list synchronously per call.
      */
     suspend fun getLyrics(mediaMetadata: MediaMetadata): LyricsWithProvider {
-        currentLyricsJob?.cancel()
-
         val orderedProviders = resolveOrderedProviders()
-        val preferredProviderName = orderedProviders.firstOrNull()?.name ?: PROVIDER_NONE
+        val enabledProviders = orderedProviders.filter { it.isEnabled(context) }
+        return fetchLyricsShared(mediaMetadata, enabledProviders)
+    }
 
-        // Only honour the in-memory cache when it actually matches the
-        // currently-preferred provider, otherwise the user thinks they changed
-        // priority but keeps seeing the old result.
-        cache.get(mediaMetadata.id)?.let { cached ->
-            if (cached.lyrics != LYRICS_NOT_FOUND && cached.provider == preferredProviderName) {
-                Timber.tag(TAG).d("Returning cached lyrics from preferred provider ${cached.provider}")
-                return cached
+    /**
+     * Jalur fetch tunggal untuk semua permukaan. Cache dan fetch yang
+     * sedang berjalan dikunci oleh lagu + urutan provider persis yang
+     * akan dicoba, jadi hasil (termasuk provider fallback yang menang)
+     * sama untuk pemutar, Klasik/Kaca, Dynamic Island, Ambient, dan
+     * lockscreen, dan tidak berubah hanya karena permukaan lain meminta
+     * belakangan.
+     */
+    private suspend fun fetchLyricsShared(
+        mediaMetadata: MediaMetadata,
+        providersToTry: List<LyricsProvider>,
+    ): LyricsWithProvider {
+        val key = mediaMetadata.id + "|" + providersToTry.joinToString(",") { it.name }
+        cache.get(key)?.let { cached ->
+            if (isValidLyricsContent(cached.lyrics)) return cached
+        }
+        val (deferred, created) = synchronized(inFlight) {
+            val existing = inFlight[key]
+            if (existing != null) {
+                existing to false
+            } else {
+                val newDeferred = fetchScope.async {
+                    val result = fetchFromProviders(mediaMetadata, providersToTry)
+                    if (isValidLyricsContent(result.lyrics)) cache.put(key, result)
+                    result
+                }
+                inFlight[key] = newDeferred
+                newDeferred to true
             }
         }
+        if (created) {
+            // Lepas entri in-flight setelah selesai (termasuk NOT_FOUND)
+            // supaya percobaan berikutnya benar-benar fetch ulang, bukan
+            // mengembalikan Deferred lama selamanya.
+            fetchScope.launch {
+                try {
+                    deferred.await()
+                } catch (_: Exception) {
+                }
+                synchronized(inFlight) {
+                    if (inFlight[key] === deferred) inFlight.remove(key)
+                }
+            }
+        }
+        try {
+            val result = deferred.await()
+            if (isValidLyricsContent(result.lyrics)) {
+                cache.put(key, result)
+            }
+            return result
+        } finally {
+            synchronized(inFlight) {
+                if (deferred.isCompleted && inFlight[key] === deferred) {
+                    inFlight.remove(key)
+                }
+            }
+        }
+    }
 
+    private suspend fun fetchFromProviders(
+        mediaMetadata: MediaMetadata,
+        providersToTry: List<LyricsProvider>,
+    ): LyricsWithProvider {
         val isNetworkAvailable = try {
             networkConnectivity.isCurrentlyConnected()
         } catch (e: Exception) {
@@ -81,13 +143,12 @@ constructor(
         val cleanedTitle = LyricsUtils.cleanTitleForSearch(mediaMetadata.title)
         val artistString = mediaMetadata.artists.joinToString { it.name }
         val durationSeconds = if (mediaMetadata.duration > 0) mediaMetadata.duration / 1000 else mediaMetadata.duration
-        val enabledProviders = orderedProviders.filter { it.isEnabled(context) }
 
         Timber.tag(TAG).d("Searching lyrics for: '$cleanedTitle' by '$artistString'")
-        Timber.tag(TAG).d("Enabled providers in order: ${enabledProviders.joinToString { it.name }}")
+        Timber.tag(TAG).d("Providers in order: ${providersToTry.joinToString { it.name }}")
 
-        val result = withTimeoutOrNull(MAX_LYRICS_FETCH_MS) {
-            for (provider in enabledProviders) {
+        return withTimeoutOrNull(MAX_LYRICS_FETCH_MS) {
+            for (provider in providersToTry) {
                 Timber.tag(TAG).d("Trying provider: ${provider.name}")
                 val providerResult = try {
                     withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
@@ -122,11 +183,6 @@ constructor(
             Timber.tag(TAG).w("All providers failed for '${mediaMetadata.title}'")
             LyricsWithProvider(LYRICS_NOT_FOUND, PROVIDER_NONE)
         } ?: LyricsWithProvider(LYRICS_NOT_FOUND, PROVIDER_NONE)
-
-        if (result.lyrics != LYRICS_NOT_FOUND) {
-            cache.put(mediaMetadata.id, result)
-        }
-        return result
     }
 
     suspend fun getAllLyrics(
@@ -186,7 +242,16 @@ constructor(
             cache.evictAll()
             allLyricsCache.evictAll()
         } else {
+            // Kunci cache sekarang "mediaId|urutan,provider"; buang semua
+            // varian urutan untuk lagu ini (plus kunci lama tanpa urutan).
             cache.remove(mediaId)
+            cache.snapshot().keys
+                .filter { it.startsWith("$mediaId|") }
+                .forEach { cache.remove(it) }
+            synchronized(inFlight) {
+                inFlight.keys.filter { it.startsWith("$mediaId|") }
+                    .forEach { inFlight.remove(it)?.cancel() }
+            }
         }
     }
 
@@ -196,80 +261,29 @@ constructor(
     }
 
     /**
-     * Immediately fetches lyrics prioritizing [preferred] without requiring the user
-     * to clear cache. Always attempts [preferred] first, then falls back to SimpMusic
-     * and the remaining enabled providers if [preferred] has no lyrics for this track.
+     * Fetch dengan [preferred] di depan, memakai urutan fallback dan
+     * cache/dedup yang sama persis dengan [getLyrics] (termasuk urutan
+     * kustom pengguna). Dulu fungsi ini punya daftar fallback hardcoded
+     * sendiri yang berbeda urutannya dari [getLyrics], sehingga permukaan
+     * yang memanggil fungsi berbeda bisa menampilkan provider berbeda
+     * untuk lagu yang sama. Provider pilihan tetap dicoba walau sedang
+     * dinonaktifkan di pengaturan (penggantian manual harus bekerja);
+     * fallback lain hanya yang aktif.
      */
     suspend fun getLyricsFromProvider(
         mediaMetadata: MediaMetadata,
         preferred: PreferredLyricsProvider,
     ): LyricsWithProvider {
-        currentLyricsJob?.cancel()
-        invalidateCache(mediaMetadata.id)
-
-        val isNetworkAvailable = try {
-            networkConnectivity.isCurrentlyConnected()
-        } catch (e: Exception) {
-            true
+        val preferences = context.dataStore.data.map { it }.first()
+        val orderedProviders = orderedProvidersFor(
+            preferred = preferred,
+            providerOrder = preferences[LyricsProviderOrderKey],
+        )
+        val primaryName = providerInstanceOf(preferred).name
+        val providersToTry = orderedProviders.filter {
+            it.name == primaryName || it.isEnabled(context)
         }
-        if (!isNetworkAvailable) {
-            return LyricsWithProvider(LYRICS_NOT_FOUND, PROVIDER_NONE)
-        }
-
-        val cleanedTitle = LyricsUtils.cleanTitleForSearch(mediaMetadata.title)
-        val artistString = mediaMetadata.artists.joinToString { it.name }
-        val durationSeconds = if (mediaMetadata.duration > 0) mediaMetadata.duration / 1000 else mediaMetadata.duration
-
-        val primaryProvider = providerInstanceOf(preferred)
-        val fallbackOrder = listOf(
-            primaryProvider,
-            SimpMusicLyricsProvider,
-            BetterLyricsProvider,
-            LrcLibLyricsProvider,
-            RushLyricsProvider,
-            PaxsenixLyricsProvider,
-            MusixmatchLyricsProvider,
-            KuGouLyricsProvider,
-        ).distinctBy { it.name }
-
-        val providersToTry = fallbackOrder.filter { it.name == primaryProvider.name || it.isEnabled(context) }
-
-        val result = withTimeoutOrNull(MAX_LYRICS_FETCH_MS) {
-            for (provider in providersToTry) {
-                Timber.tag(TAG).d("Direct provider switch trying: ${provider.name}")
-                val providerResult = try {
-                    withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
-                        provider.getLyrics(
-                            mediaMetadata.id,
-                            cleanedTitle,
-                            artistString,
-                            durationSeconds,
-                            mediaMetadata.album?.title,
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Timber.tag(TAG).w("${provider.name} threw: ${e.message}")
-                    reportException(e)
-                    null
-                }
-
-                if (providerResult != null && providerResult.isSuccess) {
-                    val lyrics = providerResult.getOrNull()
-                    if (isValidLyricsContent(lyrics)) {
-                        Timber.tag(TAG).i("Direct switch got lyrics from ${provider.name}")
-                        return@withTimeoutOrNull LyricsWithProvider(lyrics!!, provider.name)
-                    }
-                }
-            }
-            LyricsWithProvider(LYRICS_NOT_FOUND, PROVIDER_NONE)
-        } ?: LyricsWithProvider(LYRICS_NOT_FOUND, PROVIDER_NONE)
-
-        if (result.lyrics != LYRICS_NOT_FOUND) {
-            cache.put(mediaMetadata.id, result)
-        }
-        return result
+        return fetchLyricsShared(mediaMetadata, providersToTry)
     }
 
     /**
@@ -284,17 +298,29 @@ constructor(
         return resolveOrderedProviders(preferences)
     }
 
-    private fun resolveOrderedProviders(preferences: Preferences): List<LyricsProvider> {
+    private fun resolveOrderedProviders(preferences: Preferences): List<LyricsProvider> =
+        orderedProvidersFor(
+            preferred = preferences[PreferredLyricsProviderKey]
+                .toEnum(DEFAULT_PREFERRED_PROVIDER),
+            providerOrder = preferences[LyricsProviderOrderKey],
+        )
+
+    /**
+     * Satu-satunya pembangun urutan provider: provider pilihan selalu di
+     * depan; sisanya mengikuti urutan kustom pengguna bila ada, selain itu
+     * tabel fallback tetap per provider pilihan.
+     */
+    private fun orderedProvidersFor(
+        preferred: PreferredLyricsProvider,
+        providerOrder: String?,
+    ): List<LyricsProvider> {
         val defaultOrder = LyricsProviderRegistry.serializeProviderOrder(
             LyricsProviderRegistry.getDefaultProviderOrder()
         )
-        val providerOrder = preferences[LyricsProviderOrderKey] ?: defaultOrder
-        val preferredProvider = preferences[PreferredLyricsProviderKey]
-            .toEnum(PreferredLyricsProvider.SIMPMUSIC)
-
+        val preferredProvider = preferred
         val preferredInstance = providerInstanceOf(preferredProvider)
 
-        return if (providerOrder != defaultOrder) {
+        return if (providerOrder != null && providerOrder != defaultOrder) {
             // The user has reordered the list explicitly — keep their order
             // but always promote their preferred provider to the front so the
             // "first lyrics provider" setting is never overruled.
@@ -355,8 +381,16 @@ constructor(
     }
 
     companion object {
+        /**
+         * Default provider pilihan bila pengguna belum pernah memilih.
+         * Harus sama dengan default di Player.kt (BETTER_LYRICS); dulu
+         * helper/service/LiveLyrics memakai SIMPMUSIC sehingga permukaan
+         * balapan menulis provider berbeda ke DB untuk lagu yang sama.
+         */
+        val DEFAULT_PREFERRED_PROVIDER = PreferredLyricsProvider.BETTER_LYRICS
+
         private const val TAG = "LyricsHelper"
-        private const val MAX_CACHE_SIZE = 3
+        private const val MAX_CACHE_SIZE = 8
 
         fun providerNameOf(preferred: PreferredLyricsProvider): String = when (preferred) {
             PreferredLyricsProvider.SIMPMUSIC -> SimpMusicLyricsProvider.name

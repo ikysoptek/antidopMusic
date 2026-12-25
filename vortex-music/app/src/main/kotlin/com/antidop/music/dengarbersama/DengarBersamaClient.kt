@@ -86,6 +86,9 @@ data class DbSong(
     val thumbnailUrl: String,
     val durationSec: Int,
     val requestedByName: String = "",
+    /** Peminta lagu (bila dari antrean); kosong = lagu pilihan host sendiri. */
+    val requestedById: String = "",
+    val requestedByAvatar: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -94,6 +97,8 @@ data class DbSong(
         .put("thumbnail", thumbnailUrl)
         .put("duration", durationSec)
         .put("requested_by_name", requestedByName)
+        .put("requested_by_id", requestedById)
+        .put("requested_by_avatar", requestedByAvatar)
 
     companion object {
         fun fromJson(obj: JSONObject?): DbSong? {
@@ -107,6 +112,8 @@ data class DbSong(
                 thumbnailUrl = obj.optString("thumbnail"),
                 durationSec = obj.optInt("duration", 0),
                 requestedByName = obj.optString("requested_by_name"),
+                requestedById = obj.optString("requested_by_id"),
+                requestedByAvatar = obj.optString("requested_by_avatar"),
             )
         }
     }
@@ -143,6 +150,16 @@ data class DbRoom(
     val pinnedBy: String,
     val listenerCount: Int,
     val updatedAtMs: Long,
+    /** Latar ruang pilihan host: data URI (foto/GIF/video kecil) + tipenya
+     *  ("image" / "gif" / "video"). Kosong = latar bawaan. Kolomnya dibuat
+     *  lewat antidop-supabase-latar-ruang.sql; sebelum SQL itu dijalankan
+     *  nilainya selalu kosong dan aplikasi tetap jalan. */
+    val backgroundUrl: String = "",
+    val backgroundType: String = "",
+    /** False bila baris ini diambil tanpa kolom latar (daftar ruang /
+     *  fetch ringan sinkron member): backgroundUrl kosong di situ berarti
+     *  "tidak diambil", bukan "latar dihapus host". */
+    val backgroundKnown: Boolean = true,
 )
 
 data class DbMember(
@@ -717,6 +734,11 @@ object DengarBersamaClient {
 
     // -- ruang ------------------------------------------------------------------
 
+    private const val ROOM_LIGHT_COLUMNS =
+        "id,code,title,host_id,host_name,host_avatar,current_song," +
+            "position_ms,started_at,is_playing,pinned_message,pinned_by," +
+            "listener_count,updated_at"
+
     private fun parseRoom(obj: JSONObject): DbRoom = DbRoom(
         id = obj.optString("id"),
         code = obj.optString("code"),
@@ -732,10 +754,22 @@ object DengarBersamaClient {
         pinnedBy = obj.optString("pinned_by"),
         listenerCount = obj.optInt("listener_count", 1),
         updatedAtMs = parseIsoMs(obj.optString("updated_at")),
+        // optString aman bila kolom latar belum ada (SQL belum dijalankan)
+        // atau tidak ikut di-select (daftar ruang tidak mengambil data URI
+        // latar yang besar; latar diambil saat masuk ruang via fetchRoom).
+        backgroundUrl = obj.optString("background_url"),
+        backgroundType = obj.optString("background_type"),
+        backgroundKnown = obj.has("background_url"),
     )
 
     suspend fun fetchActiveRooms(limit: Int = 50): List<DbRoom> {
-        val arr = getArray("rooms?select=*&order=updated_at.desc&limit=$limit")
+        // Kolom eksplisit TANPA background_url/background_type: data URI
+        // latar bisa beberapa MB per ruang (daftar tidak butuh itu; latar
+        // diambil fetchRoom saat masuk ruang), dan menyebut kolom latar di
+        // sini akan menggagalkan daftar ruang sebelum SQL latar dijalankan.
+        val arr = getArray(
+            "rooms?select=$ROOM_LIGHT_COLUMNS&order=updated_at.desc&limit=$limit",
+        )
         val cutoff = System.currentTimeMillis() - 2L * 60 * 60 * 1000
         return buildList {
             for (i in 0 until arr.length()) {
@@ -745,8 +779,15 @@ object DengarBersamaClient {
         }
     }
 
-    suspend fun fetchRoom(roomId: String): DbRoom? {
-        val arr = getArray("rooms?id=eq.${enc(roomId)}&select=*&limit=1")
+    /**
+     * Ambil satu ruang. [includeBackground] false = fetch ringan tanpa
+     * data URI latar (dipakai sinkron member tiap 5 detik; latar bisa
+     * beberapa MB dan jarang berubah — fetch penuh berkala + realtime
+     * yang mengantar perubahan latar).
+     */
+    suspend fun fetchRoom(roomId: String, includeBackground: Boolean = true): DbRoom? {
+        val columns = if (includeBackground) "*" else ROOM_LIGHT_COLUMNS
+        val arr = getArray("rooms?id=eq.${enc(roomId)}&select=$columns&limit=1")
         return if (arr.length() == 0) null else parseRoom(arr.getJSONObject(0))
     }
 
@@ -817,6 +858,216 @@ object DengarBersamaClient {
 
     suspend fun deleteRoom(roomId: String) {
         request("DELETE", "rooms?id=eq.${enc(roomId)}", prefer = "return=minimal")
+    }
+
+    // -- latar ruang (host) -----------------------------------------------------
+    //
+    // Latar disimpan sebagai data URI di kolom text rooms.background_url
+    // (+ background_type), pola yang sama dengan avatar/banner profil.
+    // Karena itu ukurannya dibatasi jujur di sisi pengirim:
+    //  - foto: di-resize maks 1080px lalu JPEG sampai <= 700KB
+    //  - GIF: apa adanya (dikompres ulang membunuh animasinya), maks 2,5MB
+    //  - video: apa adanya, maks 4MB (video besar memang tidak bisa lewat
+    //    jalur ini; ditolak dengan pesan jelas, bukan pura-pura bisa)
+    // Data URI hasil encode ~4/3 ukuran file, jadi baris rooms paling besar
+    // sekitar 5,6MB untuk video 4MB.
+
+    const val ROOM_BG_GIF_MAX_BYTES = 2_621_440 // 2,5 MB
+    const val ROOM_BG_VIDEO_MAX_BYTES = 4_194_304 // 4 MB
+    private const val ROOM_BG_PHOTO_MAX_BYTES = 700_000
+    private const val ROOM_BG_PHOTO_MAX_DIM = 1080
+
+    /**
+     * Ganti/hapus latar ruang. PATCH terpisah dari update playback supaya
+     * aplikasi tetap jalan sebelum SQL latar dijalankan; bila host mencoba
+     * mengganti latar sebelum kolomnya ada, errornya menyebut SQL-nya.
+     */
+    suspend fun setRoomBackground(roomId: String, dataUri: String, type: String) {
+        try {
+            request(
+                "PATCH",
+                "rooms?id=eq.${enc(roomId)}",
+                JSONObject()
+                    .put("background_url", dataUri)
+                    .put("background_type", type)
+                    .put("updated_at", isoNow()),
+                prefer = "return=minimal",
+            )
+        } catch (e: DbException) {
+            val message = e.message.orEmpty()
+            if ("background" in message || "column" in message.lowercase()) {
+                throw DbException(
+                    "Kolom latar ruang belum ada di Supabase. Jalankan " +
+                        "antidop-supabase-latar-ruang.sql di SQL Editor dulu, lalu coba lagi.",
+                )
+            }
+            throw e
+        }
+    }
+
+    /** Baca stream dengan batas: berhenti dan mengembalikan null bila lewat. */
+    private fun readBytesCapped(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun sizeLabel(bytes: Long): String =
+        String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+
+    /**
+     * Encode media pilihan host jadi (dataUri, type) siap simpan.
+     * Melempar DbException berisi alasan yang bisa langsung ditampilkan
+     * (kegedean / format tidak didukung) — tidak pernah mengembalikan
+     * hasil setengah jadi.
+     */
+    suspend fun encodeRoomBackground(context: Context, uri: Uri): Pair<String, String> =
+        withContext(Dispatchers.IO) {
+            val resolver = context.applicationContext.contentResolver
+            val mime = resolver.getType(uri).orEmpty().lowercase(Locale.US)
+            when {
+                mime.startsWith("video/") -> {
+                    val bytes = resolver.openInputStream(uri)?.use {
+                        readBytesCapped(it, ROOM_BG_VIDEO_MAX_BYTES)
+                    } ?: throw DbException(
+                        "Video latar kegedean. Maksimal ${sizeLabel(ROOM_BG_VIDEO_MAX_BYTES.toLong())} " +
+                            "ya — potong/kompres dulu videonya, video besar tidak bisa jadi latar ruang.",
+                    )
+                    if (bytes.isEmpty()) throw DbException("Video tidak bisa dibaca. Coba file lain.")
+                    "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP) to "video"
+                }
+                mime == "image/gif" -> {
+                    val bytes = resolver.openInputStream(uri)?.use {
+                        readBytesCapped(it, ROOM_BG_GIF_MAX_BYTES)
+                    } ?: throw DbException(
+                        "GIF latar kegedean. Maksimal ${sizeLabel(ROOM_BG_GIF_MAX_BYTES.toLong())} ya — " +
+                            "pakai GIF yang lebih kecil/pendek.",
+                    )
+                    if (bytes.isEmpty()) throw DbException("GIF tidak bisa dibaca. Coba file lain.")
+                    "data:image/gif;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP) to "gif"
+                }
+                mime.startsWith("image/") || mime.isBlank() -> {
+                    encodeRoomBackgroundPhoto(context, uri) to "image"
+                }
+                else -> throw DbException(
+                    "Format \"$mime\" tidak didukung untuk latar ruang. Pilih foto, GIF, atau video kecil.",
+                )
+            }
+        }
+
+    /** Foto latar: decode hemat memori, tegakkan orientasi EXIF, resize+JPEG. */
+    private fun encodeRoomBackgroundPhoto(context: Context, uri: Uri): String {
+        val resolver = context.applicationContext.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw DbException("Foto tidak bisa dibaca. Coba foto lain.")
+        }
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= ROOM_BG_PHOTO_MAX_DIM &&
+            bounds.outHeight / (sample * 2) >= ROOM_BG_PHOTO_MAX_DIM
+        ) {
+            sample *= 2
+        }
+        var bitmap = resolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(
+                it, null,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            )
+        } ?: throw DbException("Foto tidak bisa dibaca. Coba foto lain.")
+
+        // Orientasi EXIF (foto kamera sering tersimpan miring).
+        val rotation = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                when (
+                    android.media.ExifInterface(stream).getAttributeInt(
+                        android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL,
+                    )
+                ) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        }.getOrDefault(0f)
+        if (rotation != 0f) {
+            val matrix = android.graphics.Matrix().apply { postRotate(rotation) }
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) {
+                bitmap.recycle()
+                bitmap = rotated
+            }
+        }
+
+        var current = bitmap
+        try {
+            while (true) {
+                val scale = minOf(
+                    1f,
+                    ROOM_BG_PHOTO_MAX_DIM.toFloat() / maxOf(current.width, current.height),
+                )
+                if (scale < 1f) {
+                    val scaled = Bitmap.createScaledBitmap(
+                        current,
+                        (current.width * scale).toInt().coerceAtLeast(1),
+                        (current.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                    if (scaled !== current) {
+                        current.recycle()
+                        current = scaled
+                    }
+                }
+                var quality = 82
+                var jpeg: ByteArray? = null
+                while (quality >= 40) {
+                    val out = ByteArrayOutputStream()
+                    current.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    jpeg = out.toByteArray()
+                    if (jpeg.size <= ROOM_BG_PHOTO_MAX_BYTES) break
+                    quality -= 14
+                }
+                val bytes = jpeg
+                if (bytes != null && bytes.size <= ROOM_BG_PHOTO_MAX_BYTES) {
+                    return "data:image/jpeg;base64," +
+                        Base64.encodeToString(bytes, Base64.NO_WRAP)
+                }
+                // Masih kegedean di kualitas terendah: kecilkan dimensi lagi.
+                if (maxOf(current.width, current.height) <= 480) {
+                    throw DbException("Foto tidak bisa dikompres cukup kecil. Coba foto lain.")
+                }
+                val smaller = Bitmap.createScaledBitmap(
+                    current,
+                    (current.width * 0.75f).toInt().coerceAtLeast(1),
+                    (current.height * 0.75f).toInt().coerceAtLeast(1),
+                    true,
+                )
+                current.recycle()
+                current = smaller
+            }
+        } finally {
+            if (!current.isRecycled) current.recycle()
+        }
+    }
+
+    /** Decode data URI latar jadi bytes (untuk GIF/video di layar ruang). */
+    fun decodeDataUriBytes(dataUri: String): ByteArray? {
+        if (!dataUri.startsWith("data:")) return null
+        val base64 = dataUri.substringAfter(",", "")
+        if (base64.isBlank()) return null
+        return runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
     }
 
     // -- member -----------------------------------------------------------------

@@ -48,6 +48,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -84,7 +85,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -114,6 +117,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -160,6 +167,7 @@ import com.antidop.music.lyrics.LiveLine
 import com.antidop.music.lyrics.LiveLyricsRepository
 import com.antidop.music.lyrics.activeIndexAt
 import com.antidop.music.lyrics.karaokeFill
+import com.antidop.music.lyrics.sungCharPosition
 import com.antidop.music.ui.utils.frostedGlassSurface
 import com.antidop.music.ui.utils.liquidGlassPill
 import com.antidop.music.utils.dataStore
@@ -500,7 +508,11 @@ fun DynamicIslandOverlay(
         }
     }
 
-    val shouldShowIsland = enabled && !isDismissed
+    // Pemutar penuh terbuka: island WAJIB minggir, kalau tidak ia menimpa
+    // header "SEDANG DIPUTAR"/nama artis (vonis screenshot/video pengguna).
+    // Di luar pemutar (beranda dll.) island tetap tampil seperti biasa;
+    // menutup pemutar memunculkannya lagi tanpa mengubah preferensi.
+    val shouldShowIsland = enabled && !isDismissed && !isPlayerExpanded
     if (!shouldShowIsland) return
 
     val (effectiveAccentColor, effectiveBgColor) = rememberDynamicIslandColors(
@@ -530,16 +542,20 @@ fun DynamicIslandOverlay(
         }
     }
 
-    // Lirik untuk Dynamic Island: waktu halus (50 ms) supaya isi karaoke & transisi pas dengan suara
+    // Lirik Dynamic Island = objek LiveLyricsRepository yang sama dengan
+    // Ambient/lockscreen (satu sumber dari provider utama, lihat MusicService).
+    // Posisi TIDAK disimpan sebagai state 16 ms di sini: itu merecompose
+    // seluruh kapsul (marquee, waveform, blur cover) 60x/detik dan membebani
+    // main thread. Provider ini dibaca per frame hanya oleh teks lirik aktif
+    // dan indeks baris hanya ditulis saat baris berganti.
     val liveLyrics by LiveLyricsRepository.state.collectAsState()
     val islandLyricLines = if (liveLyrics.mediaId == metadata?.id) liveLyrics.lines else emptyList()
     val lyricsOffsetMs = (currentSong?.song?.lyricsOffset ?: 0).toLong()
-    var lyricPosMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(playerConnection, mode, isPlaying, metadata?.id, lyricsOffsetMs) {
-        val conn = playerConnection ?: return@LaunchedEffect
-        while (isActive) {
-            lyricPosMs = (conn.player.currentPosition + lyricsOffsetMs).coerceAtLeast(0L)
-            delay(if (isPlaying) 16L else 120L) // pause: seek cepat tercermin (dulu 400 ms telat)
+    val lyricPositionProvider = remember(playerConnection, lyricsOffsetMs) {
+        {
+            val pos = runCatching { playerConnection?.player?.currentPosition }
+                .getOrNull() ?: 0L
+            (pos + lyricsOffsetMs).coerceAtLeast(0L)
         }
     }
 
@@ -622,7 +638,7 @@ fun DynamicIslandOverlay(
             },
             onOpenCustomizeOrApp = { showSettingsDialog = true },
             lyricLines = islandLyricLines,
-            lyricPositionMs = lyricPosMs
+            lyricPositionProvider = lyricPositionProvider
         )
     }
 }
@@ -660,6 +676,7 @@ internal fun DynamicIslandCapsuleSurface(
     onOpenFullPlayer: () -> Unit,
     onOpenCustomizeOrApp: () -> Unit,
     lyricLines: List<LiveLine> = emptyList(),
+    lyricPositionProvider: (() -> Long)? = null,
     lyricPositionMs: Long = 0L,
 ) {
     val isLiquidGlass = islandTheme == DynamicIslandTheme.LIQUID_GLASS
@@ -919,6 +936,7 @@ internal fun DynamicIslandCapsuleSurface(
                             duration = duration,
                             accentColor = cyanGlassAccent,
                             lyricLines = lyricLines,
+                            lyricPositionProvider = lyricPositionProvider,
                             lyricPositionMs = lyricPositionMs,
                             onTap = {
                                 onModeChange(DynamicIslandMode.SEDANG)
@@ -945,6 +963,7 @@ internal fun DynamicIslandCapsuleSurface(
                             canSkipNext = canSkipNext,
                             accentColor = cyanGlassAccent,
                             lyricLines = lyricLines,
+                            lyricPositionProvider = lyricPositionProvider,
                             lyricPositionMs = lyricPositionMs,
                             onTogglePlayPause = onTogglePlayPause,
                             onSeekTo = onSeekTo,
@@ -1093,6 +1112,129 @@ internal fun DynamicIslandBallContent(
     }
 }
 
+/**
+ * Indeks baris aktif island dari posisi asli player. Polling rapat saat
+ * berputar (32 ms) tapi state hanya ditulis saat baris berganti, jadi
+ * kapsul tidak recompose per frame dan baris tidak diam-lalu-loncat.
+ */
+@Composable
+private fun rememberIslandActiveLyricIndex(
+    lines: List<LiveLine>,
+    positionProvider: () -> Long,
+    isPlaying: Boolean,
+): Int {
+    var index by remember(lines) {
+        mutableIntStateOf(lines.activeIndexAt(positionProvider()))
+    }
+    LaunchedEffect(lines, positionProvider, isPlaying) {
+        while (isActive) {
+            val idx = lines.activeIndexAt(positionProvider())
+            if (idx != index) index = idx
+            delay(if (isPlaying) 32L else 120L)
+        }
+    }
+    return index
+}
+
+/**
+ * Baris lirik aktif island: teks baris UTUH dari sumber bersama, highlight
+ * karaoke berjalan per rentang karakter kata asli ([sungCharPosition]) —
+ * token suku kata tidak pernah digabung dengan spasi. Clock per frame
+ * hanya hidup di composable ini (kuantisasi 16 ms), bukan di kapsul.
+ * [followActiveWord]: baris satu-baris yang kepanjangan digeser halus
+ * mengikuti kata aktif (bukan marquee berputar yang menyembunyikan kata
+ * yang sedang dinyanyikan), potongan yang tampil selalu terbaca bersih.
+ */
+@Composable
+private fun IslandKaraokeText(
+    line: LiveLine,
+    nextStartMs: Long?,
+    positionProvider: () -> Long,
+    isPlaying: Boolean,
+    style: TextStyle,
+    dimAlpha: Float,
+    brightColor: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
+    softWrap: Boolean = false,
+    overflow: TextOverflow = TextOverflow.Clip,
+    followActiveWord: Boolean = false,
+) {
+    var posMs by remember(line) { mutableLongStateOf(positionProvider()) }
+    LaunchedEffect(line, positionProvider, isPlaying) {
+        while (isActive) {
+            withFrameMillis {
+                val pos = positionProvider()
+                if (pos - posMs >= 16L || pos < posMs) posMs = pos
+            }
+            if (!isPlaying) delay(120L)
+        }
+    }
+    val text = line.text
+    val sung = line.sungCharPosition(posMs, nextStartMs)
+    val annotated = remember(text, sung, brightColor, dimAlpha) {
+        val whole = sung.toInt().coerceIn(0, text.length)
+        val part = (sung - whole).coerceIn(0f, 1f)
+        val dim = brightColor.copy(alpha = dimAlpha)
+        buildAnnotatedString {
+            if (whole > 0) {
+                withStyle(SpanStyle(color = brightColor)) { append(text.substring(0, whole)) }
+            }
+            if (whole < text.length) {
+                withStyle(SpanStyle(color = lerp(dim, brightColor, part))) {
+                    append(text[whole].toString())
+                }
+                if (whole + 1 < text.length) {
+                    withStyle(SpanStyle(color = dim)) { append(text.substring(whole + 1)) }
+                }
+            }
+        }
+    }
+    if (!followActiveWord) {
+        Text(
+            text = annotated,
+            style = style,
+            maxLines = maxLines,
+            softWrap = softWrap,
+            overflow = overflow,
+            modifier = modifier,
+        )
+    } else {
+        BoxWithConstraints(modifier) {
+            val scrollState = rememberScrollState()
+            var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
+            val viewportPx = constraints.maxWidth
+            val activeChar = sung.toInt().coerceIn(0, text.length)
+            // Geser hanya saat kata aktif berganti jauh, bukan tiap frame.
+            val activeWordIndex = line.words.indexOfFirst { posMs < it.endMs }
+                .let { if (it < 0) line.words.lastIndex else it }
+            LaunchedEffect(activeWordIndex, viewportPx, layout) {
+                val result = layout ?: return@LaunchedEffect
+                val charIndex = line.words.getOrNull(activeWordIndex)
+                    ?.charStart?.takeIf { it >= 0 } ?: activeChar
+                val x = result.getHorizontalPosition(
+                    charIndex.coerceIn(0, result.layoutInput.text.length),
+                    true,
+                )
+                val target = (x - viewportPx * 0.30f).toInt()
+                    .coerceIn(0, scrollState.maxValue)
+                if (abs(target - scrollState.value) > 24) {
+                    scrollState.animateScrollTo(target, tween(450))
+                }
+            }
+            Text(
+                text = annotated,
+                style = style,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+                modifier = Modifier.horizontalScroll(scrollState, enabled = false),
+                onTextLayout = { if (layout?.size != it.size) layout = it },
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DynamicIslandSmallContent(
@@ -1107,6 +1249,7 @@ internal fun DynamicIslandSmallContent(
     onLongPress: () -> Unit,
     onDismissIsland: () -> Unit,
     lyricLines: List<LiveLine> = emptyList(),
+    lyricPositionProvider: (() -> Long)? = null,
     lyricPositionMs: Long = 0L,
 ) {
     val islandSoft = com.antidop.music.ui.theme.LocalIslandSoft.current
@@ -1116,7 +1259,8 @@ internal fun DynamicIslandSmallContent(
     val configuration = LocalConfiguration.current
     val pillWidth = (configuration.screenWidthDp.dp * 0.96f).coerceIn(336.dp, 430.dp)
 
-    val activeLyricIdx = lyricLines.activeIndexAt(lyricPositionMs)
+    val effectiveLyricPositionProvider = lyricPositionProvider ?: { lyricPositionMs }
+    val activeLyricIdx = rememberIslandActiveLyricIndex(lyricLines, effectiveLyricPositionProvider, isPlaying)
     val activeLyricLine = if (lyricLines.isNotEmpty() && activeLyricIdx >= 0) {
         lyricLines.getOrNull(activeLyricIdx)
     } else {
@@ -1268,9 +1412,11 @@ internal fun DynamicIslandSmallContent(
                         null
                     }
                     if (isLyricMode && currentTargetLine != null) {
-                        KaraokeLine(
-                            text = lineText,
-                            fill = currentTargetLine.karaokeFill(lyricPositionMs, nextTargetLine?.startMs),
+                        IslandKaraokeText(
+                            line = currentTargetLine,
+                            nextStartMs = nextTargetLine?.startMs,
+                            positionProvider = effectiveLyricPositionProvider,
+                            isPlaying = isPlaying,
                             style = TextStyle(
                                 fontFamily = islandLyricFont,
                                 fontSize = 13.sp,
@@ -1290,14 +1436,8 @@ internal fun DynamicIslandSmallContent(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Clip,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    initialDelayMillis = 500,
-                                    spacing = MarqueeSpacing(28.dp),
-                                    velocity = 34.dp
-                                )
+                            followActiveWord = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     } else {
                         Text(
@@ -1412,6 +1552,7 @@ internal fun DynamicIslandMediumContent(
     onOpenFullPlayer: () -> Unit,
     onOpenCustomize: () -> Unit,
     lyricLines: List<LiveLine> = emptyList(),
+    lyricPositionProvider: (() -> Long)? = null,
     lyricPositionMs: Long = 0L,
 ) {
     val islandSoft = com.antidop.music.ui.theme.LocalIslandSoft.current
@@ -1626,6 +1767,8 @@ internal fun DynamicIslandMediumContent(
             )
 
             // SISI KANAN (60%): Area lirik tersinkronisasi 2-3 baris dengan highlight baris aktif membungkus rapi
+            val effectiveLyricPositionProvider = lyricPositionProvider ?: { lyricPositionMs }
+            val activeIdx = rememberIslandActiveLyricIndex(lyricLines, effectiveLyricPositionProvider, isPlaying).coerceAtLeast(0)
             Box(
                 modifier = Modifier
                     .weight(0.57f)
@@ -1636,7 +1779,6 @@ internal fun DynamicIslandMediumContent(
                     )
             ) {
                 if (lyricLines.isNotEmpty()) {
-                    val activeIdx = lyricLines.activeIndexAt(lyricPositionMs).coerceAtLeast(0)
                     AnimatedContent(
                         targetState = activeIdx,
                         transitionSpec = {
@@ -1688,9 +1830,11 @@ internal fun DynamicIslandMediumContent(
                             }
 
                             if (currentLine != null) {
-                                KaraokeLine(
-                                    text = currentLine.text,
-                                    fill = currentLine.karaokeFill(lyricPositionMs, nextLine?.startMs),
+                                IslandKaraokeText(
+                                    line = currentLine,
+                                    nextStartMs = nextLine?.startMs,
+                                    positionProvider = effectiveLyricPositionProvider,
+                                    isPlaying = isPlaying,
                                     style = TextStyle(
                                         fontFamily = islandLyricFont,
                                         fontSize = 16.5.sp,

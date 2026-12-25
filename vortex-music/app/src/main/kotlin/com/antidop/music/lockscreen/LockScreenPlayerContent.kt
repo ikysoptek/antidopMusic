@@ -52,7 +52,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,16 +98,17 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.antidop.music.R
 import com.antidop.music.constants.LockScreenShowLyricsKey
-import com.antidop.music.constants.PreferredLyricsProvider
-import com.antidop.music.constants.PreferredLyricsProviderKey
 import com.antidop.music.db.MusicDatabase
-import com.antidop.music.db.entities.LyricsEntity
 import com.antidop.music.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
 import com.antidop.music.lyrics.LyricsEntry
 import com.antidop.music.lyrics.LyricsHelper
+import com.antidop.music.lyrics.LiveLine
+import com.antidop.music.lyrics.LiveLyricsRepository
+import com.antidop.music.lyrics.LiveWord
 import com.antidop.music.lyrics.LyricsUtils
+import com.antidop.music.lyrics.WordTimestamp
+import com.antidop.music.lyrics.sungCharPosition
 import com.antidop.music.playback.PlayerConnection
-import com.antidop.music.utils.rememberEnumPreference
 import com.antidop.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -130,10 +134,13 @@ fun LockScreenPlayerContent(
     val coroutineScope = rememberCoroutineScope()
 
     val showLyrics by rememberPreference(LockScreenShowLyricsKey, defaultValue = true)
-    val preferredLyricsProvider by rememberEnumPreference(
-        key = PreferredLyricsProviderKey,
-        defaultValue = PreferredLyricsProvider.SIMPMUSIC,
-    )
+    // SATU SUMBER LIRIK: lockscreen tidak fetch provider sendiri lagi
+    // (dulu default-nya SIMPMUSIC, beda dari pemutar BETTER_LYRICS, dan
+    // hasil NOT_FOUND-nya menimpa DB). Lirik datang dari
+    // LiveLyricsRepository yang sama dengan Dynamic Island/Ambient, atau
+    // entitas DB yang sama persis dengan yang dibaca pemutar utama.
+    // Parameter database/lyricsHelper dipertahankan demi signature pemanggil.
+    val liveLyrics by LiveLyricsRepository.state.collectAsState()
 
     val mediaMetadata by (playerConnection?.mediaMetadata
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
@@ -163,7 +170,10 @@ fun LockScreenPlayerContent(
         SimpleDateFormat(pattern, activeLocale).format(Date(nowMillis))
     }
 
-    // Real-time playback position (60ms cadence for silky karaoke sweep)
+    // Posisi untuk progress bar saja (250 ms). Dulu loop per frame menulis
+    // state di level layar sehingga SELURUH lockscreen (backdrop blur,
+    // LazyColumn lirik, kartu kaca) recompose 60x/detik; sapuan karaoke
+    // kini membaca posisi asli player per frame hanya di baris aktif.
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
@@ -183,33 +193,7 @@ fun LockScreenPlayerContent(
                     (mediaMetadata?.duration?.toLong() ?: 0L) * 1000L
                 }
             }
-            if (isPlaying) {
-                // Satu langkah per frame layar (~60fps) supaya sapuan karaoke mulus.
-                androidx.compose.runtime.withFrameNanos { }
-            } else {
-                delay(350L)
-            }
-        }
-    }
-
-    // Auto-fetch lyrics if missing from local DB
-    LaunchedEffect(mediaMetadata?.id, lyricsEntity?.id) {
-        val meta = mediaMetadata ?: return@LaunchedEffect
-        if (lyricsEntity == null) {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val fetched = lyricsHelper.getLyricsFromProvider(meta, preferredLyricsProvider)
-                    database.query {
-                        upsert(
-                            LyricsEntity(
-                                id = meta.id,
-                                lyrics = fetched.lyrics,
-                                provider = fetched.provider
-                            )
-                        )
-                    }
-                }
-            }
+            delay(if (isPlaying) 250L else 350L)
         }
     }
 
@@ -220,9 +204,31 @@ fun LockScreenPlayerContent(
             rawLyricsText != LYRICS_NOT_FOUND &&
             rawLyricsText.startsWith("[")
     }
-    val syncedEntries = remember(rawLyricsText, isSyncedLyrics) {
-        if (isSyncedLyrics && rawLyricsText != null) {
-            LyricsUtils.parseLyrics(rawLyricsText).filter { it.text.isNotBlank() }
+    val liveLines = if (liveLyrics.mediaId == mediaMetadata?.id) liveLyrics.lines else emptyList()
+    val syncedEntries = remember(liveLines, rawLyricsText, isSyncedLyrics) {
+        if (liveLines.isNotEmpty()) {
+            // Objek baris yang sama persis dengan island/Ambient; rentang
+            // karakter kata dibawa lewat hasTrailingSpace hasil pemetaan
+            // teks utuh (bukan tebakan spasi antar suku kata).
+            liveLines.map { line ->
+                LyricsEntry(
+                    time = line.startMs,
+                    text = line.text,
+                    words = line.words.takeIf { it.isNotEmpty() }?.map { w ->
+                        WordTimestamp(
+                            text = w.text,
+                            startTime = w.startMs / 1000.0,
+                            endTime = w.endMs / 1000.0,
+                            hasTrailingSpace = w.charEnd in 0 until line.text.lastIndex &&
+                                line.text[w.charEnd + 1].isWhitespace(),
+                        )
+                    },
+                    endTime = line.endMs,
+                )
+            }
+        } else if (isSyncedLyrics && rawLyricsText != null) {
+            LyricsUtils.parseLyrics(rawLyricsText)
+                .filter { it.text.isNotBlank() && !it.isBackground }
         } else {
             emptyList()
         }
@@ -235,11 +241,25 @@ fun LockScreenPlayerContent(
         }
     }
 
-    val adjustedPosMs = (positionMs + lyricsOffsetMs).coerceAtLeast(0L)
-    val currentLineIndex by remember(syncedEntries, adjustedPosMs) {
-        derivedStateOf {
-            if (syncedEntries.isEmpty()) -1
-            else LyricsUtils.findCurrentLineIndex(syncedEntries, adjustedPosMs)
+    val lyricPositionProvider = remember(playerConnection, lyricsOffsetMs) {
+        {
+            val pos = runCatching { playerConnection?.player?.currentPosition }
+                .getOrNull() ?: 0L
+            (pos + lyricsOffsetMs).coerceAtLeast(0L)
+        }
+    }
+    // Indeks baris aktif: polling rapat saat berputar, state hanya ditulis
+    // saat baris berganti (tidak diam lama lalu loncat, tidak recompose
+    // layar per frame).
+    var currentLineIndex by remember(syncedEntries) { mutableIntStateOf(-1) }
+    val syncedEntriesState = rememberUpdatedState(syncedEntries)
+    LaunchedEffect(playerConnection, isPlaying, lyricsOffsetMs) {
+        while (isActive) {
+            val entries = syncedEntriesState.value
+            val idx = if (entries.isEmpty()) -1
+            else LyricsUtils.findCurrentLineIndex(entries, lyricPositionProvider())
+            if (idx != currentLineIndex) currentLineIndex = idx
+            delay(if (isPlaying) 32L else 120L)
         }
     }
 
@@ -458,7 +478,8 @@ fun LockScreenPlayerContent(
                         LockScreenKaraokeLyricsList(
                             entries = syncedEntries,
                             currentLineIndex = currentLineIndex,
-                            positionMs = adjustedPosMs,
+                            positionProvider = lyricPositionProvider,
+                            isPlaying = isPlaying,
                             onSeekToLine = { lineTime ->
                                 // Posisi efektif lirik = posisi player + offset,
                                 // jadi seek ke baris harus mengurangi offset
@@ -606,7 +627,8 @@ fun LockScreenPlayerContent(
 private fun LockScreenKaraokeLyricsList(
     entries: List<LyricsEntry>,
     currentLineIndex: Int,
-    positionMs: Long,
+    positionProvider: () -> Long,
+    isPlaying: Boolean,
     onSeekToLine: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -649,7 +671,8 @@ private fun LockScreenKaraokeLyricsList(
                 KaraokeActiveLineText(
                     entry = entry,
                     nextLineTimeMs = nextEntryTime,
-                    positionMs = positionMs,
+                    positionProvider = positionProvider,
+                    isPlaying = isPlaying,
                     fontFamily = lyricsFontFamily,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -708,61 +731,55 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendSweep(
 private fun KaraokeActiveLineText(
     entry: LyricsEntry,
     nextLineTimeMs: Long,
-    positionMs: Long,
+    positionProvider: () -> Long,
+    isPlaying: Boolean,
     fontFamily: FontFamily = FontFamily.Default,
     modifier: Modifier = Modifier,
 ) {
     val activeBright = com.antidop.music.ui.theme.LocalExtendedThemeColors.current.lyricsActiveHighlight
     val activeMuted = Color.White.copy(alpha = 0.40f)
-    val words = entry.words
 
-    val annotated = remember(entry, positionMs, nextLineTimeMs, activeBright) {
-        if (!words.isNullOrEmpty()) {
-            buildAnnotatedString {
-                words.forEachIndexed { idx, w ->
-                    val startMs = (w.startTime * 1000.0).toLong()
-                    val endMs = (w.endTime * 1000.0).toLong().coerceAtLeast(startMs + 120L)
-                    val wordText = if (w.hasTrailingSpace && idx < words.lastIndex && !w.text.endsWith(" ")) {
-                        "${w.text} "
-                    } else {
-                        w.text
-                    }
+    // Baris yang sama dalam bentuk LiveLine: timing token dipetakan ke
+    // rentang karakter teks baris UTUH. Dulu teks dibangun ulang dengan
+    // menggabung token + spasi (hasTrailingSpace), yang memisah suku kata
+    // jadi "Se a kan ber la gu" walau teks baris aslinya bersih.
+    val liveLine = remember(entry) {
+        val words = entry.words.orEmpty().filter { it.text.isNotBlank() }
+        val ranges = LyricsUtils.wordCharRanges(entry.text, words.map { it.text.trim() })
+        LiveLine(
+            startMs = entry.time,
+            endMs = entry.endTime,
+            text = entry.text,
+            words = words.mapIndexed { i, w ->
+                LiveWord(
+                    text = w.text.trim(),
+                    startMs = (w.startTime * 1000.0).toLong(),
+                    endMs = (w.endTime * 1000.0).toLong(),
+                    charStart = ranges.getOrNull(i)?.first ?: -1,
+                    charEnd = ranges.getOrNull(i)?.last ?: -1,
+                )
+            },
+        )
+    }
 
-                    when {
-                        positionMs >= endMs -> {
-                            withStyle(SpanStyle(color = activeBright)) { append(wordText) }
-                        }
-                        positionMs <= startMs -> {
-                            withStyle(SpanStyle(color = activeMuted)) { append(wordText) }
-                        }
-                        else -> {
-                            val frac = ((positionMs - startMs).toFloat() / (endMs - startMs).toFloat())
-                                .coerceIn(0f, 1f)
-                            appendSweep(wordText, frac, activeBright, activeMuted)
-                        }
-                    }
-                }
+    // Clock per frame hanya di baris aktif ini (kuantisasi 16 ms), membaca
+    // posisi asli player + offset: highlight kata berjalan rapat mengikuti
+    // nyanyian, beku saat pause/buffering, lompat bersih saat seek.
+    var posMs by remember(entry) { mutableLongStateOf(positionProvider()) }
+    LaunchedEffect(entry, positionProvider, isPlaying) {
+        while (isActive) {
+            withFrameMillis {
+                val pos = positionProvider()
+                if (pos - posMs >= 16L || pos < posMs) posMs = pos
             }
-        } else {
-            // Isian mengikuti jendela baris sebenarnya (sampai sesaat sebelum
-            // baris berikutnya), estimasi panjang teks hanya batas atas
-            // longgar 1,5x — rumus sama dengan island/Ambient/pemutar agar
-            // sapuan tidak selesai sebelum baris selesai dinyanyikan.
-            val lineStart = entry.time
-            val chars = entry.text.count { !it.isWhitespace() }.coerceAtLeast(1)
-            val estimated = (chars * 85L).coerceIn(1200L, 7500L)
-            val gapSpan = (nextLineTimeMs - lineStart - 150L).coerceAtLeast(400L)
-            val span = if (entry.endTime > lineStart) {
-                minOf(entry.endTime - lineStart, gapSpan, maxOf(estimated * 3L / 2L, 4000L))
-            } else {
-                minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 3L / 2L)))
-            }.coerceAtLeast(400L)
-            val progress = ((positionMs - lineStart).toFloat() / span.toFloat())
-                .coerceIn(0f, 1f)
-            val text = entry.text
-            buildAnnotatedString {
-                appendSweep(text, progress, activeBright, activeMuted)
-            }
+            if (!isPlaying) delay(120L)
+        }
+    }
+
+    val annotated = remember(liveLine, posMs, nextLineTimeMs, activeBright) {
+        val sung = liveLine.sungCharPosition(posMs, nextLineTimeMs)
+        buildAnnotatedString {
+            appendSweep(liveLine.text, sung / liveLine.text.length.coerceAtLeast(1), activeBright, activeMuted)
         }
     }
 

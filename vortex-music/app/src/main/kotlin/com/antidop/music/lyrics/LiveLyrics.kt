@@ -5,7 +5,6 @@
 package com.antidop.music.lyrics
 
 import android.content.Context
-import com.antidop.music.constants.PreferredLyricsProvider
 import com.antidop.music.constants.PreferredLyricsProviderKey
 import com.antidop.music.db.MusicDatabase
 import com.antidop.music.db.entities.LyricsEntity
@@ -14,7 +13,6 @@ import com.antidop.music.extensions.toEnum
 import com.antidop.music.models.MediaMetadata
 import com.antidop.music.utils.dataStore
 import com.antidop.music.utils.get
-import com.antidop.simpmusic.SimpMusicLyrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,11 +21,19 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-/** Satu kata / suku kata berikut waktu mulai-selesai (ms). */
+/**
+ * Satu kata / suku kata berikut waktu mulai-selesai (ms).
+ * [charStart]/[charEnd] (inklusif) adalah rentang token ini di dalam
+ * [LiveLine.text] utuh; -1 bila token tidak terpetakan persis. Renderer
+ * WAJIB menggambar teks baris utuh dan mewarnai rentang ini, bukan
+ * menggabung token dengan spasi (itu yang membuat "Se a kan ber la gu").
+ */
 data class LiveWord(
     val text: String,
     val startMs: Long,
     val endMs: Long,
+    val charStart: Int = -1,
+    val charEnd: Int = -1,
 )
 
 /** Satu baris lirik. [words] kosong jika lirik hanya sinkron per baris. */
@@ -65,8 +71,22 @@ object LiveLyricsRepository {
         thumbnailUrl: String?,
     ): List<LiveLine> = withContext(Dispatchers.IO) {
         runCatching {
-            var raw = database.lyrics(mediaId).firstOrNull()?.lyrics
-            if (raw.isNullOrBlank()) {
+            // Sumber yang sama dengan pemutar: entitas DB yang sama, dan
+            // bila perlu fetch lewat LyricsHelper yang sama (urutan/cache/
+            // dedup sama). Dulu jalur ini hanya fetch bila DB kosong dan
+            // default provider-nya beda dari Player.kt, jadi Dynamic
+            // Island/Ambient/lockscreen bisa kosong atau beda provider
+            // dari pemutar untuk lagu yang sama.
+            val existingBefore = database.lyrics(mediaId).firstOrNull()
+            var raw = existingBefore?.lyrics
+            val preferredProvider = context.dataStore
+                .get(PreferredLyricsProviderKey)
+                .toEnum(LyricsHelper.DEFAULT_PREFERRED_PROVIDER)
+            val needsFetch = raw.isNullOrBlank() ||
+                raw == LYRICS_NOT_FOUND ||
+                (existingBefore?.provider?.equals("Manual", ignoreCase = true) != true &&
+                    LyricsHelper.fromProviderName(existingBefore?.provider) != preferredProvider)
+            if (needsFetch) {
                 val songWithArtists = database.song(mediaId).firstOrNull()
                 val metadata = if (songWithArtists != null) {
                     MediaMetadata(
@@ -88,31 +108,52 @@ object LiveLyricsRepository {
                     )
                 } else null
                 if (metadata != null) {
-                    val preferredProvider = context.dataStore
-                        .get(PreferredLyricsProviderKey)
-                        .toEnum(PreferredLyricsProvider.SIMPMUSIC)
                     val fetched = lyricsHelper.getLyricsFromProvider(metadata, preferredProvider)
-                    raw = fetched.lyrics
-                    database.query {
-                        upsert(
-                            LyricsEntity(
-                                id = mediaId,
-                                lyrics = fetched.lyrics,
-                                provider = fetched.provider,
-                            )
-                        )
+                    val existingAfter = database.lyrics(mediaId).firstOrNull()
+                    val unchanged = existingAfter?.lyrics == existingBefore?.lyrics &&
+                        existingAfter?.provider == existingBefore?.provider
+                    if (!unchanged && !existingAfter?.lyrics.isNullOrBlank() &&
+                        existingAfter?.lyrics != LYRICS_NOT_FOUND
+                    ) {
+                        // Permukaan lain (mis. ganti provider manual) sudah
+                        // menulis hasil yang sah selama fetch: pakai itu.
+                        raw = existingAfter?.lyrics
+                    } else if (existingBefore == null ||
+                        LyricsHelper.isValidLyricsContent(fetched.lyrics)
+                    ) {
+                        raw = fetched.lyrics
+                        if (unchanged) {
+                            database.query {
+                                upsert(
+                                    LyricsEntity(
+                                        id = mediaId,
+                                        lyrics = fetched.lyrics,
+                                        provider = fetched.provider,
+                                    )
+                                )
+                            }
+                        }
                     }
+                    // Bila fetch NOT_FOUND tapi DB lama punya lirik sah dari
+                    // provider lain, pertahankan lirik lama (sama seperti
+                    // Player.kt) daripada mengosongkan semua permukaan.
                 }
             }
             if (!raw.isNullOrBlank() && raw != LYRICS_NOT_FOUND) {
                 LyricsUtils.parseLyrics(raw)
                     .mapNotNull { entry ->
-                        val text = entry.text.lineSequence().firstOrNull()?.trim().orEmpty()
+                        val text = LyricsUtils.normalizeLyricText(
+                            entry.text.lineSequence().firstOrNull().orEmpty()
+                        )
                         if (text.isBlank()) return@mapNotNull null
-                        val words = entry.words.orEmpty()
+                        // Baris vokal latar tidak jadi baris utama island/
+                        // Ambient/lockscreen (sama seperti baris aktif di
+                        // sampul pemutar yang memfilter isBackground).
+                        if (entry.isBackground) return@mapNotNull null
+                        val rawWords = entry.words.orEmpty()
                             .map {
                                 LiveWord(
-                                    text = it.text,
+                                    text = LyricsUtils.normalizeLyricText(it.text),
                                     startMs = (it.startTime * 1000).toLong(),
                                     endMs = (it.endTime * 1000).toLong(),
                                 )
@@ -120,29 +161,49 @@ object LiveLyricsRepository {
                             .filter { it.text.isNotBlank() }
                         val end = when {
                             entry.endTime > 0L -> entry.endTime
-                            words.isNotEmpty() -> words.maxOf { it.endMs }
+                            rawWords.isNotEmpty() -> rawWords.maxOf { it.endMs }
                             else -> -1L
                         }
                         // Waktu mulai baris = kata pertama dinyanyikan (bukan awal jeda), supaya
                         // lirik tidak muncul/bergerak saat masih musik pembuka.
-                        val firstWordStart = words.firstOrNull()?.startMs
+                        val firstWordStart = rawWords.firstOrNull()?.startMs
                         val start = if (firstWordStart != null && firstWordStart > entry.time &&
                             firstWordStart - entry.time <= 2000L
                         ) firstWordStart else entry.time
-                        // Jika spasi antar kata sebenarnya ada di data per-kata (bukan antar suku kata),
-                        // pakai itu supaya teks tidak terpotong "Ter lu ka pe ra sa an".
+                        // Teks tampil = teks baris utuh dari provider utama.
+                        // Pengecualian sempit: bila teks baris terpotong per
+                        // suku kata TAPI tanda spasi token membuktikan kata
+                        // aslinya (huruf sama persis, spasi hasil gabungan
+                        // lebih sedikit), pakai gabungan token itu.
                         val rebuilt = entry.words.orEmpty()
                             .joinToString("") { if (it.hasTrailingSpace) it.text + " " else it.text }
                             .replace(Regex("\\s+"), " ").trim()
-                        val finalText = if (
-                            rebuilt.isNotEmpty() &&
-                            normalizeForMatch(rebuilt) == normalizeForMatch(text) &&
-                            rebuilt.count { it == ' ' } < text.count { it == ' ' }
-                        ) rebuilt else text
+                        val finalText = LyricsUtils.normalizeLyricText(
+                            if (
+                                rebuilt.isNotEmpty() &&
+                                normalizeForMatch(rebuilt) == normalizeForMatch(text) &&
+                                rebuilt.count { it == ' ' } < text.count { it == ' ' }
+                            ) rebuilt else text
+                        )
+                        // Petakan timing token ke rentang karakter teks utuh;
+                        // highlight berjalan di dalam teks ini, token tidak
+                        // pernah digabung ulang jadi teks berspasi rusak.
+                        val ranges = LyricsUtils.wordCharRanges(
+                            finalText, rawWords.map { it.text }
+                        )
+                        val words = if (ranges.size == rawWords.size) {
+                            rawWords.mapIndexed { i, w ->
+                                w.copy(charStart = ranges[i].first, charEnd = ranges[i].last)
+                            }
+                        } else {
+                            rawWords
+                        }
                         LiveLine(startMs = start, endMs = end, text = finalText, words = words)
                     }
                     .sortedBy { it.startMs }
-                    .let { lines -> fixSyllableSpacing(lines, mediaId, title, artist, durationSec) }
+                    // Tanpa fetch provider lain untuk memperbaiki spasi:
+                    // perapihan suku kata sekarang di LyricsUtils.parseLyrics
+                    // (sumber bersama), jadi teks di sini persis teks pemutar.
             } else {
                 emptyList()
             }
@@ -151,109 +212,8 @@ object LiveLyricsRepository {
     }
 }
 
-private val SYNCED_LINE_REGEX = Regex("\\[\\d{1,2}:\\d{2}\\.\\d{2,3}\\]")
-
-/** True jika teks lirik terpotong per suku kata ("Ma af kan", "A ku ja tuh su ka"). */
-private fun looksSyllableSplit(lines: List<LiveLine>): Boolean {
-    var tokens = 0
-    var chars = 0
-    for (l in lines) {
-        val parts = if (l.words.isNotEmpty()) l.words.map { it.text } else l.text.split(' ')
-        for (p in parts) {
-            val c = p.count { !it.isWhitespace() }
-            if (c > 0) {
-                tokens++
-                chars += c
-            }
-        }
-    }
-    if (tokens < 20) return false
-    return chars.toFloat() / tokens.toFloat() < 2.6f
-}
-
-private fun parseLineLevel(raw: String): List<Pair<Long, String>> =
-    LyricsUtils.parseLyrics(raw)
-        .map { it.time to it.text.lineSequence().firstOrNull()?.trim().orEmpty() }
-        .filter { it.second.isNotBlank() }
-
-/** Cari versi lirik per baris (teks utuh, spasi benar) dari penyedia lain. */
-private suspend fun fetchLineLevelText(
-    mediaId: String,
-    title: String?,
-    artist: String?,
-    durationSec: Int,
-): List<Pair<Long, String>> {
-    val variants = mutableListOf<String>()
-    runCatching { SimpMusicLyrics.getAllLyrics(mediaId, durationSec) { variants += it } }
-    variants.firstOrNull { !it.contains('<') && SYNCED_LINE_REGEX.containsMatchIn(it) }?.let { raw ->
-        val parsed = runCatching { parseLineLevel(raw) }.getOrDefault(emptyList())
-        if (parsed.isNotEmpty()) return parsed
-    }
-    if (!title.isNullOrBlank()) {
-        val raw = runCatching {
-            LrcLibLyricsProvider.getLyrics(mediaId, title, artist.orEmpty(), durationSec, null).getOrNull()
-        }.getOrNull()
-        if (!raw.isNullOrBlank() && !raw.contains('<') && SYNCED_LINE_REGEX.containsMatchIn(raw)) {
-            val parsed = runCatching { parseLineLevel(raw) }.getOrDefault(emptyList())
-            if (parsed.isNotEmpty()) return parsed
-        }
-    }
-    return emptyList()
-}
-
-private suspend fun fixSyllableSpacing(
-    lines: List<LiveLine>,
-    mediaId: String,
-    title: String?,
-    artist: String?,
-    durationSec: Int,
-): List<LiveLine> {
-    if (!looksSyllableSplit(lines)) return lines
-    val reference = fetchLineLevelText(mediaId, title, artist, durationSec)
-    if (reference.isEmpty()) return lines
-
-    val used = HashSet<Int>()
-    return lines.map { line ->
-        val lineNorm = normalizeForMatch(line.text)
-        if (lineNorm.isEmpty()) return@map line
-        var bestIdx = -1
-        var bestScore = 0f
-        for (i in reference.indices) {
-            if (i in used) continue
-            val ref = reference[i]
-            if (kotlin.math.abs(ref.first - line.startMs) > 1500L) continue
-            val score = similarityRatio(lineNorm, normalizeForMatch(ref.second))
-            if (score > bestScore) {
-                bestScore = score
-                bestIdx = i
-            }
-        }
-        // Hanya ganti teks jika huruf-hurufnya benar-benar sama (selain spasi/tanda baca),
-        // sehingga baris tidak pernah tertukar dengan baris lain.
-        if (bestIdx < 0 || bestScore < 0.9f) return@map line
-        used += bestIdx
-        line.copy(text = reference[bestIdx].second)
-    }
-}
-
 private fun normalizeForMatch(s: String): String =
     s.lowercase().filter { it.isLetterOrDigit() }
-
-private fun similarityRatio(a: String, b: String): Float {
-    if (a == b) return 1f
-    if (a.isEmpty() || b.isEmpty()) return 0f
-    val dp = IntArray(b.length + 1) { it }
-    for (i in 1..a.length) {
-        var prev = dp[0]
-        dp[0] = i
-        for (j in 1..b.length) {
-            val tmp = dp[j]
-            dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1)
-            prev = tmp
-        }
-    }
-    return 1f - dp[b.length].toFloat() / maxOf(a.length, b.length).toFloat()
-}
 
 /**
  * TANPA lead/antisipasi: baris dan kata hanya menyala pada timestamp-nya
@@ -334,6 +294,49 @@ fun LiveLine.karaokeFill(rawPosMs: Long, nextStartMs: Long?): Float {
     }
 
     return ((posMs - startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+}
+
+/**
+ * Posisi karakter yang sudah dinyanyikan (float, 0..text.length) pada
+ * [rawPosMs] terhadap posisi asli player (+ offset dari pemanggil).
+ * Timing per kata/suku kata dipetakan ke rentang karakter kata asli di
+ * teks baris utuh ([LiveWord.charStart]/[LiveWord.charEnd]); renderer
+ * mewarnai teks utuh sampai posisi ini, jadi suku kata tidak pernah
+ * tampil terpisah spasi. Tanpa timing/rentang kata, jatuh ke fraksi
+ * [karaokeFill] atas panjang teks utuh yang sama.
+ */
+fun LiveLine.sungCharPosition(rawPosMs: Long, nextStartMs: Long?): Float {
+    val posMs = rawPosMs + LYRIC_LEAD_MS
+    if (text.isEmpty() || posMs <= startMs) return 0f
+    val ranged = words.filter { it.charStart >= 0 && it.charEnd >= it.charStart }
+    if (ranged.isEmpty() || ranged.size != words.size) {
+        return karaokeFill(rawPosMs, nextStartMs) * text.length
+    }
+    val lastIdx = ranged.lastIndex
+    for (i in ranged.indices) {
+        val w = ranged[i]
+        val wEnd = when {
+            i == lastIdx -> {
+                val extended = if (nextStartMs != null && nextStartMs > w.endMs) {
+                    minOf(nextStartMs - 80L, w.endMs + 600L)
+                } else {
+                    w.endMs + 300L
+                }
+                maxOf(w.endMs, extended)
+            }
+            else -> maxOf(w.endMs, minOf(ranged[i + 1].startMs, w.endMs + 250L))
+        }.coerceAtLeast(w.startMs + 1L)
+        if (posMs < w.startMs) {
+            // Jeda antar kata: tahan di akhir kata sebelumnya (spasi sesudahnya
+            // ikut terang begitu kata berikut mulai, bukan melompat duluan).
+            return if (i == 0) 0f else (ranged[i - 1].charEnd + 1).toFloat()
+        }
+        if (posMs < wEnd) {
+            val frac = (posMs - w.startMs).toFloat() / (wEnd - w.startMs).toFloat()
+            return w.charStart + frac * (w.charEnd - w.charStart + 1)
+        }
+    }
+    return text.length.toFloat()
 }
 
 /** Penanda bahwa Mode Ambient sedang terbuka, agar lirik tetap dimuat meski Dynamic Island/layar kunci mati. */

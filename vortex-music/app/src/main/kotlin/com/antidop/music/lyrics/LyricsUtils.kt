@@ -396,35 +396,134 @@ object LyricsUtils {
         } else {
             parseStandardLyrics(lines)
         }
-        return parsed.map { entry ->
-            val w = entry.words
-            if (w.isNullOrEmpty()) entry
-            else entry.copy(words = alignWordSpacing(entry.text, w))
+        // Normalisasi di sumber bersama: semua permukaan (pemutar,
+        // Klasik/Kaca, Dynamic Island, Ambient, lockscreen) membaca hasil
+        // parseLyrics yang sama, jadi spasi rapat & tanpa baris kosong di
+        // mana-mana. Timestamp dan timing per kata tidak diubah.
+        return parsed.mapNotNull { entry ->
+            var text = normalizeLyricText(entry.text)
+            if (text.isBlank() && !entry.isInstrumental && !entry.isIntervalIndicator) {
+                return@mapNotNull null
+            }
+            var words = entry.words
+                ?.map { it.copy(text = normalizeLyricText(it.text)) }
+                ?.filter { it.text.isNotBlank() }
+            val wordList = words
+            if (!wordList.isNullOrEmpty()) {
+                // Teks baris yang terpotong per suku kata ("Ter lu ka")
+                // dirapatkan mengikuti tanda spasi token kata, bila
+                // huruf-hurufnya persis sama.
+                val rebuilt = buildString {
+                    wordList.forEachIndexed { i, w ->
+                        append(w.text)
+                        if (w.hasTrailingSpace && i < wordList.lastIndex) append(' ')
+                    }
+                }.trim()
+                if ('\n' !in text && rebuilt.isNotEmpty() &&
+                    rebuilt.filterNot { it.isWhitespace() } == text.filterNot { it.isWhitespace() } &&
+                    rebuilt.count { it == ' ' } < text.count { it == ' ' }
+                ) {
+                    text = rebuilt
+                }
+                words = alignWordSpacing(text, wordList)
+            }
+            entry.copy(text = text, words = words)
         }
     }
+
+    private val LYRIC_WHITESPACE_REGEX =
+        Regex("[\\s\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\uFEFF]+")
+
+    /**
+     * Rapatkan spasi ganda/renggang (termasuk spasi unicode), trim tiap
+     * baris, dan buang baris kosong. Dipakai parseLyrics dan jalur lirik
+     * tanpa sinkronisasi supaya teks tampil seragam di semua permukaan.
+     */
+    fun normalizeLyricText(text: String): String =
+        text.lineSequence()
+            .map { it.replace(LYRIC_WHITESPACE_REGEX, " ").trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
 
     /**
      * Samakan spasi antar token kata/suku kata dengan teks baris yang benar.
      * Token tanpa spasi setelahnya (suku kata) digabung ("an"+"gin" -> "angin"),
      * token yang diikuti spasi di teks baris diberi spasi ("hai"+"angin" -> "hai angin").
      */
-    private fun alignWordSpacing(lineText: String, words: List<WordTimestamp>): List<WordTimestamp> {
-        var pos = 0
-        val out = ArrayList<WordTimestamp>(words.size)
-        var ok = true
-        for ((i, w) in words.withIndex()) {
-            val t = w.text.trim()
-            if (t.isEmpty()) { out.add(w.copy(text = t, hasTrailingSpace = false)); continue }
-            var idx = lineText.indexOf(t, pos)
-            if (idx < 0) idx = lineText.indexOf(t, pos, ignoreCase = true)
-            if (idx < 0 || idx - pos > 6) { ok = false; break }
-            pos = idx + t.length
-            val trailing = i < words.lastIndex && pos < lineText.length && lineText[pos].isWhitespace()
-            out.add(w.copy(text = t, hasTrailingSpace = trailing))
+    /**
+     * Rentang karakter tiap token kata/suku kata di dalam teks baris utuh,
+     * atau daftar kosong bila token tidak bisa dipetakan persis (mis.
+     * romanisasi beda dari teks tampil). Pencocokan berjalan atas karakter
+     * non-spasi secara berurutan: spasi di teks baris TIDAK pernah ditebak
+     * dari token, jadi "Se"+"a"+"kan" pada baris "seakan berlagu" memetakan
+     * ke rentang di dalam "seakan" (tanpa spasi sisipan), dan spasi antar
+     * kata asli tetap persis seperti teks baris dari provider utama.
+     * Tanda baca yang hanya ada di satu sisi (mis. apostrof) dilewati.
+     */
+    fun wordCharRanges(lineText: String, tokenTexts: List<String>): List<IntRange> {
+        if (lineText.isEmpty() || tokenTexts.isEmpty()) return emptyList()
+        // Karakter non-spasi baris + indeks aslinya.
+        val lineChars = ArrayList<Char>(lineText.length)
+        val lineIdx = ArrayList<Int>(lineText.length)
+        lineText.forEachIndexed { i, c ->
+            if (!c.isWhitespace()) { lineChars.add(c); lineIdx.add(i) }
         }
-        if (ok) return out
-        // Penyelarasan gagal: pertahankan keputusan spasi dari parser
-        return words
+        val ranges = ArrayList<IntRange>(tokenTexts.size)
+        var cursor = 0
+        for (token in tokenTexts) {
+            val chars = token.filterNot { it.isWhitespace() }
+            if (chars.isEmpty()) return emptyList()
+            var startOrig = -1
+            var endOrig = -1
+            for (tc in chars) {
+                var matched = false
+                while (cursor < lineChars.size) {
+                    val lc = lineChars[cursor]
+                    if (lc.equals(tc, ignoreCase = true)) {
+                        if (startOrig < 0) startOrig = lineIdx[cursor]
+                        endOrig = lineIdx[cursor]
+                        cursor++
+                        matched = true
+                        break
+                    }
+                    // Lewati tanda baca yang hanya ada di teks baris
+                    // (token tanpa apostrof/koma dsb.), tapi jangan pernah
+                    // melewati huruf/angka: itu berarti token memang beda.
+                    if (!lc.isLetterOrDigit() && !tc.isLetterOrDigit()) {
+                        // Keduanya tanda baca berbeda: anggap cocok posisinya.
+                        if (startOrig < 0) startOrig = lineIdx[cursor]
+                        endOrig = lineIdx[cursor]
+                        cursor++
+                        matched = true
+                        break
+                    }
+                    if (!lc.isLetterOrDigit()) { cursor++; continue }
+                    break
+                }
+                if (!matched) {
+                    // Tanda baca token yang tidak ada di baris: lewati saja.
+                    if (!tc.isLetterOrDigit()) continue
+                    return emptyList()
+                }
+            }
+            if (startOrig < 0 || endOrig < startOrig) return emptyList()
+            ranges.add(startOrig..endOrig)
+        }
+        return ranges
+    }
+
+    private fun alignWordSpacing(lineText: String, words: List<WordTimestamp>): List<WordTimestamp> {
+        val ranges = wordCharRanges(lineText, words.map { it.text.trim() })
+        if (ranges.size != words.size) {
+            // Penyelarasan gagal: pertahankan keputusan spasi dari parser.
+            return words
+        }
+        return words.mapIndexed { i, w ->
+            val trailing = i < words.lastIndex &&
+                lineText.substring(ranges[i].last + 1, ranges[i + 1].first)
+                    .any { it.isWhitespace() }
+            w.copy(text = w.text.trim(), hasTrailingSpace = trailing)
+        }
     }
     
     /**

@@ -235,6 +235,7 @@ val AudioOffload = booleanPreferencesKey("enableOffload")
 val VideoModeEnabledKey = booleanPreferencesKey("videoModeEnabled")
 
 val PersistentQueueKey = booleanPreferencesKey("persistentQueue")
+val ClearHistoryOnCloseKey = booleanPreferencesKey("clearHistoryOnClose")
 val PersistentShuffleAcrossQueuesKey = booleanPreferencesKey("persistentShuffleAcrossQueues")
 val RememberShuffleAndRepeatKey = booleanPreferencesKey("rememberShuffleAndRepeat")
 val ShuffleModeKey = booleanPreferencesKey("shuffleMode")
@@ -722,6 +723,9 @@ val CukiDefaultMigratedKey = booleanPreferencesKey("cukiDefaultMigrated")
 val OpenRouterBaseUrlKey = stringPreferencesKey("openRouterBaseUrl")
 val OpenRouterModelKey = stringPreferencesKey("openRouterModel")
 val AutoTranslateLyricsKey = booleanPreferencesKey("autoTranslateLyrics")
+// Penanda migrasi sekali: default auto-translate lama (true) dimatikan;
+// setelah penanda ini ada, pilihan manual pengguna tidak diubah lagi.
+val AutoTranslateLyricsMigratedKey = booleanPreferencesKey("autoTranslateLyricsMigratedV2")
 val AutoTranslateLyricsMismatchKey = booleanPreferencesKey("autoTranslateLyricsMismatch")
 val TranslateModeKey = stringPreferencesKey("translateMode")
 val TranslateLanguageKey = stringPreferencesKey("translateLanguage")

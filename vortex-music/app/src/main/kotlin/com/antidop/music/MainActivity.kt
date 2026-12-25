@@ -869,7 +869,16 @@ class MainActivity : ComponentActivity() {
                     currentRoute == "motion_poster" ||
                     currentRoute == "code_video" ||
                     currentRoute == "motion_studio"
-                val hideMiniPlayer = isStoryViewerRoute || isToolFeatureRoute
+                // Dengar Bersama (obrolan umum + layar ruang di rute yang
+                // sama) punya pill pemutarnya sendiri paling bawah dengan
+                // input chat tepat di atasnya. Pill global disembunyikan
+                // selama rute ini supaya tidak dobel dan input tidak
+                // tertutup pill. Musik tetap jalan: pola yang sama dengan
+                // story viewer / Tools, sheet hanya dilipat ke
+                // collapsedBound 0dp, bukan di-dismiss.
+                val isListenTogetherRoute = currentRoute == "listen_together"
+                val hideMiniPlayer = isStoryViewerRoute || isToolFeatureRoute ||
+                    isListenTogetherRoute
 
                 val windowSize = configuration.containerDpSize
                 val isLandscape = windowSize.width > windowSize.height

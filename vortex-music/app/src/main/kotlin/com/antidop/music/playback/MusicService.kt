@@ -53,6 +53,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -134,6 +135,9 @@ import com.antidop.music.constants.MediaSessionConstants.CommandToggleLike
 import com.antidop.music.constants.MediaSessionConstants.CommandToggleRepeatMode
 import com.antidop.music.constants.MediaSessionConstants.CommandToggleShuffle
 import com.antidop.music.constants.MediaSessionConstants.CommandToggleStartRadio
+import com.antidop.music.constants.AutoTranslateLyricsKey
+import com.antidop.music.constants.AutoTranslateLyricsMigratedKey
+import com.antidop.music.constants.ClearHistoryOnCloseKey
 import com.antidop.music.constants.PauseListenHistoryKey
 import com.antidop.music.constants.PauseOnMute
 import com.antidop.music.constants.PersistentQueueKey
@@ -352,6 +356,17 @@ class MusicService :
     }
 
     private var scope = CoroutineScope(Dispatchers.Main) + Job()
+
+    /**
+     * True setelah task dihapus dari recent apps dengan toggle
+     * "Hapus riwayat saat aplikasi ditutup" menyala, selama proses ini
+     * masih hidup (mis. musik tetap jalan di background). Selama true,
+     * riwayat tidak dicatat lagi dan antrean tidak disimpan lagi ke disk,
+     * supaya hasil bersih-bersih tidak ditimpa. Direset saat UI bind lagi
+     * (aplikasi dibuka kembali) di [onBind].
+     */
+    @Volatile
+    private var suppressHistoryAndQueueSaveAfterTaskRemoved = false
     
     private val binder = MusicBinder()
 
@@ -629,6 +644,32 @@ class MusicService :
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+
+        // Sisa bersih-bersih dari onTaskRemoved sebelumnya (proses sempat
+        // mati sebelum penghapusan riwayat selesai): selesaikan sekarang,
+        // sebelum antrean persisten dipulihkan di bawah.
+        if (exitCleanupPrefs().getBoolean(PENDING_HISTORY_CLEAR, false)) {
+            clearPersistedQueueFiles()
+            scope.launch(Dispatchers.IO) {
+                clearSongHistoryTable()
+                exitCleanupPrefs().edit().remove(PENDING_HISTORY_CLEAR).commit()
+            }
+        }
+
+        // Migrasi sekali: default auto-translate lirik lama menyala sendiri.
+        // Matikan sekali lalu tandai; sesudah itu pilihan manual pengguna
+        // di pengaturan tidak pernah diubah lagi oleh migrasi ini.
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                dataStore.edit { settings ->
+                    if (settings[AutoTranslateLyricsMigratedKey] != true) {
+                        settings[AutoTranslateLyricsKey] = false
+                        settings[AutoTranslateLyricsMigratedKey] = true
+                    }
+                }
+            }
+        }
+
         com.antidop.music.streak.MusicJourneyManager.ensureInitialized(applicationContext)
 
         // Muat lirik lagu yang sedang diputar (dipakai Dynamic Island + layar kunci) dan publikasikan
@@ -988,27 +1029,40 @@ class MusicService :
             dataStore.data.map { it[ShowLyricsKey] ?: false }.distinctUntilChanged(),
             dataStore.data.map {
                 it[com.antidop.music.constants.PreferredLyricsProviderKey]
-                    .toEnum(com.antidop.music.constants.PreferredLyricsProvider.SIMPMUSIC)
+                    .toEnum(LyricsHelper.DEFAULT_PREFERRED_PROVIDER)
             }.distinctUntilChanged(),
         ) { mediaMetadata, showLyrics, preferredProvider ->
             Triple(mediaMetadata, showLyrics, preferredProvider)
         }.collectLatest(scope) { (mediaMetadata, showLyrics, preferredProvider) ->
             val isTv = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
-            if (!isTv && showLyrics && mediaMetadata != null && database.lyrics(mediaMetadata.id)
-                    .first() == null
-            ) {
-                val lyricsWithProvider = lyricsHelper.getLyricsFromProvider(mediaMetadata, preferredProvider)
-                // Only upsert if no lyrics were written while we were fetching (avoid race with Player.kt)
-                val existingLyrics = database.lyrics(mediaMetadata.id).first()
-                if (existingLyrics == null) {
-                    database.query {
-                        upsert(
-                            LyricsEntity(
-                                id = mediaMetadata.id,
-                                lyrics = lyricsWithProvider.lyrics,
-                                provider = lyricsWithProvider.provider,
-                            ),
-                        )
+            if (!isTv && showLyrics && mediaMetadata != null) {
+                // Jalur yang sama dengan Player.kt/LiveLyrics: ambil dari
+                // LyricsHelper bila belum ada, NOT_FOUND, atau provider di DB
+                // bukan provider pilihan (selain lirik Manual). Dedup+cache di
+                // helper membuat panggilan bersamaan dari permukaan lain
+                // memakai satu hasil yang sama.
+                val existingBefore = database.lyrics(mediaMetadata.id).first()
+                val needsFetch = existingBefore == null ||
+                    existingBefore.lyrics == LyricsEntity.LYRICS_NOT_FOUND ||
+                    (!existingBefore.provider.equals("Manual", ignoreCase = true) &&
+                        LyricsHelper.fromProviderName(existingBefore.provider) != preferredProvider)
+                if (needsFetch) {
+                    val lyricsWithProvider = lyricsHelper.getLyricsFromProvider(mediaMetadata, preferredProvider)
+                    // Only upsert if nobody else wrote while we were fetching
+                    // (avoid race with Player.kt / manual provider switch)
+                    val existingAfter = database.lyrics(mediaMetadata.id).first()
+                    if (existingAfter?.lyrics == existingBefore?.lyrics &&
+                        existingAfter?.provider == existingBefore?.provider
+                    ) {
+                        database.query {
+                            upsert(
+                                LyricsEntity(
+                                    id = mediaMetadata.id,
+                                    lyrics = lyricsWithProvider.lyrics,
+                                    provider = lyricsWithProvider.provider,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -1417,6 +1471,25 @@ class MusicService :
         }
 
         val player = ExoPlayer.Builder(this)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    // Sebelumnya tanpa LoadControl = default Media3
+                    // (min 50 dtk, maks 50 dtk, mulai 2,5 dtk, rebuffer
+                    // 5 dtk): cadangan tipis, jaringan goyang sedikit saja
+                    // langsung patah-patah. Sekarang cadangan 90-180 dtk
+                    // (sekalian mem-prefetch lagu berikut di timeline saat
+                    // lagu ini sudah terbuffer jauh), mulai justru lebih
+                    // cepat (2 dtk), dan sesudah rebuffer menunggu 6 dtk
+                    // agar tidak siklus putar-patah tiap beberapa detik.
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ 90_000,
+                        /* maxBufferMs = */ 180_000,
+                        /* bufferForPlaybackMs = */ 2_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 6_000,
+                    )
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
             .setMediaSourceFactory(createMediaSourceFactory())
             .setRenderersFactory(
                 createRenderersFactory(
@@ -1578,54 +1651,152 @@ class MusicService :
         runCatching { filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE).delete() }
     }
 
+    private fun exitCleanupPrefs() =
+        getSharedPreferences(EXIT_CLEANUP_PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * Hapus seluruh riwayat lagu (tabel Event). Snapshot ini tidak punya
+     * jalur hapus riwayat di DAO yang bisa dipanggil dari service, jadi
+     * tabel diverifikasi dulu (nama tabel + kolom songId/timestamp/playTime,
+     * sesuai konstruktor Event yang dipakai pencatatan riwayat) sebelum
+     * DELETE dijalankan. Statistik totalPlayTime per lagu tidak disentuh.
+     * Harus dipanggil di background thread.
+     */
+    private fun clearSongHistoryTable(): Boolean {
+        var cleared = false
+        for (name in databaseList()) {
+            val file = getDatabasePath(name)
+            if (!file.exists()) continue
+            runCatching {
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    file.path,
+                    null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READWRITE,
+                ).use { db ->
+                    val hasEventTable = db.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'Event' COLLATE NOCASE",
+                        null,
+                    ).use { it.moveToFirst() }
+                    if (!hasEventTable) return@use
+                    val columns = mutableSetOf<String>()
+                    db.rawQuery("PRAGMA table_info(`Event`)", null).use { cursor ->
+                        while (cursor.moveToNext()) columns += cursor.getString(1)
+                    }
+                    if (!columns.containsAll(listOf("songId", "timestamp", "playTime"))) return@use
+                    db.execSQL("PRAGMA busy_timeout = 3000")
+                    db.beginTransaction()
+                    try {
+                        db.execSQL("DELETE FROM `Event`")
+                        db.setTransactionSuccessful()
+                        cleared = true
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+            }.onFailure { Timber.tag(TAG).w(it, "Failed to clear song history in $name") }
+        }
+        return cleared
+    }
+
     fun hasAudioFocusForPlayback(): Boolean {
         return hasAudioFocus
     }
 
+    // Posisi terakhir sebelum error jaringan, untuk resume persis di titik
+    // lagu patah (bukan dari awal, bukan berhenti diam).
+    private var networkRetryMediaId: String? = null
+    private var networkRetryIndex: Int = C.INDEX_UNSET
+    private var networkRetryPositionMs: Long = 0L
+
     private fun waitOnNetworkError() {
+        // Selalu perbarui titik resume walau sudah menunggu (lagu/posisi
+        // bisa berganti di antara dua error).
+        networkRetryMediaId = player.currentMediaItem?.mediaId
+        networkRetryIndex = player.currentMediaItemIndex
+        networkRetryPositionMs = player.currentPosition.coerceAtLeast(0L)
         if (waitingForNetworkConnection.value) return
-        
-        // Check if we've exceeded max retry attempts
+
         if (retryCount >= MAX_RETRY_COUNT) {
             Timber.tag(TAG).w("Max retry count ($MAX_RETRY_COUNT) reached, stopping playback")
-            stopOnError()
             retryCount = 0
+            handleFinalFailure()
             return
         }
-        
+
         waitingForNetworkConnection.value = true
-        
-        // Start a retry timer with exponential backoff
+        // Pesan jujur sekali per sesi tunggu (kanal toast yang sama dengan
+        // pesan mode video di Player.kt), bukan diam tanpa penjelasan.
+        _videoModeMessage.value =
+            "Koneksi terputus, menunggu jaringan untuk melanjutkan lagu…"
+
         retryJob?.cancel()
         retryJob = scope.launch {
-            // Exponential backoff: 3s, 6s, 12s, 24s... max 30s
-            val delayMs = minOf(3000L * (1 shl retryCount), 30000L)
-            Timber.tag(TAG).d("Waiting ${delayMs}ms before retry attempt ${retryCount + 1}/$MAX_RETRY_COUNT")
-            delay(delayMs)
-            
-            if (isNetworkConnected.value && waitingForNetworkConnection.value) {
+            // Loop backoff 2, 4, 8, 16, lalu 30 detik. Dulu hanya SATU
+            // timer: bila jaringan masih mati saat timer habis, tidak ada
+            // yang menjadwalkan percobaan berikut dan lagu berhenti diam
+            // selamanya (kecuali callback jaringan kebetulan datang).
+            // Selama jaringan benar-benar mati, percobaan tidak dihitung
+            // habis; begitu jaringan kembali (timer atau callback
+            // connectivity, mana yang duluan) resume dari posisi tersimpan.
+            while (waitingForNetworkConnection.value) {
+                val delayMs = minOf(2000L * (1L shl retryCount.coerceAtMost(4)), 30_000L)
+                Timber.tag(TAG).d(
+                    "Waiting ${delayMs}ms before retry attempt ${retryCount + 1}/$MAX_RETRY_COUNT"
+                )
+                delay(delayMs)
+                if (!waitingForNetworkConnection.value) break
+                // Jangan percaya satu flow saja: bila observer belum pernah
+                // emit (nilai awal false padahal online), cek langsung
+                // jaringan aktif agar retry tidak menunggu selamanya.
+                val online = isNetworkConnected.value || runCatching {
+                    connectivityManager.activeNetwork != null
+                }.getOrDefault(false)
+                if (!online) continue
                 retryCount++
                 triggerRetry()
+                break
             }
         }
     }
 
     private fun triggerRetry() {
+        val wasWaiting = waitingForNetworkConnection.value
         waitingForNetworkConnection.value = false
         retryJob?.cancel()
-        
-        if (player.currentMediaItem != null) {
-            // After 3+ failed retries, try to refresh the stream URL by seeking to current position
-            // This forces ExoPlayer to re-resolve the data source and get a fresh URL
-            if (retryCount > 3) {
-                Timber.tag(TAG).d("Retry count > 3, attempting to refresh stream URL")
-                val currentPosition = player.currentPosition
-                player.seekTo(player.currentMediaItemIndex, currentPosition)
-            }
-            player.prepare()
-            // Don't call play() here - let the player auto-resume via playWhenReady
-            // This avoids stealing audio focus during retry attempts
+        if (!wasWaiting) return
+
+        val mediaId = networkRetryMediaId
+        // Lagu sudah diganti pengguna selama menunggu: jangan seek/prepare
+        // lagu baru dengan posisi lagu lama.
+        if (mediaId == null || player.currentMediaItem?.mediaId != mediaId) return
+        if (retryCount > 3) {
+            // URL kemungkinan basi: buang URL tersimpan saja (cache audio
+            // yang sudah terunduh dipertahankan) dan seek ke titik resume
+            // agar data source me-resolve URL segar dari posisi itu.
+            Timber.tag(TAG).d("Retry count > 3, refreshing stream URL at saved position")
+            songUrlCache.remove(mediaId)
+            val index = networkRetryIndex.takeIf { it in 0 until player.mediaItemCount }
+                ?: player.currentMediaItemIndex
+            runCatching { player.seekTo(index, networkRetryPositionMs) }
         }
+        player.prepare()
+        // playWhenReady menentukan lanjut/tidak: bila pengguna menekan jeda
+        // selama menunggu, lagu tidak menyala sendiri; bila tadi berputar,
+        // resume otomatis dari posisi terakhir.
+    }
+
+    /**
+     * Retry satu lagu dari posisi tersimpan, hanya bila lagu itu masih yang
+     * aktif. Mengembalikan false bila lagu sudah berganti (retry basi dari
+     * error lagu sebelumnya tidak boleh mengutak-atik lagu baru).
+     */
+    private fun retryAtSavedPosition(mediaId: String, index: Int, positionMs: Long): Boolean {
+        if (player.currentMediaItem?.mediaId != mediaId) return false
+        val targetIndex = index.takeIf { it in 0 until player.mediaItemCount }
+            ?: player.currentMediaItemIndex
+        runCatching { player.seekTo(targetIndex, positionMs.coerceAtLeast(0L)) }
+        player.prepare()
+        return true
     }
 
     private fun skipOnError() {
@@ -1648,6 +1819,7 @@ class MusicService :
                 if (castConnectionHandler?.isCasting?.value != true) {
                     player.play()
                 }
+                _videoModeMessage.value = "Lagu ini gagal dimuat, lanjut ke lagu berikutnya"
                 return
             } catch (e: Exception) {
                 Timber.e(e, "skipOnError: Failed to skip to next item")
@@ -1656,10 +1828,14 @@ class MusicService :
 
         player.pause()
         consecutivePlaybackErr = 0
+        _videoModeMessage.value =
+            "Lagu gagal diputar setelah beberapa kali percobaan. Periksa koneksi, lalu tekan putar lagi."
     }
 
     private fun stopOnError() {
         player.pause()
+        _videoModeMessage.value =
+            "Lagu gagal diputar setelah beberapa kali percobaan. Periksa koneksi, lalu tekan putar lagi."
     }
 
     private fun updateNotification() {
@@ -2910,8 +3086,15 @@ class MusicService :
             return
         }
 
-        // Aggressive cache clearing for all playback errors
-        if (mediaId != null) {
+        // Cache audio HANYA dibuang bila isinya terbukti rusak (416 range
+        // mismatch / byte non-media ter-cache). Dulu SEMUA error termasuk
+        // gangguan jaringan sesaat menghapus playerCache lagu ini, jadi
+        // buffer yang sudah terunduh hilang dan lagu harus mengunduh ulang
+        // dari titik patah -> makin patah-patah lalu menyerah/berhenti.
+        // Error lain cukup membuang URL/token basi di handler masing-masing.
+        if (mediaId != null && (isRangeNotSatisfiableError(error) ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+        ) {
             performAggressiveCacheClear(mediaId)
         }
 
@@ -2948,7 +3131,9 @@ class MusicService :
                 return
             }
 
-            !isNetworkConnected.value || isNetworkRelatedError(error) -> {
+            (!isNetworkConnected.value &&
+                runCatching { connectivityManager.activeNetwork == null }
+                    .getOrDefault(true)) || isNetworkRelatedError(error) -> {
                 Timber.tag(TAG).d("Network-related error detected, waiting for connection")
                 waitOnNetworkError()
                 return
@@ -3061,7 +3246,10 @@ class MusicService :
         }
         
         incrementRetryCount(mediaId)
+        val savedIndex = player.currentMediaItemIndex
+        val savedPositionMs = player.currentPosition.coerceAtLeast(0L)
         
+        val wasPlayWhenReady = player.playWhenReady
         retryJob?.cancel()
         retryJob = scope.launch {
             try {
@@ -3079,17 +3267,15 @@ class MusicService :
                     return@launch
                 }
                 
-                val currentIndex = player.currentMediaItemIndex
-                if (currentIndex != C.INDEX_UNSET) {
-                    // Seek to current position to force a clean audio renderer reinit
-                    val currentPosition = player.currentPosition
-                    player.seekTo(currentIndex, currentPosition)
-                    player.prepare()
-                    
+                if (savedIndex != C.INDEX_UNSET &&
+                    retryAtSavedPosition(mediaId, savedIndex, savedPositionMs)
+                ) {
                     Timber.tag(TAG).d("Retrying playback for $mediaId after AudioTrack error")
-                    
-                    // Resume playback if it wasn't paused by user
-                    if (wasPlayingBeforeAudioFocusLoss) {
+
+                    // Lanjut hanya bila sebelum error memang diminta berputar
+                    // (dulu memakai wasPlayingBeforeAudioFocusLoss, flag yang
+                    // tidak berhubungan, sehingga lagu berhenti diam).
+                    if (wasPlayWhenReady) {
                         delay(500) // Brief delay to allow renderer to be ready
                         if (hasAudioFocus && playerInitialized.value) {
                             if (castConnectionHandler?.isCasting?.value != true) {
@@ -3098,8 +3284,7 @@ class MusicService :
                         }
                     }
                 } else {
-                    Timber.tag(TAG).w("Invalid media item index during AudioTrack recovery")
-                    handleFinalFailure()
+                    Timber.tag(TAG).w("AudioTrack recovery skipped: song changed or invalid index")
                 }
             } catch (e: Exception) {
                 Timber.tag(TAG).e(e, "Error during AudioTrack error recovery")
@@ -3119,6 +3304,8 @@ class MusicService :
         }
         
         incrementRetryCount(mediaId)
+        val savedIndex = player.currentMediaItemIndex
+        val savedPositionMs = player.currentPosition.coerceAtLeast(0L)
         
         retryJob?.cancel()
         retryJob = scope.launch {
@@ -3128,12 +3315,11 @@ class MusicService :
             // Wait before retry
             delay(RETRY_DELAY_MS)
 
-            // Force re-prepare from position 0 to avoid range issues
-            val currentIndex = player.currentMediaItemIndex
-            player.seekTo(currentIndex, 0)
-            player.prepare()
-            
-            Timber.tag(TAG).d("Retrying playback for $mediaId after 416 error (from position 0)")
+            // Cache rusak sudah dibuang; URL segar mendukung range, jadi
+            // resume dari posisi terakhir, bukan mengulang dari 0.
+            retryAtSavedPosition(mediaId, savedIndex, savedPositionMs)
+
+            Timber.tag(TAG).d("Retrying playback for $mediaId after 416 error (from $savedPositionMs ms)")
         }
     }
     
@@ -3150,24 +3336,25 @@ class MusicService :
         poTokenProvider.invalidatePoTokens(mediaId)
         
         incrementRetryCount(mediaId)
+        val savedIndex = player.currentMediaItemIndex
+        val savedPositionMs = player.currentPosition.coerceAtLeast(0L)
         val retryAttempt = currentMediaIdRetryCount[mediaId] ?: 1
         
         retryJob?.cancel()
         retryJob = scope.launch {
             Timber.tag(TAG).d("Handling page reload error for $mediaId")
-            
-            // Clear all caches including decryption caches
-            performAggressiveCacheClear(mediaId)
+
+            // Buang URL + cache dekripsi saja; cache audio yang sudah
+            // terunduh tetap sah dan mempertahankannya mencegah rebuffer.
+            songUrlCache.remove(mediaId)
+            runCatching { YTPlayerUtils.forceRefreshForVideo(mediaId) }
             
             // Exponential backoff: 4s, 8s, 16s — page reload errors are often rate-limited
             val delayMs = RETRY_DELAY_MS * (1L shl (retryAttempt + 1))
             delay(delayMs)
             
             // Re-prepare the player
-            val currentPosition = player.currentPosition
-            val currentIndex = player.currentMediaItemIndex
-            player.seekTo(currentIndex, currentPosition)
-            player.prepare()
+            retryAtSavedPosition(mediaId, savedIndex, savedPositionMs)
             
             Timber.tag(TAG).d("Retrying playback for $mediaId after page reload error (attempt $retryAttempt, delay ${delayMs}ms)")
         }
@@ -3187,6 +3374,8 @@ class MusicService :
 
         poTokenProvider.invalidatePoTokens(mediaId)
         incrementRetryCount(mediaId)
+        val savedIndex = player.currentMediaItemIndex
+        val savedPositionMs = player.currentPosition.coerceAtLeast(0L)
         val retryAttempt = currentMediaIdRetryCount[mediaId] ?: 1
 
         songUrlCache.remove(mediaId)
@@ -3199,10 +3388,7 @@ class MusicService :
             delay(delayMs)
 
             if (!playerInitialized.value) return@launch
-            val currentPosition = player.currentPosition
-            val currentIndex = player.currentMediaItemIndex
-            player.seekTo(currentIndex, currentPosition)
-            player.prepare()
+            retryAtSavedPosition(mediaId, savedIndex, savedPositionMs)
 
             Timber.tag(TAG).d("Retrying playback for $mediaId after rate-limit backoff (attempt $retryAttempt, delay ${delayMs}ms)")
         }
@@ -3220,6 +3406,8 @@ class MusicService :
         poTokenProvider.invalidatePoTokens(mediaId)
         
         incrementRetryCount(mediaId)
+        val savedIndex = player.currentMediaItemIndex
+        val savedPositionMs = player.currentPosition.coerceAtLeast(0L)
         val retryAttempt = currentMediaIdRetryCount[mediaId] ?: 1
         
         // Clear the cached URL
@@ -3241,10 +3429,7 @@ class MusicService :
             delay(delayMs)
             
             // Seek to current position to force URL re-resolution
-            val currentPosition = player.currentPosition
-            val currentIndex = player.currentMediaItemIndex
-            player.seekTo(currentIndex, currentPosition)
-            player.prepare()
+            retryAtSavedPosition(mediaId, savedIndex, savedPositionMs)
             
             Timber.tag(TAG).d("Retrying playback for $mediaId after 403 error (attempt $retryAttempt, delay ${delayMs}ms)")
         }
@@ -3264,6 +3449,8 @@ class MusicService :
         poTokenProvider.invalidatePoTokens(mediaId)
         
         incrementRetryCount(mediaId)
+        val savedIndex = player.currentMediaItemIndex
+        val savedPositionMs = player.currentPosition.coerceAtLeast(0L)
         val retryAttempt = currentMediaIdRetryCount[mediaId] ?: 1
         
         // Exponential backoff: 2s, 4s, 8s — YouTube rate-limit windows are 2-5s
@@ -3271,13 +3458,11 @@ class MusicService :
         
         retryJob?.cancel()
         retryJob = scope.launch {
-            performAggressiveCacheClear(mediaId)
+            // IO generik: URL/token basi dibuang, cache audio dipertahankan.
+            songUrlCache.remove(mediaId)
             delay(delayMs)
 
-            val currentPosition = player.currentPosition
-            val currentIndex = player.currentMediaItemIndex
-            player.seekTo(currentIndex, currentPosition)
-            player.prepare()
+            retryAtSavedPosition(mediaId, savedIndex, savedPositionMs)
             
             Timber.tag(TAG).d("Retrying playback for $mediaId after generic IO error (attempt $retryAttempt, delay ${delayMs}ms)")
         }
@@ -3650,7 +3835,7 @@ class MusicService :
             database.query {
                 incrementTotalPlayTime(mediaItem.mediaId, playbackStats.totalPlayTimeMs)
                 try {
-                    insert(
+                    if (!suppressHistoryAndQueueSaveAfterTaskRemoved) insert(
                         Event(
                             songId = mediaItem.mediaId,
                             timestamp = LocalDateTime.now(),
@@ -3678,6 +3863,7 @@ class MusicService :
     }
 
     private fun saveQueueToDisk() {
+        if (suppressHistoryAndQueueSaveAfterTaskRemoved) return
         if (player.mediaItemCount == 0) {
             Timber.tag(TAG).d("Skipping queue save - no media items")
             return
@@ -3763,7 +3949,9 @@ class MusicService :
         dynamicIslandSystemOverlayManager?.release()
         dynamicIslandSystemOverlayManager = null
         castConnectionHandler?.release()
-        if (dataStore.get(PersistentQueueKey, true)) {
+        if (suppressHistoryAndQueueSaveAfterTaskRemoved) {
+            clearPersistedQueueFiles()
+        } else if (dataStore.get(PersistentQueueKey, true)) {
             saveQueueToDisk()
         }
         if (DiscordRpcManager.isReady()) {
@@ -3796,10 +3984,27 @@ class MusicService :
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?) = super.onBind(intent) ?: binder
+    override fun onBind(intent: Intent?): android.os.IBinder? {
+        // UI membuka aplikasi lagi: pencatatan riwayat & simpan antrean
+        // kembali normal.
+        suppressHistoryAndQueueSaveAfterTaskRemoved = false
+        return super.onBind(intent) ?: binder
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         com.antidop.music.ui.component.DynamicIslandOverlayState.resetOnAppExit(this)
+        if (dataStore.get(ClearHistoryOnCloseKey, false)) {
+            suppressHistoryAndQueueSaveAfterTaskRemoved = true
+            // Flag sinkron (commit) dulu: kalau proses langsung dimatikan
+            // sistem, bersih-bersih diselesaikan di onCreate berikutnya.
+            exitCleanupPrefs().edit().putBoolean(PENDING_HISTORY_CLEAR, true).commit()
+            clearPersistedQueueFiles()
+            scope.launch(Dispatchers.IO) {
+                if (clearSongHistoryTable()) {
+                    exitCleanupPrefs().edit().remove(PENDING_HISTORY_CLEAR).commit()
+                }
+            }
+        }
         if (!player.playWhenReady || !player.isPlaying) {
             player.pause()
             if (isVideoMode) {
@@ -4717,7 +4922,7 @@ class MusicService :
             database.query {
                 incrementTotalPlayTime(mediaItem.mediaId, playTimeMs)
                 try {
-                    insert(
+                    if (!suppressHistoryAndQueueSaveAfterTaskRemoved) insert(
                         Event(
                             songId = mediaItem.mediaId,
                             timestamp = LocalDateTime.now(),
@@ -5036,6 +5241,8 @@ class MusicService :
         const val NOTIFICATION_ID = 888
         const val ERROR_CODE_NO_STREAM = 1000001
         const val CHUNK_LENGTH = 512 * 1024L
+        private const val EXIT_CLEANUP_PREFS = "antidop_exit_cleanup"
+        private const val PENDING_HISTORY_CLEAR = "pending_history_clear"
         const val PERSISTENT_QUEUE_FILE = "persistent_queue.data"
         const val PERSISTENT_AUTOMIX_FILE = "persistent_automix.data"
         const val PERSISTENT_PLAYER_STATE_FILE = "persistent_player_state.data"

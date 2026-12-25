@@ -1095,72 +1095,321 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             .padding(top = 46.dp, bottom = 62.dp, end = 2.dp),
                     )
                 } else {
-                    val listState = rememberLazyListState()
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.weight(if (glassy) 1.08f else 1.25f)
+                    // ── Berikutnya: baris kompak, bukan kartu raksasa ──
+                    // Akar tampilan lama (screenshot vonis): thumbnail
+                    // 50dp tanpa placeholder — artworkUri antrean
+                    // sering kosong, jadi teks menjorok ~70dp di dalam
+                    // kartu putih translusen selebar kolom di atas foto
+                    // terang (putih di atas putih, susah dibaca); tier
+                    // dihitung dari indeks antrean, bukan posisi
+                    // scroll, jadi baris ke-5 dst permanen alpha 0,2 +
+                    // rotationX -28 derajat walau sudah di-scroll ke
+                    // atas, dan transformOrigin kiri membuat kartu
+                    // terlihat miring menyempit ke kanan.
+                    // Sekarang: baris tetap 54dp (nomor urut kecil +
+                    // thumbnail 40dp ber-placeholder + judul tebal /
+                    // artis redup, masing-masing 1 baris ellipsis),
+                    // latar kaca GELAP tipis + shadow teks + bayangan
+                    // lembut supaya terbaca di foto apa pun, lebar
+                    // kolom dibatasi (maks 352dp, padding kiri 12dp)
+                    // supaya tidak menimpa cover/subjek tengah. Tier
+                    // perspektif mengikuti posisi scroll seperti
+                    // lirik: baris teratas yang terlihat paling besar
+                    // dan jelas, makin ke bawah mengecil + meredup +
+                    // rotationX ringan, dengan lantai alpha 0,56
+                    // (Kaca) / 0,72 (Klasik) supaya tetap terbaca.
+                    // Fokus scroll dari derivedState LazyListState
+                    // dibaca HANYA di fase graphicsLayer, jadi scroll
+                    // tidak recompose baris; ukuran font/thumbnail
+                    // tetap, tidak ada rewrap atau lompat layout saat
+                    // tier berubah. Lagu yang sedang jalan tampil di
+                    // baris pertama bertanda ikon putar/jeda + chip
+                    // "Diputar"; ketuk baris lain langsung memutarnya
+                    // (seekToDefaultPosition yang sama seperti lama).
+                    val currentWindow = queue.getOrNull(currentIndex)
+                    val upcoming = queue.drop(currentIndex + 1)
+                    val displayQueue = if (currentWindow != null) {
+                        listOf(currentWindow) + upcoming
+                    } else {
+                        upcoming
+                    }
+                    Box(
+                        Modifier.weight(if (glassy) 1.08f else 1.25f)
                             .fillMaxHeight()
-                            .padding(top = 46.dp, bottom = 62.dp, end = 2.dp),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
+                            .padding(
+                                top = 46.dp, bottom = 62.dp,
+                                start = 12.dp, end = 4.dp,
+                            ),
+                        contentAlignment = Alignment.TopEnd,
                     ) {
-                        itemsIndexed(queue.drop(currentIndex + 1)) { qi, window ->
-                            val item = window.mediaItem.mediaMetadata
-                            // Lagu berikutnya terdepan paling besar/terang,
-                            // sesudahnya mengecil+meredup menjauh seperti
-                            // tumpukan lirik. Ketuk = langsung putar.
-                            val tier = qi.coerceAtMost(4)
-                            val rowAlpha = if (glassy) 1f - tier * 0.20f
-                                else 1f - tier * 0.16f
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                                    .graphicsLayer {
-                                        tiltTick.longValue
-                                        if (glassy) {
-                                            cameraDistance = 14f * density
-                                            val rowScale = 1f - tier * 0.055f
-                                            scaleX = rowScale
-                                            scaleY = rowScale * (1f - tier * 0.02f)
-                                            transformOrigin = TransformOrigin(0f, 0.5f)
-                                            rotationX = tier * -7f
-                                            translationX = tilt.curX *
-                                                (7f - tier * 1.2f).dp.toPx()
+                        if (displayQueue.isEmpty()) {
+                            Text(
+                                "Antrean kosong",
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.widthIn(max = 352.dp)
+                                    .fillMaxWidth()
+                                    .padding(start = 8.dp, top = 10.dp),
+                            )
+                        } else {
+                            val listState = rememberLazyListState()
+                            // Pitch baris tetap: 54dp tinggi + 6dp jarak.
+                            val rowPitchPx = with(LocalDensity.current) {
+                                60.dp.toPx()
+                            }
+                            val queueFocus = remember(listState, rowPitchPx) {
+                                derivedStateOf {
+                                    listState.firstVisibleItemIndex +
+                                        listState.firstVisibleItemScrollOffset /
+                                        rowPitchPx.coerceAtLeast(1f)
+                                }
+                            }
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.widthIn(max = 352.dp)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(),
+                                contentPadding = PaddingValues(
+                                    start = 6.dp, end = 6.dp,
+                                    top = 6.dp, bottom = 18.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                itemsIndexed(
+                                    displayQueue,
+                                    key = { _, window -> window.firstPeriodIndex },
+                                ) { qi, window ->
+                                    val item = window.mediaItem.mediaMetadata
+                                    val isCurrent =
+                                        currentWindow != null && qi == 0
+                                    val queueNumber =
+                                        if (currentWindow != null) qi else qi + 1
+                                    val rowShape = RoundedCornerShape(14.dp)
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .height(54.dp)
+                                            .graphicsLayer {
+                                                tiltTick.longValue
+                                                // Jarak fraksional dari
+                                                // baris teratas yang
+                                                // terlihat saat ini.
+                                                val d = qi - queueFocus.value
+                                                val ad = abs(d).coerceAtMost(4f)
+                                                cameraDistance = 14f * density
+                                                val rowScale = 1f - ad *
+                                                    (if (glassy) 0.022f else 0.012f)
+                                                scaleX = rowScale
+                                                scaleY = rowScale *
+                                                    (1f - ad * 0.008f)
+                                                alpha = (1f - ad *
+                                                    (if (glassy) 0.11f else 0.07f))
+                                                    .coerceAtLeast(
+                                                        if (glassy) 0.56f else 0.72f
+                                                    )
+                                                transformOrigin =
+                                                    TransformOrigin(0.5f, 0.5f)
+                                                rotationX =
+                                                    -d.coerceIn(-1f, 4f) *
+                                                        (if (glassy) 3.2f else 1.6f)
+                                                translationX = tilt.curX *
+                                                    (6f - ad * 1.1f)
+                                                        .coerceAtLeast(1.5f)
+                                                        .dp.toPx() *
+                                                    (if (glassy) 0.6f else depthFactor)
+                                            }
+                                            .shadow(
+                                                8.dp, rowShape, clip = false,
+                                                ambientColor = Color.Black
+                                                    .copy(alpha = 0.35f),
+                                                spotColor = Color.Black
+                                                    .copy(alpha = 0.35f),
+                                            )
+                                            .clip(rowShape)
+                                            .background(
+                                                if (isCurrent) {
+                                                    Color(0xFF141B26)
+                                                        .copy(alpha = 0.62f)
+                                                } else {
+                                                    Color(0xFF10151F).copy(
+                                                        alpha = if (glassy) {
+                                                            0.44f
+                                                        } else {
+                                                            0.40f
+                                                        }
+                                                    )
+                                                }
+                                            )
+                                            .border(
+                                                1.dp,
+                                                Color.White.copy(
+                                                    alpha = if (isCurrent) {
+                                                        0.65f
+                                                    } else {
+                                                        0.20f
+                                                    }
+                                                ),
+                                                rowShape,
+                                            )
+                                            .then(
+                                                if (isCurrent) {
+                                                    Modifier
+                                                } else {
+                                                    Modifier.clickable {
+                                                        connection.player
+                                                            .seekToDefaultPosition(
+                                                                window.firstPeriodIndex
+                                                            )
+                                                    }
+                                                }
+                                            )
+                                            .padding(
+                                                horizontal = 8.dp,
+                                                vertical = 7.dp,
+                                            ),
+                                        verticalAlignment =
+                                            Alignment.CenterVertically,
+                                    ) {
+                                        // Nomor urut kecil; lagu yang
+                                        // sedang jalan diganti ikon
+                                        // putar/jeda.
+                                        Box(
+                                            Modifier.width(20.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (isCurrent) {
+                                                Icon(
+                                                    if (playing) {
+                                                        Icons.Rounded.Pause
+                                                    } else {
+                                                        Icons.Rounded.PlayArrow
+                                                    },
+                                                    contentDescription =
+                                                        "Sedang diputar",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            } else {
+                                                Text(
+                                                    queueNumber.toString(),
+                                                    color = Color.White
+                                                        .copy(alpha = 0.55f),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        // Thumbnail kecil membulat;
+                                        // placeholder terlihat bila
+                                        // artwork kosong, tidak ada
+                                        // lubang kosong yang membuat
+                                        // teks menjorok. Baris lagu
+                                        // berjalan memakai sampul
+                                        // lagu aktif sebagai cadangan.
+                                        Box(
+                                            Modifier.size(40.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    Color.White.copy(alpha = 0.12f)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    Color.White.copy(alpha = 0.16f),
+                                                    RoundedCornerShape(10.dp),
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            val artwork = item.artworkUri
+                                                ?: if (isCurrent) {
+                                                    meta?.thumbnailUrl
+                                                } else {
+                                                    null
+                                                }
+                                            if (artwork != null) {
+                                                AsyncImage(
+                                                    model = artwork,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.Lyrics,
+                                                    contentDescription = null,
+                                                    tint = Color.White
+                                                        .copy(alpha = 0.60f),
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(9.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                item.title?.toString()
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?: "Tanpa judul",
+                                                color = Color.White,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = TextStyle(
+                                                    shadow = Shadow(
+                                                        Color.Black
+                                                            .copy(alpha = 0.45f),
+                                                        Offset(0f, 1f), 6f,
+                                                    )
+                                                ),
+                                            )
+                                            Text(
+                                                item.artist?.toString().orEmpty(),
+                                                color = Color.White
+                                                    .copy(alpha = 0.72f),
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = TextStyle(
+                                                    shadow = Shadow(
+                                                        Color.Black
+                                                            .copy(alpha = 0.45f),
+                                                        Offset(0f, 1f), 6f,
+                                                    )
+                                                ),
+                                            )
+                                        }
+                                        if (isCurrent) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                "Diputar",
+                                                color = Color(0xFF14161A),
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(Color.White)
+                                                    .padding(
+                                                        horizontal = 8.dp,
+                                                        vertical = 3.dp,
+                                                    ),
+                                            )
                                         }
                                     }
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.White.copy(alpha = if (glassy) (0.22f - tier * 0.045f).coerceAtLeast(0.04f) else (0.20f - tier * 0.03f).coerceAtLeast(0.06f)))
-                                    .border(1.dp, Color.White.copy(alpha = if (glassy) (0.34f - tier * 0.07f).coerceAtLeast(0.06f) else (0.32f - tier * 0.05f).coerceAtLeast(0.10f)), RoundedCornerShape(16.dp))
-                                    .clickable { connection.player.seekToDefaultPosition(window.firstPeriodIndex) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AsyncImage(
-                                    model = item.artworkUri, contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(
-                                        if (glassy) when (tier) {
-                                            0 -> 50.dp; 1 -> 44.dp; 2 -> 40.dp
-                                            3 -> 37.dp; else -> 34.dp
-                                        } else if (qi == 0) 48.dp else 42.dp
-                                    )
-                                        .clip(RoundedCornerShape(9.dp)),
-                                )
-                                Column(Modifier.padding(start = 11.dp)) {
-                                    Text(
-                                        item.title?.toString().orEmpty(),
-                                        color = Color.White.copy(alpha = rowAlpha),
-                                        fontSize = if (glassy) when (tier) {
-                                            0 -> 16.sp; 1 -> 15.sp; 2 -> 14.sp
-                                            3 -> 13.5.sp; else -> 13.sp
-                                        } else if (qi == 0) 15.5.sp else 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        item.artist?.toString().orEmpty(),
-                                        color = Color.White.copy(alpha = rowAlpha * 0.68f),
-                                        fontSize = 12.sp,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    )
+                                }
+                                if (upcoming.isEmpty()) {
+                                    item {
+                                        Text(
+                                            "Tidak ada lagu berikutnya",
+                                            color = Color.White.copy(alpha = 0.50f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(
+                                                start = 8.dp, top = 4.dp,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
