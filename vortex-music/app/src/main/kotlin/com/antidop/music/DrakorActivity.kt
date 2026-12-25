@@ -2898,9 +2898,9 @@ private fun DkPlayerScreen(request: DkPlayRequest, onClose: () -> Unit) {
                         .statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DkCircleButton(Icons.Rounded.ArrowBack, "Kembali") {
+                    DkCircleButton(Icons.Rounded.ArrowBack, "Kembali", onClick = {
                         if (fullscreen) setFullscreen(false) else onClose()
-                    }
+                    })
                     Spacer(Modifier.width(12.dp))
                     Text(
                         titleLine,
@@ -2911,9 +2911,9 @@ private fun DkPlayerScreen(request: DkPlayRequest, onClose: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    DkCircleButton(Icons.Rounded.Tune, "Kualitas") {
+                    DkCircleButton(Icons.Rounded.Tune, "Kualitas", onClick = {
                         showQualityMenu = true
-                    }
+                    })
                 }
                 Row(
                     modifier = Modifier.align(Alignment.Center),
