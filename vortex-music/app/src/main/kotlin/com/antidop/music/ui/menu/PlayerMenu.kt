@@ -815,7 +815,7 @@ fun PlayerMenu(
                                     }
                                 }
                             },
-                            onClick = { showListenTogetherDialog = true }
+                            onClick = { onDismiss(); navController.navigate("listen_together") }
                         )
                     )
                     if (isListenTogetherGuest) {

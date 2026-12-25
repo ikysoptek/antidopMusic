@@ -459,6 +459,7 @@ dependencies {
 
     implementation(libs.work.runtime.ktx)
     implementation(libs.okhttp)
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

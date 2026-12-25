@@ -55,7 +55,7 @@ import com.antidop.music.ui.screens.settings.AiSettings
 import com.antidop.music.ui.screens.settings.integrations.DiscordSettings
 import com.antidop.music.ui.screens.settings.integrations.IntegrationScreen
 import com.antidop.music.ui.screens.settings.integrations.LastFMSettings
-import com.antidop.music.ui.screens.settings.integrations.ListenTogetherSettings
+import com.antidop.music.dengarbersama.DengarBersamaScreen
 import com.antidop.music.ui.screens.recognition.RecognitionScreen
 import com.antidop.music.ui.screens.recognition.RecognitionHistoryScreen
 import com.antidop.music.ui.screens.story.StoryDetailScreen
@@ -109,7 +109,7 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable("listen_together") {
-        ListenTogetherScreen(navController)
+        DengarBersamaScreen(navController)
     }
 
     composable("history") {
@@ -454,7 +454,7 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(route = "settings/integrations/listen_together") {
-        ListenTogetherSettings(navController, scrollBehavior)
+        DengarBersamaScreen(navController)
     }
 
 

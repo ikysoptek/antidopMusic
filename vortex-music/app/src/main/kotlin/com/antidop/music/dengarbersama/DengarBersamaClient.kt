@@ -1,0 +1,847 @@
+/**
+ * Antidop Musik Project (C) 2026
+ *
+ * Dengar Bersama + Chat Global online lewat Supabase (REST PostgREST +
+ * Realtime WebSocket protokol Phoenix). Memakai URL + anon key publik yang
+ * sudah ada di aplikasi; tidak ada secret baru.
+ */
+
+package com.antidop.music.dengarbersama
+
+import android.content.Context
+import com.antidop.music.constants.AntidopAccountIdKey
+import com.antidop.music.constants.AntidopAccountNameKey
+import com.antidop.music.constants.ProfileLocalAvatarUriV2Key
+import com.antidop.music.constants.ProfileLocalBioV2Key
+import com.antidop.music.constants.ProfileLocalHandleV2Key
+import com.antidop.music.constants.ProfileLocalNameV2Key
+import com.antidop.music.db.MusicDatabase
+import com.antidop.music.streak.DeveloperRealtimeManager
+import com.antidop.music.streak.MusicJourneyManager
+import com.antidop.music.streak.StreakManager
+import com.antidop.music.ui.component.ProfileBorderStore
+import com.antidop.music.utils.dataStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+// ---------------------------------------------------------------------------
+// Model
+// ---------------------------------------------------------------------------
+
+data class DbIdentity(
+    val userId: String,
+    val username: String,
+    val displayName: String,
+    val avatarUrl: String,
+    val bio: String,
+    val borderId: String,
+)
+
+data class DbSong(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String,
+    val durationSec: Int,
+    val requestedByName: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("title", title)
+        .put("artist", artist)
+        .put("thumbnail", thumbnailUrl)
+        .put("duration", durationSec)
+        .put("requested_by_name", requestedByName)
+
+    companion object {
+        fun fromJson(obj: JSONObject?): DbSong? {
+            if (obj == null) return null
+            val id = obj.optString("id")
+            if (id.isBlank()) return null
+            return DbSong(
+                id = id,
+                title = obj.optString("title"),
+                artist = obj.optString("artist"),
+                thumbnailUrl = obj.optString("thumbnail"),
+                durationSec = obj.optInt("duration", 0),
+                requestedByName = obj.optString("requested_by_name"),
+            )
+        }
+    }
+}
+
+data class DbMessage(
+    val id: String,
+    val userId: String,
+    val username: String,
+    val avatarUrl: String,
+    val body: String,
+    val replyTo: String?,
+    val replyUsername: String,
+    val replyBody: String,
+    val roomId: String?,
+    val roomTitle: String,
+    val roomSong: String,
+    val roomHost: String,
+    val createdAt: String,
+)
+
+data class DbRoom(
+    val id: String,
+    val code: String,
+    val title: String,
+    val hostId: String,
+    val hostName: String,
+    val hostAvatar: String,
+    val currentSong: DbSong?,
+    val positionMs: Long,
+    val startedAtMs: Long,
+    val isPlaying: Boolean,
+    val pinnedMessage: String,
+    val pinnedBy: String,
+    val listenerCount: Int,
+    val updatedAtMs: Long,
+)
+
+data class DbMember(
+    val userId: String,
+    val username: String,
+    val avatarUrl: String,
+)
+
+data class DbQueueItem(
+    val id: String,
+    val song: DbSong,
+    val requestedBy: String,
+    val username: String,
+    val position: Int,
+)
+
+data class DbTopSong(
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String,
+    val plays: Int,
+)
+
+data class DbProfile(
+    val userId: String,
+    val username: String,
+    val displayName: String,
+    val bio: String,
+    val avatarUrl: String,
+    val borderId: String,
+    val streak: Int,
+    val minutes30d: Int,
+    val playsTotal: Int,
+    val topSongs: List<DbTopSong>,
+    val joinedAt: String,
+)
+
+class DbException(message: String) : Exception(message)
+
+// ---------------------------------------------------------------------------
+// Klien
+// ---------------------------------------------------------------------------
+
+object DengarBersamaClient {
+
+    private val restUrl: String get() = DeveloperRealtimeManager.SUPABASE_REST_URL
+    private val anonKey: String get() = DeveloperRealtimeManager.SUPABASE_ANON_KEY
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
+
+    private const val PREFS = "antidop_dengar_bersama"
+    private const val KEY_USER_ID = "user_id"
+
+    // -- util ---------------------------------------------------------------
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    private fun isoNow(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        return fmt.format(Date())
+    }
+
+    fun parseIsoMs(value: String?): Long {
+        if (value.isNullOrBlank()) return 0L
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        )
+        // PostgREST mengembalikan offset +00:00; normalisasi fraksi detik >3 digit.
+        var text = value.trim()
+        val frac = Regex("""\.(\d+)""").find(text)
+        if (frac != null && frac.groupValues[1].length > 3) {
+            text = text.replaceRange(frac.range, "." + frac.groupValues[1].take(3))
+        }
+        for (pattern in patterns) {
+            try {
+                val fmt = SimpleDateFormat(pattern, Locale.US)
+                if (pattern.endsWith("'Z'")) fmt.timeZone = TimeZone.getTimeZone("UTC")
+                return fmt.parse(text)?.time ?: 0L
+            } catch (_: Exception) {
+            }
+        }
+        return 0L
+    }
+
+    private fun friendlyError(code: Int, body: String): String {
+        val lower = body.lowercase()
+        return when {
+            code == 404 || "does not exist" in lower || "could not find the table" in lower ->
+                "Tabel Dengar Bersama belum dibuat di Supabase. Jalankan script SQL-nya dulu di SQL Editor."
+            code == 401 || code == 403 ->
+                "Akses ditolak server. Periksa policy RLS tabel Dengar Bersama di Supabase."
+            code == 429 -> "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi."
+            code >= 500 -> "Server lagi bermasalah. Coba lagi sebentar lagi."
+            else -> "Permintaan gagal (kode $code). Coba lagi."
+        }
+    }
+
+    private suspend fun request(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        prefer: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val builder = Request.Builder()
+            .url("$restUrl/$path")
+            .addHeader("apikey", anonKey)
+            .addHeader("Authorization", "Bearer $anonKey")
+            .addHeader("Accept", "application/json")
+        if (prefer != null) builder.addHeader("Prefer", prefer)
+        val requestBody = body?.toString()?.toRequestBody("application/json".toMediaType())
+        when (method) {
+            "GET" -> builder.get()
+            "POST" -> builder.post(requestBody ?: "{}".toRequestBody("application/json".toMediaType()))
+            "PATCH" -> builder.patch(requestBody ?: "{}".toRequestBody("application/json".toMediaType()))
+            "DELETE" -> builder.delete()
+            else -> builder.method(method, requestBody)
+        }
+        try {
+            http.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw DbException(friendlyError(resp.code, text))
+                text
+            }
+        } catch (e: DbException) {
+            throw e
+        } catch (e: Exception) {
+            throw DbException("Tidak bisa terhubung ke server. Periksa koneksi internetmu.")
+        }
+    }
+
+    private suspend fun getArray(path: String): JSONArray {
+        val text = request("GET", path)
+        return if (text.isBlank()) JSONArray() else JSONArray(text)
+    }
+
+    // -- identitas & profil ---------------------------------------------------
+
+    suspend fun loadIdentity(context: Context): DbIdentity {
+        val app = context.applicationContext
+        val prefs = app.dataStore.data.first()
+        val accountId = prefs[AntidopAccountIdKey]?.trim().orEmpty()
+        val storedId = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_USER_ID, null)
+        val userId = when {
+            accountId.isNotBlank() -> "acct:" + accountId.lowercase()
+            !storedId.isNullOrBlank() -> storedId
+            else -> {
+                val fresh = "dev:" + UUID.randomUUID().toString()
+                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_USER_ID, fresh).apply()
+                fresh
+            }
+        }
+        val displayName = prefs[ProfileLocalNameV2Key]?.trim()?.takeIf { it.isNotBlank() }
+            ?: prefs[AntidopAccountNameKey]?.trim()?.takeIf { it.isNotBlank() }
+            ?: "Pendengar"
+        val handleRaw = prefs[ProfileLocalHandleV2Key]?.trim().orEmpty().removePrefix("@")
+        val username = handleRaw.ifBlank {
+            displayName.lowercase(Locale.US).replace(Regex("[^a-z0-9_]+"), "_")
+                .trim('_').ifBlank { "pendengar" }
+        }
+        val avatarRaw = prefs[ProfileLocalAvatarUriV2Key]?.trim().orEmpty()
+        val avatarUrl = if (avatarRaw.startsWith("http://") || avatarRaw.startsWith("https://")) {
+            avatarRaw
+        } else {
+            ""
+        }
+        return DbIdentity(
+            userId = userId,
+            username = username,
+            displayName = displayName,
+            avatarUrl = avatarUrl,
+            bio = prefs[ProfileLocalBioV2Key]?.trim().orEmpty(),
+            borderId = ProfileBorderStore.get(app).orEmpty(),
+        )
+    }
+
+    /** Publish profil publik + statistik asli. Gagal diam-diam (fitur tetap jalan). */
+    suspend fun publishProfile(context: Context, database: MusicDatabase, identity: DbIdentity) {
+        runCatching {
+            StreakManager.ensureInitialized(context.applicationContext)
+            MusicJourneyManager.ensureInitialized(context.applicationContext)
+            val now = System.currentTimeMillis()
+            val from30 = now - 30L * 24 * 60 * 60 * 1000
+            val minutes30 = withTimeoutOrNull(4000) {
+                database.getTotalPlayTimeInRange(from30, now).first()
+            }?.let { (it / 60_000L).toInt() } ?: 0
+            val top = withTimeoutOrNull(4000) {
+                database.mostPlayedSongsStats(from30, 5, 0, now).first()
+            }.orEmpty()
+            val journey = MusicJourneyManager.state.value
+            val topJson = JSONArray()
+            top.forEach { s ->
+                topJson.put(
+                    JSONObject()
+                        .put("title", s.title)
+                        .put("artist", s.artistName.orEmpty())
+                        .put("thumbnail", s.thumbnailUrl)
+                        .put("plays", s.songCountListened),
+                )
+            }
+            val body = JSONObject()
+                .put("user_id", identity.userId)
+                .put("username", identity.username)
+                .put("display_name", identity.displayName)
+                .put("bio", identity.bio)
+                .put("avatar_url", identity.avatarUrl)
+                .put("border_id", identity.borderId)
+                .put("streak", StreakManager.state.value.currentStreak)
+                .put("minutes_30d", minutes30)
+                .put("plays_total", journey.totalSongsPlayed)
+                .put("top_songs", topJson)
+                .put("updated_at", isoNow())
+            request(
+                "POST",
+                "profiles_public?on_conflict=user_id",
+                body,
+                prefer = "resolution=merge-duplicates,return=minimal",
+            )
+        }
+    }
+
+    suspend fun fetchProfile(userId: String): DbProfile? {
+        val arr = getArray("profiles_public?user_id=eq.${enc(userId)}&select=*&limit=1")
+        if (arr.length() == 0) return null
+        return parseProfile(arr.getJSONObject(0))
+    }
+
+    private fun parseProfile(obj: JSONObject): DbProfile {
+        val topArr = obj.optJSONArray("top_songs") ?: JSONArray()
+        val top = buildList {
+            for (i in 0 until topArr.length()) {
+                val t = topArr.optJSONObject(i) ?: continue
+                add(
+                    DbTopSong(
+                        title = t.optString("title"),
+                        artist = t.optString("artist"),
+                        thumbnailUrl = t.optString("thumbnail"),
+                        plays = t.optInt("plays", 0),
+                    ),
+                )
+            }
+        }
+        return DbProfile(
+            userId = obj.optString("user_id"),
+            username = obj.optString("username"),
+            displayName = obj.optString("display_name"),
+            bio = obj.optString("bio"),
+            avatarUrl = obj.optString("avatar_url"),
+            borderId = obj.optString("border_id"),
+            streak = obj.optInt("streak", 0),
+            minutes30d = obj.optInt("minutes_30d", 0),
+            playsTotal = obj.optInt("plays_total", 0),
+            topSongs = top,
+            joinedAt = obj.optString("joined_at"),
+        )
+    }
+
+    // -- pesan ----------------------------------------------------------------
+
+    private fun parseMessage(obj: JSONObject): DbMessage = DbMessage(
+        id = obj.optString("id"),
+        userId = obj.optString("user_id"),
+        username = obj.optString("username"),
+        avatarUrl = obj.optString("avatar_url"),
+        body = obj.optString("body"),
+        replyTo = obj.optString("reply_to").takeIf { it.isNotBlank() && it != "null" },
+        replyUsername = obj.optString("reply_username"),
+        replyBody = obj.optString("reply_body"),
+        roomId = obj.optString("room_id").takeIf { it.isNotBlank() && it != "null" },
+        roomTitle = obj.optString("room_title"),
+        roomSong = obj.optString("room_song"),
+        roomHost = obj.optString("room_host"),
+        createdAt = obj.optString("created_at"),
+    )
+
+    suspend fun fetchGlobalMessages(limit: Int = 100): List<DbMessage> {
+        val arr = getArray("global_messages?select=*&order=created_at.desc&limit=$limit")
+        return buildList {
+            for (i in arr.length() - 1 downTo 0) add(parseMessage(arr.getJSONObject(i)))
+        }
+    }
+
+    suspend fun sendGlobalMessage(
+        identity: DbIdentity,
+        body: String,
+        replyTo: DbMessage? = null,
+        roomCard: DbRoom? = null,
+    ) {
+        val payload = JSONObject()
+            .put("user_id", identity.userId)
+            .put("username", identity.displayName)
+            .put("avatar_url", identity.avatarUrl)
+            .put("body", body.take(500))
+        if (replyTo != null) {
+            payload.put("reply_to", replyTo.id)
+            payload.put("reply_username", replyTo.username)
+            payload.put("reply_body", replyTo.body.ifBlank { replyTo.roomTitle }.take(160))
+        }
+        if (roomCard != null) {
+            payload.put("room_id", roomCard.id)
+            payload.put("room_title", roomCard.title)
+            payload.put(
+                "room_song",
+                roomCard.currentSong?.let { "${it.title} · ${it.artist}" }.orEmpty(),
+            )
+            payload.put("room_host", roomCard.hostName)
+        }
+        request("POST", "global_messages", payload, prefer = "return=minimal")
+    }
+
+    suspend fun deleteGlobalMessage(id: String) {
+        request("DELETE", "global_messages?id=eq.${enc(id)}", prefer = "return=minimal")
+    }
+
+    suspend fun fetchRoomMessages(roomId: String, limit: Int = 100): List<DbMessage> {
+        val arr = getArray(
+            "room_messages?room_id=eq.${enc(roomId)}&select=*&order=created_at.desc&limit=$limit",
+        )
+        return buildList {
+            for (i in arr.length() - 1 downTo 0) add(parseMessage(arr.getJSONObject(i)))
+        }
+    }
+
+    suspend fun sendRoomMessage(identity: DbIdentity, roomId: String, body: String, replyTo: DbMessage?) {
+        val payload = JSONObject()
+            .put("room_id", roomId)
+            .put("user_id", identity.userId)
+            .put("username", identity.displayName)
+            .put("avatar_url", identity.avatarUrl)
+            .put("body", body.take(500))
+        if (replyTo != null) {
+            payload.put("reply_to", replyTo.id)
+            payload.put("reply_username", replyTo.username)
+            payload.put("reply_body", replyTo.body.take(160))
+        }
+        request("POST", "room_messages", payload, prefer = "return=minimal")
+    }
+
+    suspend fun deleteRoomMessage(id: String) {
+        request("DELETE", "room_messages?id=eq.${enc(id)}", prefer = "return=minimal")
+    }
+
+    // -- ruang ------------------------------------------------------------------
+
+    private fun parseRoom(obj: JSONObject): DbRoom = DbRoom(
+        id = obj.optString("id"),
+        code = obj.optString("code"),
+        title = obj.optString("title"),
+        hostId = obj.optString("host_id"),
+        hostName = obj.optString("host_name"),
+        hostAvatar = obj.optString("host_avatar"),
+        currentSong = DbSong.fromJson(obj.optJSONObject("current_song")),
+        positionMs = obj.optLong("position_ms", 0L),
+        startedAtMs = parseIsoMs(obj.optString("started_at")),
+        isPlaying = obj.optBoolean("is_playing", false),
+        pinnedMessage = obj.optString("pinned_message"),
+        pinnedBy = obj.optString("pinned_by"),
+        listenerCount = obj.optInt("listener_count", 1),
+        updatedAtMs = parseIsoMs(obj.optString("updated_at")),
+    )
+
+    suspend fun fetchActiveRooms(limit: Int = 50): List<DbRoom> {
+        val arr = getArray("rooms?select=*&order=updated_at.desc&limit=$limit")
+        val cutoff = System.currentTimeMillis() - 2L * 60 * 60 * 1000
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val room = parseRoom(arr.getJSONObject(i))
+                if (room.updatedAtMs == 0L || room.updatedAtMs >= cutoff) add(room)
+            }
+        }
+    }
+
+    suspend fun fetchRoom(roomId: String): DbRoom? {
+        val arr = getArray("rooms?id=eq.${enc(roomId)}&select=*&limit=1")
+        return if (arr.length() == 0) null else parseRoom(arr.getJSONObject(0))
+    }
+
+    suspend fun fetchRoomByCode(code: String): DbRoom? {
+        val arr = getArray("rooms?code=eq.${enc(code.trim().uppercase(Locale.US))}&select=*&limit=1")
+        return if (arr.length() == 0) null else parseRoom(arr.getJSONObject(0))
+    }
+
+    fun generateRoomCode(): String {
+        val chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+        return buildString { repeat(8) { append(chars.random()) } }
+    }
+
+    suspend fun createRoom(identity: DbIdentity, title: String, song: DbSong?, positionMs: Long, isPlaying: Boolean): DbRoom {
+        var lastError: Exception? = null
+        repeat(4) {
+            try {
+                val payload = JSONObject()
+                    .put("code", generateRoomCode())
+                    .put("title", title.ifBlank { "Ruang ${identity.displayName}" }.take(80))
+                    .put("host_id", identity.userId)
+                    .put("host_name", identity.displayName)
+                    .put("host_avatar", identity.avatarUrl)
+                    .put("position_ms", positionMs)
+                    .put("is_playing", isPlaying)
+                    .put("listener_count", 1)
+                    .put("updated_at", isoNow())
+                if (song != null) {
+                    payload.put("current_song", song.toJson())
+                    payload.put("started_at", isoNow())
+                }
+                val text = request("POST", "rooms", payload, prefer = "return=representation")
+                val arr = JSONArray(text)
+                if (arr.length() > 0) return parseRoom(arr.getJSONObject(0))
+                throw DbException("Ruang gagal dibuat. Coba lagi.")
+            } catch (e: DbException) {
+                lastError = e
+                if ("belum dibuat" in (e.message ?: "")) throw e
+            }
+        }
+        throw lastError ?: DbException("Ruang gagal dibuat. Coba lagi.")
+    }
+
+    suspend fun updateRoomPlayback(roomId: String, song: DbSong?, positionMs: Long, isPlaying: Boolean) {
+        val payload = JSONObject()
+            .put("position_ms", positionMs)
+            .put("is_playing", isPlaying)
+            .put("started_at", isoNow())
+            .put("updated_at", isoNow())
+        if (song != null) payload.put("current_song", song.toJson())
+        request("PATCH", "rooms?id=eq.${enc(roomId)}", payload, prefer = "return=minimal")
+    }
+
+    suspend fun heartbeatRoom(roomId: String, listenerCount: Int) {
+        val payload = JSONObject()
+            .put("listener_count", listenerCount.coerceAtLeast(1))
+            .put("updated_at", isoNow())
+        request("PATCH", "rooms?id=eq.${enc(roomId)}", payload, prefer = "return=minimal")
+    }
+
+    suspend fun setPinnedMessage(roomId: String, message: String, by: String) {
+        val payload = JSONObject()
+            .put("pinned_message", message.take(300))
+            .put("pinned_by", by)
+            .put("updated_at", isoNow())
+        request("PATCH", "rooms?id=eq.${enc(roomId)}", payload, prefer = "return=minimal")
+    }
+
+    suspend fun deleteRoom(roomId: String) {
+        request("DELETE", "rooms?id=eq.${enc(roomId)}", prefer = "return=minimal")
+    }
+
+    // -- member -----------------------------------------------------------------
+
+    suspend fun joinRoom(roomId: String, identity: DbIdentity) {
+        val payload = JSONObject()
+            .put("room_id", roomId)
+            .put("user_id", identity.userId)
+            .put("username", identity.displayName)
+            .put("avatar_url", identity.avatarUrl)
+        request(
+            "POST",
+            "room_members?on_conflict=room_id,user_id",
+            payload,
+            prefer = "resolution=merge-duplicates,return=minimal",
+        )
+    }
+
+    suspend fun leaveRoom(roomId: String, userId: String) {
+        request(
+            "DELETE",
+            "room_members?room_id=eq.${enc(roomId)}&user_id=eq.${enc(userId)}",
+            prefer = "return=minimal",
+        )
+    }
+
+    suspend fun fetchMembers(roomId: String): List<DbMember> {
+        val arr = getArray("room_members?room_id=eq.${enc(roomId)}&select=*&order=joined_at.asc&limit=200")
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                add(
+                    DbMember(
+                        userId = obj.optString("user_id"),
+                        username = obj.optString("username"),
+                        avatarUrl = obj.optString("avatar_url"),
+                    ),
+                )
+            }
+        }
+    }
+
+    // -- antrean ------------------------------------------------------------------
+
+    suspend fun fetchQueue(roomId: String): List<DbQueueItem> {
+        val arr = getArray(
+            "room_queue?room_id=eq.${enc(roomId)}&played=eq.false&select=*&order=position.asc,created_at.asc&limit=100",
+        )
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val song = DbSong.fromJson(obj.optJSONObject("song")) ?: continue
+                add(
+                    DbQueueItem(
+                        id = obj.optString("id"),
+                        song = song,
+                        requestedBy = obj.optString("requested_by"),
+                        username = obj.optString("username"),
+                        position = obj.optInt("position", 0),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun requestSong(roomId: String, identity: DbIdentity, song: DbSong, position: Int) {
+        val payload = JSONObject()
+            .put("room_id", roomId)
+            .put("song", song.toJson())
+            .put("requested_by", identity.userId)
+            .put("username", identity.displayName)
+            .put("position", position)
+        request("POST", "room_queue", payload, prefer = "return=minimal")
+    }
+
+    suspend fun markQueuePlayed(itemId: String) {
+        request(
+            "PATCH",
+            "room_queue?id=eq.${enc(itemId)}",
+            JSONObject().put("played", true),
+            prefer = "return=minimal",
+        )
+    }
+
+    suspend fun removeQueueItem(itemId: String) {
+        request("DELETE", "room_queue?id=eq.${enc(itemId)}", prefer = "return=minimal")
+    }
+
+    // -- moderasi -------------------------------------------------------------------
+
+    private val bannedWords = listOf(
+        "anjing", "bangsat", "kontol", "memek", "ngentot", "jancok", "asu",
+        "bajingan", "tolol", "goblok", "fuck", "shit", "bitch",
+    )
+
+    /** Ganti kata kasar dengan bintang. Sederhana dan tidak memblokir pesan. */
+    fun filterProfanity(text: String): String {
+        var result = text
+        for (word in bannedWords) {
+            val regex = Regex("(?i)\\b${Regex.escape(word)}\\b")
+            result = regex.replace(result) { "*".repeat(it.value.length) }
+        }
+        return result
+    }
+
+    // ---------------------------------------------------------------------------
+    // Realtime (Phoenix WebSocket)
+    // ---------------------------------------------------------------------------
+
+    /**
+     * Satu koneksi WebSocket untuk postgres_changes + presence.
+     * Callback dipanggil dari thread OkHttp; pemanggil wajib pindah ke Main.
+     */
+    class RealtimeSession(
+        private val identity: DbIdentity,
+        private val onTableChange: (table: String) -> Unit,
+        private val onPresenceCount: (Int) -> Unit,
+        private val onConnectionChange: (Boolean) -> Unit,
+    ) {
+        private var socket: WebSocket? = null
+        private val refCounter = AtomicLong(0)
+        @Volatile private var closed = false
+        private val joinedTopics = mutableSetOf<String>()
+        private val presenceKeys = mutableSetOf<String>()
+
+        private val _connected = MutableStateFlow(false)
+        val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+        fun connect() {
+            closed = false
+            val base = restUrl.removeSuffix("/rest/v1")
+            val wsUrl = base.replace("https://", "wss://").replace("http://", "ws://") +
+                "/realtime/v1/websocket?apikey=$anonKey&vsn=1.0.0"
+            val request = Request.Builder().url(wsUrl).build()
+            socket = http.newWebSocket(request, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    _connected.value = true
+                    onConnectionChange(true)
+                    joinChannels(webSocket)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    handleMessage(text)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    _connected.value = false
+                    onConnectionChange(false)
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    _connected.value = false
+                    onConnectionChange(false)
+                }
+            })
+        }
+
+        private fun nextRef(): String = refCounter.incrementAndGet().toString()
+
+        private fun send(topic: String, event: String, payload: JSONObject) {
+            val frame = JSONObject()
+                .put("topic", topic)
+                .put("event", event)
+                .put("payload", payload)
+                .put("ref", nextRef())
+            runCatching { socket?.send(frame.toString()) }
+        }
+
+        private fun joinChannels(webSocket: WebSocket) {
+            // Channel perubahan tabel.
+            val changes = JSONArray()
+            listOf("global_messages", "room_messages", "rooms", "room_members", "room_queue")
+                .forEach { table ->
+                    changes.put(
+                        JSONObject()
+                            .put("event", "*")
+                            .put("schema", "public")
+                            .put("table", table),
+                    )
+                }
+            val joinPayload = JSONObject()
+                .put(
+                    "config",
+                    JSONObject()
+                        .put("broadcast", JSONObject().put("self", false))
+                        .put("presence", JSONObject().put("key", identity.userId))
+                        .put("postgres_changes", changes),
+                )
+                .put("access_token", anonKey)
+            val topic = "realtime:antidop-dengar"
+            joinedTopics.add(topic)
+            val frame = JSONObject()
+                .put("topic", topic)
+                .put("event", "phx_join")
+                .put("payload", joinPayload)
+                .put("ref", nextRef())
+            runCatching { webSocket.send(frame.toString()) }
+
+            // Presence: tandai diri online di channel yang sama.
+            val presencePayload = JSONObject()
+                .put("type", "presence")
+                .put("event", "track")
+                .put(
+                    "payload",
+                    JSONObject()
+                        .put("user_id", identity.userId)
+                        .put("username", identity.displayName)
+                        .put("online_at", isoNow()),
+                )
+            send(topic, "presence", presencePayload)
+        }
+
+        fun heartbeat() {
+            if (closed || socket == null) return
+            val frame = JSONObject()
+                .put("topic", "phoenix")
+                .put("event", "heartbeat")
+                .put("payload", JSONObject())
+                .put("ref", nextRef())
+            runCatching { socket?.send(frame.toString()) }
+        }
+
+        private fun handleMessage(text: String) {
+            runCatching {
+                val frame = JSONObject(text)
+                val event = frame.optString("event")
+                val payload = frame.optJSONObject("payload") ?: return
+                when (event) {
+                    "postgres_changes" -> {
+                        val data = payload.optJSONObject("data")
+                        val table = data?.optString("table").orEmpty()
+                        if (table.isNotBlank()) onTableChange(table)
+                    }
+                    "presence_state" -> {
+                        presenceKeys.clear()
+                        val keys = payload.keys()
+                        while (keys.hasNext()) presenceKeys.add(keys.next())
+                        onPresenceCount(presenceKeys.size.coerceAtLeast(1))
+                    }
+                    "presence_diff" -> {
+                        val joins = payload.optJSONObject("joins")
+                        val leaves = payload.optJSONObject("leaves")
+                        if (joins != null) {
+                            val keys = joins.keys()
+                            while (keys.hasNext()) presenceKeys.add(keys.next())
+                        }
+                        if (leaves != null) {
+                            val keys = leaves.keys()
+                            while (keys.hasNext()) presenceKeys.remove(keys.next())
+                        }
+                        onPresenceCount(presenceKeys.size.coerceAtLeast(1))
+                    }
+                }
+            }
+        }
+
+        fun close() {
+            closed = true
+            runCatching {
+                joinedTopics.forEach { topic ->
+                    send(topic, "phx_leave", JSONObject())
+                }
+            }
+            runCatching { socket?.close(1000, "bye") }
+            socket = null
+            _connected.value = false
+        }
+    }
+}
