@@ -203,9 +203,9 @@ constructor(
                     Timber.tag(TAG).w("${provider.name} failed: $errorMsg")
                 }
             }
-            if (mismatchFallback != null) {
+            mismatchFallback?.let { fallback ->
                 Timber.tag(TAG).w("Semua kandidat mismatch durasi, pakai kandidat pertama")
-                return@withTimeoutOrNull mismatchFallback
+                return@withTimeoutOrNull fallback
             }
             Timber.tag(TAG).w("All providers failed for '${mediaMetadata.title}'")
             LyricsWithProvider(LYRICS_NOT_FOUND, PROVIDER_NONE)

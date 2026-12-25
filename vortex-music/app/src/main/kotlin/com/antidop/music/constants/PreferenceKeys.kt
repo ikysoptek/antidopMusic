@@ -370,6 +370,11 @@ val PlaylistEditLockKey = booleanPreferencesKey("playlistEditLock")
 val QuickPicksKey = stringPreferencesKey("discover")
 val PreferredLyricsProviderKey = stringPreferencesKey("lyricsProvider")
 val LyricsProviderOrderKey = stringPreferencesKey("lyricsProviderOrder")
+// Migrasi sekali: provider utama lama SimpMusic -> BetterLyrics
+// (keputusan pengguna + audit timing; pilihan manual sesudah migrasi
+// tidak pernah diubah lagi).
+val LyricsProviderBetterMainMigratedKey =
+    booleanPreferencesKey("lyricsProviderBetterMainMigratedV1")
 val QueueEditLockKey = booleanPreferencesKey("queueEditLock")
 val ShowWrappedCardKey = booleanPreferencesKey("show_wrapped_card")
 val WrappedSeenKey = booleanPreferencesKey("wrapped_seen")

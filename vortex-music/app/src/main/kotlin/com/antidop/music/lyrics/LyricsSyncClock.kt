@@ -41,6 +41,8 @@ import kotlin.math.abs
 class LyricsClockAnchor {
     private var anchorPosMs: Long = Long.MIN_VALUE
     private var anchorElapsedMs: Long = 0L
+    private var lastSampleMs: Long = Long.MIN_VALUE
+    private var lastSampleChangeElapsedMs: Long = 0L
     private var lastReturnedMs: Long = Long.MIN_VALUE
 
     fun position(
@@ -53,12 +55,16 @@ class LyricsClockAnchor {
         if (!isPlaying) {
             anchorPosMs = sample
             anchorElapsedMs = nowElapsedMs
+            lastSampleMs = sample
+            lastSampleChangeElapsedMs = nowElapsedMs
             lastReturnedMs = sample
             return sample
         }
         if (anchorPosMs == Long.MIN_VALUE) {
             anchorPosMs = sample
             anchorElapsedMs = nowElapsedMs
+            lastSampleMs = sample
+            lastSampleChangeElapsedMs = nowElapsedMs
             lastReturnedMs = sample
             return sample
         }
@@ -67,21 +73,42 @@ class LyricsClockAnchor {
             ((nowElapsedMs - anchorElapsedMs).coerceAtLeast(0L) * rate).toLong()
         if (abs(sample - predicted) > SNAP_DEVIATION_MS) {
             // Seek (maju/mundur), ganti lagu, atau stall panjang: percaya
-            // sampel player sepenuhnya dan labuh ulang.
+            // sampel player sepenuhnya dan labuh ulang. Koreksi drift
+            // besar tidak dihaluskan bertahap (itu yang terasa kadang
+            // kecepatan kadang lambat), langsung snap ke posisi asli.
             anchorPosMs = sample
             anchorElapsedMs = nowElapsedMs
+            lastSampleMs = sample
+            lastSampleChangeElapsedMs = nowElapsedMs
             lastReturnedMs = sample
             return sample
         }
-        // Labuh digeser maju mengikuti sampel segar agar prediksi tetap
-        // rapat ke posisi asli player, bukan mengakumulasi drift.
-        if (sample > anchorPosMs) {
+        if (sample != lastSampleMs) {
+            // Sampel segar dari player adalah kebenaran: kembalikan apa
+            // adanya, TIDAK diekstrapolasi mendahului player. Ekstrapolasi
+            // mendahului sampel adalah sumber drift "kadang kecepatan":
+            // highlight lari di depan nyanyian lalu menunggu sampel
+            // menyusul (terasa lambat). Jitter mundur kecil (<=150 ms)
+            // ditahan monoton agar tidak berkedip mundur.
+            val jitterHold = lastReturnedMs != Long.MIN_VALUE &&
+                sample < lastReturnedMs &&
+                lastReturnedMs - sample <= JITTER_HOLD_MS
             anchorPosMs = sample
             anchorElapsedMs = nowElapsedMs
+            lastSampleMs = sample
+            lastSampleChangeElapsedMs = nowElapsedMs
+            if (!jitterHold) lastReturnedMs = sample
+            return lastReturnedMs
         }
-        val bounded = predicted.coerceIn(sample, sample + MAX_AHEAD_MS)
-        val monotonic = if (lastReturnedMs == Long.MIN_VALUE) bounded
-        else maxOf(bounded, lastReturnedMs)
+        // Sampel basi (tidak berubah sejak baca terakhir, mis. casting
+        // yang update 100 ms atau granularitas posisi kasar): jembatani
+        // ekstrapolasi maks +90 ms dari sampel, lalu beku. Sampel segar
+        // berikutnya me-reset total, jadi tidak ada drift kumulatif
+        // sepanjang lagu berapa pun panjangnya.
+        val staleFor = (nowElapsedMs - lastSampleChangeElapsedMs).coerceAtLeast(0L)
+        val bridged = sample + minOf((staleFor * rate).toLong(), MAX_AHEAD_MS)
+        val monotonic = if (lastReturnedMs == Long.MIN_VALUE) bridged
+        else maxOf(bridged, lastReturnedMs)
         lastReturnedMs = monotonic
         return monotonic
     }
@@ -89,6 +116,7 @@ class LyricsClockAnchor {
     companion object {
         const val SNAP_DEVIATION_MS = 300L
         const val MAX_AHEAD_MS = 90L
+        const val JITTER_HOLD_MS = 150L
     }
 }
 

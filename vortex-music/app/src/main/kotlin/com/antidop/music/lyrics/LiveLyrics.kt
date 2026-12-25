@@ -250,23 +250,19 @@ fun LiveLine.karaokeFill(rawPosMs: Long, nextStartMs: Long?): Float {
     val naturalGap = ((nextStartMs ?: (startMs + 4500L)) - startMs).coerceAtLeast(400L)
 
     if (words.isNotEmpty()) {
-        val lastIdx = words.lastIndex
-        val extendedLineEnd = if (nextStartMs != null && nextStartMs > words[lastIdx].endMs) {
-            minOf(nextStartMs - 80L, words[lastIdx].endMs + 600L)
-        } else {
-            words[lastIdx].endMs + 300L
-        }
-
+        // Ujung kata PERSIS timing provider. Dulu direntangkan +250 ms
+        // per kata dan +600 ms kata terakhir: highlight merayap lambat
+        // di jeda antar kata lalu melompat mengejar kata berikutnya
+        // (terasa kadang lambat kadang kecepatan), dan beda dari
+        // Klasik/Apple yang memakai ujung kata persis.
         var total = 0
         var done = 0f
         for (i in words.indices) {
             val w = words[i]
             val len = w.text.count { !it.isWhitespace() }.coerceAtLeast(1)
             val wStart = w.startMs
-            val wEnd = when {
-                i == lastIdx -> maxOf(w.endMs, extendedLineEnd)
-                else -> maxOf(w.endMs, minOf(words[i + 1].startMs, w.endMs + 250L))
-            }.coerceAtLeast(wStart + 1L)
+            val wEnd = if (w.endMs > wStart) w.endMs
+            else words.getOrNull(i + 1)?.startMs?.takeIf { it > wStart } ?: (wStart + 300L)
 
             total += len
             done += len * when {
@@ -288,10 +284,14 @@ fun LiveLine.karaokeFill(rawPosMs: Long, nextStartMs: Long?): Float {
     val chars = text.count { !it.isWhitespace() }.coerceAtLeast(1)
     val estimated = (chars * 85L).coerceIn(1200L, 7500L)
     val gapSpan = if (nextStartMs != null) (naturalGap - 150L).coerceAtLeast(400L) else Long.MAX_VALUE / 4L
+    // Batas atas longgar 2,2x estimasi (dulu 1,5x): baris yang
+    // dinyanyikan panjang tidak selesai highlight-nya jauh sebelum
+    // vokal selesai; jeda instrumental sangat panjang tetap tidak
+    // membuat highlight merayap tanpa akhir.
     val span = if (endMs > startMs) {
-        minOf(endMs - startMs, gapSpan, maxOf(estimated * 3L / 2L, 4000L)).coerceAtLeast(400L)
+        minOf(endMs - startMs, gapSpan, maxOf(estimated * 11L / 5L, 6000L)).coerceAtLeast(400L)
     } else {
-        minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 3L / 2L)))
+        minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 11L / 5L)))
             .coerceAtLeast(400L)
     }
 
@@ -314,20 +314,13 @@ fun LiveLine.sungCharPosition(rawPosMs: Long, nextStartMs: Long?): Float {
     if (ranged.isEmpty() || ranged.size != words.size) {
         return karaokeFill(rawPosMs, nextStartMs) * text.length
     }
-    val lastIdx = ranged.lastIndex
     for (i in ranged.indices) {
         val w = ranged[i]
-        val wEnd = when {
-            i == lastIdx -> {
-                val extended = if (nextStartMs != null && nextStartMs > w.endMs) {
-                    minOf(nextStartMs - 80L, w.endMs + 600L)
-                } else {
-                    w.endMs + 300L
-                }
-                maxOf(w.endMs, extended)
-            }
-            else -> maxOf(w.endMs, minOf(ranged[i + 1].startMs, w.endMs + 250L))
-        }.coerceAtLeast(w.startMs + 1L)
+        // Ujung kata persis provider (tanpa rentang +250/+600 ms yang
+        // membuat sapuan merayap lalu melompat; sama dengan karaokeFill).
+        val wEnd = if (w.endMs > w.startMs) w.endMs
+        else ranged.getOrNull(i + 1)?.startMs?.takeIf { it > w.startMs }
+            ?: (w.startMs + 300L)
         if (posMs < w.startMs) {
             // Jeda antar kata: tahan di akhir kata sebelumnya (spasi sesudahnya
             // ikut terang begitu kata berikut mulai, bukan melompat duluan).

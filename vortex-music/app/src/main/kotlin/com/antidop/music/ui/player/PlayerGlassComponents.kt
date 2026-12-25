@@ -256,15 +256,13 @@ fun karaokeWords(
     rich: List<KaraokeWord>?,
 ): List<KaraokeWord> {
     if (!rich.isNullOrEmpty()) {
+        // Ujung kata persis provider, tanpa rentang +250/+600 ms
+        // (sumber sapuan merayap-lalu-melompat, beda dari Klasik).
         return rich.mapIndexed { i, w ->
-            val stretchedEnd = when {
-                i < rich.lastIndex ->
-                    maxOf(w.endMs, minOf(rich[i + 1].startMs, w.endMs + 250L))
-                nextStartMs != null && nextStartMs > w.endMs ->
-                    maxOf(w.endMs, minOf(nextStartMs - 80L, w.endMs + 600L))
-                else -> w.endMs + 300L
-            }
-            w.copy(endMs = stretchedEnd.coerceAtLeast(w.startMs + 1L))
+            val exactEnd = if (w.endMs > w.startMs) w.endMs
+            else rich.getOrNull(i + 1)?.startMs?.takeIf { it > w.startMs }
+                ?: (w.startMs + 300L)
+            w.copy(endMs = exactEnd)
         }
     }
     val tokens = text.split(' ').filter { it.isNotEmpty() }
@@ -285,9 +283,9 @@ fun karaokeWords(
     }
     val span = when {
         endMs > startMs ->
-            minOf(endMs - startMs, gapSpan, maxOf(estimated * 3L / 2L, 4000L))
+            minOf(endMs - startMs, gapSpan, maxOf(estimated * 11L / 5L, 6000L))
         else ->
-            minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 3L / 2L)))
+            minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 11L / 5L)))
     }.coerceAtLeast(500L)
     // Bobot kata: panjang huruf (sub-linear, kata panjang tidak mendominasi)
     // ditambah jeda napas sesudah tanda baca.

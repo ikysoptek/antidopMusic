@@ -137,6 +137,9 @@ import com.antidop.music.constants.MediaSessionConstants.CommandToggleShuffle
 import com.antidop.music.constants.MediaSessionConstants.CommandToggleStartRadio
 import com.antidop.music.constants.AutoTranslateLyricsKey
 import com.antidop.music.constants.AutoTranslateLyricsMigratedKey
+import com.antidop.music.constants.LyricsProviderBetterMainMigratedKey
+import com.antidop.music.constants.PreferredLyricsProvider
+import com.antidop.music.constants.PreferredLyricsProviderKey
 import com.antidop.music.constants.ClearHistoryOnCloseKey
 import com.antidop.music.constants.PauseListenHistoryKey
 import com.antidop.music.constants.PauseOnMute
@@ -665,6 +668,26 @@ class MusicService :
                     if (settings[AutoTranslateLyricsMigratedKey] != true) {
                         settings[AutoTranslateLyricsKey] = false
                         settings[AutoTranslateLyricsMigratedKey] = true
+                    }
+                    // Provider utama: BetterLyrics, SimpMusic fallback
+                    // berikutnya. Audit: BetterLyrics TTML word-timing
+                    // sejajar onset bila durasi benar diteruskan (dulu
+                    // durasi selalu 0 + "(Remix)" dibuang sehingga yang
+                    // kembali versi original); SimpMusic by videoId
+                    // persis rekaman tapi cakupan DB-nya lebih sempit.
+                    // Migrasi sekali hanya untuk yang masih tersimpan
+                    // SIMPMUSIC; sesudah itu pilihan manual dihormati.
+                    // Cache DB provider lama otomatis fetch ulang karena
+                    // provider tersimpan != provider pilihan baru, dan
+                    // cache memori berkunci urutan provider.
+                    if (settings[LyricsProviderBetterMainMigratedKey] != true) {
+                        if (settings[PreferredLyricsProviderKey] ==
+                            PreferredLyricsProvider.SIMPMUSIC.name
+                        ) {
+                            settings[PreferredLyricsProviderKey] =
+                                PreferredLyricsProvider.BETTER_LYRICS.name
+                        }
+                        settings[LyricsProviderBetterMainMigratedKey] = true
                     }
                 }
             }
