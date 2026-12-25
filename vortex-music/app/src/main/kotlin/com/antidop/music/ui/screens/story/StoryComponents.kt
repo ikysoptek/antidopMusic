@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -370,6 +371,40 @@ fun AppModeSwitcherDialog(
                         meloloContext.startActivity(
                             android.content.Intent()
                                 .setClassName(meloloContext, "com.antidop.music.MeloloActivity")
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
+                        onDismiss()
+                    },
+                )
+
+                val piupiuContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "PiuPiu",
+                    subtitle = "Anime, donghua & movie sub Indo",
+                    icon = Icons.Rounded.PlayCircle,
+                    selected = false,
+                    accent = Color(0xFF00E676),
+                    onClick = {
+                        piupiuContext.startActivity(
+                            android.content.Intent()
+                                .setClassName(piupiuContext, "com.antidop.music.PiuPiuActivity")
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        )
+                        onDismiss()
+                    },
+                )
+
+                val drakorContext = androidx.compose.ui.platform.LocalContext.current
+                ModeChoiceCard(
+                    title = "DrakorID",
+                    subtitle = "Drama Korea & China sub Indo",
+                    icon = Icons.Rounded.Favorite,
+                    selected = false,
+                    accent = Color(0xFFFF5A5F),
+                    onClick = {
+                        drakorContext.startActivity(
+                            android.content.Intent()
+                                .setClassName(drakorContext, "com.antidop.music.DrakorActivity")
                                 .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         )
                         onDismiss()

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MenuBook
@@ -94,6 +95,7 @@ private val modeEntries = listOf(
     ModeEntry("piupiu", "PiuPiu", "Anime, donghua & movie sub Indo", Icons.Rounded.PlayCircle, Color(0xFF00E676)),
     ModeEntry("pine", "PineDrama", "Drama pendek, episode gratis", Icons.Rounded.TheaterComedy, Color(0xFFFF8A65)),
     ModeEntry("melolo", "Melolo", "Drama pendek Melolo", Icons.Rounded.SmartDisplay, Color(0xFFEC407A)),
+    ModeEntry("drakor", "DrakorID", "Drama Korea & China sub Indo", Icons.Rounded.Favorite, Color(0xFFFF5A5F)),
     ModeEntry("hatsu", "Hatsu", "Baca komik & manhwa", Icons.Rounded.MenuBook, Color(0xFF2E9BFF)),
     ModeEntry("cuaca", "Peta Cuaca", "Radar hujan, satelit, gempa & topan", Icons.Rounded.Public, Color(0xFF1E9BE0)),
     ModeEntry("hd", "Kompres Video HD", "Perkecil video untuk status WhatsApp", Icons.Rounded.Compress, Color(0xFF4FC3F7)),
@@ -105,6 +107,7 @@ private fun normalizeMode(current: String): String {
     return when {
         "cuaca" in c || "peta" in c -> "cuaca"
         "hatsu" in c -> "hatsu"
+        "drakor" in c -> "drakor"
         "melolo" in c -> "melolo"
         "piupiu" in c || "piu" in c -> "piupiu"
         "anime" in c -> "anime"
@@ -129,6 +132,7 @@ private fun openMode(context: Context, targetId: String) {
         // MeloloActivity dibuat terpisah; dirujuk via nama kelas agar file ini
         // tetap terkompilasi walau activity-nya belum/baru ditambahkan.
         "melolo" -> Intent().setClassName(context, "com.antidop.music.MeloloActivity")
+        "drakor" -> Intent().setClassName(context, "com.antidop.music.DrakorActivity")
         "hatsu" -> Intent().setClassName(context, "com.antidop.music.HatsuActivity")
         "hd" -> Intent(context, CompressorActivity::class.java)
         "cuaca" -> Intent(context, WeatherMapActivity::class.java)
