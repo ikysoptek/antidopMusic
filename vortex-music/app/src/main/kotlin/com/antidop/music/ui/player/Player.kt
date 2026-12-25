@@ -617,7 +617,6 @@ fun BottomSheetPlayer(
     var showAudioStyleSheet by remember { mutableStateOf(false) }
     var showTopMoreDropdown by remember { mutableStateOf(false) }
     var showOutputSheet by remember { mutableStateOf(false) }
-    var showListenTogetherFromOutput by remember { mutableStateOf(false) }
 
     if (showAudioStyleSheet) {
         AudioStyleDialog(
@@ -638,19 +637,13 @@ fun BottomSheetPlayer(
             },
             onListenTogether = {
                 showOutputSheet = false
-                showListenTogetherFromOutput = true
+                state.collapseSoft()
+                navController.navigate("listen_together")
             },
             onSleepTimer = {
                 showOutputSheet = false
                 showSleepTimerDialog = true
             },
-        )
-    }
-    if (showListenTogetherFromOutput) {
-        com.antidop.music.ui.menu.ListenTogetherDialog(
-            visible = true,
-            mediaMetadata = mediaMetadata,
-            onDismiss = { showListenTogetherFromOutput = false },
         )
     }
     var lyricsMenuRequest by remember { mutableStateOf(0) }
