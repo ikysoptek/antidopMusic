@@ -222,6 +222,11 @@ import com.antidop.music.utils.get
 import com.antidop.music.utils.reportException
 import com.antidop.music.widget.AntidopWidgetManager
 import com.antidop.music.widget.MusicWidgetReceiver
+import com.antidop.music.widget.CompactSquareWidgetReceiver
+import com.antidop.music.widget.CompactWideWidgetReceiver
+import com.antidop.music.widget.LiquidGlassWidgetReceiver
+import com.antidop.music.widget.LiquidGlassWideWidgetReceiver
+import com.antidop.music.widget.AuralysBlurWidgetReceiver
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -4108,6 +4113,39 @@ class MusicService :
             MusicWidgetReceiver.ACTION_UPDATE_WIDGET -> {
                 updateWidgetUI(player.isPlaying)
             }
+            // Compact Square Widget
+            CompactSquareWidgetReceiver.ACTION_COMPACT_SQUARE_UPDATE -> {
+                updateWidgetUI(player.isPlaying)
+            }
+            CompactSquareWidgetReceiver.ACTION_COMPACT_SQUARE_PLAY_PAUSE -> {
+                if (player.isPlaying) player.pause() else player.play()
+                updateWidgetUI(player.isPlaying)
+            }
+            CompactSquareWidgetReceiver.ACTION_COMPACT_SQUARE_PREVIOUS -> {
+                player.seekToPrevious()
+                updateWidgetUI(player.isPlaying)
+            }
+            CompactSquareWidgetReceiver.ACTION_COMPACT_SQUARE_NEXT -> {
+                player.seekToNext()
+                updateWidgetUI(player.isPlaying)
+            }
+            // Compact Wide Widget
+            CompactWideWidgetReceiver.ACTION_COMPACT_WIDE_UPDATE -> {
+                updateWidgetUI(player.isPlaying)
+            }
+            CompactWideWidgetReceiver.ACTION_COMPACT_WIDE_PLAY_PAUSE -> {
+                if (player.isPlaying) player.pause() else player.play()
+                updateWidgetUI(player.isPlaying)
+            }
+            CompactWideWidgetReceiver.ACTION_COMPACT_WIDE_LIKE -> {
+                toggleLike()
+            }
+            // Liquid Glass Widgets
+            LiquidGlassWidgetReceiver.ACTION_LIQUID_GLASS_UPDATE,
+            LiquidGlassWideWidgetReceiver.ACTION_LIQUID_GLASS_WIDE_UPDATE,
+            AuralysBlurWidgetReceiver.ACTION_AURALYS_UPDATE -> {
+                updateWidgetUI(player.isPlaying)
+            }
             }
 
         return super.onStartCommand(intent, flags, startId)
@@ -4131,7 +4169,6 @@ class MusicService :
                     val artistName = songData?.artists?.joinToString(", ") { it.name } ?: getString(R.string.tap_to_open)
                     val isLiked = songData?.song?.liked == true
 
-                    ensureWidgetLyricsLoaded()
                     widgetManager.updateWidgets(
                         title = songTitle,
                         artist = artistName,
@@ -4139,10 +4176,7 @@ class MusicService :
                         isPlaying = isPlaying,
                         isLiked = isLiked,
                         duration = if (player.duration != C.TIME_UNSET) player.duration else 0,
-                        currentPosition = player.currentPosition,
-                        songId = song?.id,
-                        lyricsOffsetMs = (song?.lyricsOffset ?: 0).toLong(),
-                        playbackSpeed = player.playbackParameters.speed
+                        currentPosition = player.currentPosition
                     )
                 } catch (e: Exception) {
                     // Widget not added to home screen or other error
@@ -4152,48 +4186,6 @@ class MusicService :
     }
 
     private val widgetUpdateMutex = Mutex()
-
-    private var widgetLyricsJob: Job? = null
-
-    /**
-     * Widget Antidop Lirik memakai LiveLyricsRepository yang sama dengan
-     * Island/layar kunci, tetapi jalur muat di onCreate hanya jalan bila
-     * fitur itu dinyalakan. Bila widget lirik terpasang, muat di sini
-     * (sumber/provider/cache yang sama persis) agar widget tidak kosong.
-     */
-    private fun ensureWidgetLyricsLoaded() {
-        if (!widgetManager.hasActiveLyricsWidget()) return
-        val meta = currentMediaMetadata.value ?: return
-        val state = com.antidop.music.lyrics.LiveLyricsRepository.state.value
-        if (state.mediaId == meta.id && (state.lines.isNotEmpty() || state.loading)) return
-        if (widgetLyricsJob?.isActive == true) return
-        widgetLyricsJob = scope.launch {
-            com.antidop.music.lyrics.LiveLyricsRepository.publish(
-                com.antidop.music.lyrics.LiveLyricsState(mediaId = meta.id, loading = true)
-            )
-            val lines = com.antidop.music.lyrics.LiveLyricsRepository.load(
-                context = applicationContext,
-                database = database,
-                lyricsHelper = lyricsHelper,
-                mediaId = meta.id,
-                title = meta.title,
-                artist = meta.artists.joinToString(", ") { it.name },
-                durationSec = meta.duration ?: 0,
-                thumbnailUrl = meta.thumbnailUrl,
-            )
-            // Hanya publikasikan bila lagu belum berganti selama memuat.
-            if (currentMediaMetadata.value?.id == meta.id) {
-                com.antidop.music.lyrics.LiveLyricsRepository.publish(
-                    com.antidop.music.lyrics.LiveLyricsState(
-                        mediaId = meta.id,
-                        lines = lines,
-                        loading = false
-                    )
-                )
-                updateWidgetUI(player.isPlaying)
-            }
-        }
-    }
 
     private var widgetUpdateJob: Job? = null
     @Volatile
@@ -4235,7 +4227,7 @@ class MusicService :
                     }
                     accumulateMissionPlaybackMs(forceFlush = false)
                 }
-                delay(if (widgetManager.hasActiveLyricsWidget()) 400 else 1000)
+                delay(1000)
             }
         }
     }

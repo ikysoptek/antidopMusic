@@ -128,6 +128,26 @@ val KeepScreenOn = booleanPreferencesKey("keepScreenOn")
 val LockScreenPlayerEnabledKey = booleanPreferencesKey("lockScreenPlayerEnabled")
 val LockScreenShowLyricsKey = booleanPreferencesKey("lockScreenShowLyrics")
 val LockScreenThemeKey = intPreferencesKey("lockScreenTheme")
+// Gaya layar kunci carousel (tahan cover): 0 KLASIK, 1 POSTER, 2 RAKSASA,
+// 3 MINIM, 4 SINEMA, 5 PIRINGAN. -1 = belum migrasi dari lockScreenTheme lama.
+val LockScreenStyleKey = intPreferencesKey("lockScreenStyle")
+// Opsi "Sesuaikan" carousel layar kunci (semua nyata & tersimpan).
+val LockClockFormatKey = intPreferencesKey("lockClockFormat") // 0 ikuti ponsel, 1 = 12 jam, 2 = 24 jam
+val LockClockLeadingZeroKey = intPreferencesKey("lockClockLeadingZero") // 0 ikuti gaya, 1 dengan nol, 2 tanpa nol
+val LockShowDateKey = booleanPreferencesKey("lockShowDate")
+val LockDateFormKey = intPreferencesKey("lockDateForm") // 0 ikuti gaya, 1 panjang, 2 pendek, 3 hari saja, 4 angka
+val LockDateCaseKey = intPreferencesKey("lockDateCase") // 0 ikuti gaya, 1 KAPITAL, 2 huruf kecil, 3 Awal Kapital
+val LockTonearmKey = booleanPreferencesKey("lockTonearm")
+val LockBgBlurKey = booleanPreferencesKey("lockBgBlur")
+val LockBgDimKey = floatPreferencesKey("lockBgDim")
+val LockBgTintKey = intPreferencesKey("lockBgTint") // 0 cover, 1..8 titik warna Nuansa warna latar
+val LockLyricSizeKey = intPreferencesKey("lockLyricSize") // 0 kecil, 1 sedang, 2 besar
+val LockShowNextLyricKey = booleanPreferencesKey("lockShowNextLyric")
+val LockShowPlayerKey = booleanPreferencesKey("lockShowPlayer")
+val LockVinylSpinKey = intPreferencesKey("lockVinylSpin") // 0 otomatis, 1 nyala, 2 mati
+val LockBgMotionKey = booleanPreferencesKey("lockBgMotion")
+// "Gaya saya" Buat gaya: daftar kode gaya (maks 20), dipisah ';'.
+val LockCustomStylesKey = stringPreferencesKey("lockCustomStyles")
 val CanvasArtEnabledKey = booleanPreferencesKey("canvasArtEnabled")
 val DeveloperModeKey = booleanPreferencesKey("developerMode")
 val EnableVoiceCommandsKey = booleanPreferencesKey("enableVoiceCommands")

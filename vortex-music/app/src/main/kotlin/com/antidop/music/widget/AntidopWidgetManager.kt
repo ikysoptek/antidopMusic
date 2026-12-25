@@ -22,8 +22,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
-import android.view.View
 import android.widget.RemoteViews
 import coil3.ImageLoader
 import coil3.request.ImageRequest
@@ -33,14 +31,10 @@ import coil3.toBitmap
 import com.antidop.music.MainActivity
 import com.antidop.music.R
 import com.antidop.music.db.MusicDatabase
-import com.antidop.music.lyrics.LiveLyricsRepository
-import com.antidop.music.lyrics.LyricsClockAnchor
-import com.antidop.music.lyrics.syncActiveIndex
 import com.antidop.music.streak.StreakManager
 import com.antidop.music.ui.utils.resolveArtworkUrl
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,13 +57,6 @@ class AntidopWidgetManager @Inject constructor(
     private var cachedGlassBackdropWide: Bitmap? = null
     private var cachedGlassBackdropSquare: Bitmap? = null
 
-    // Widget Antidop Pemutar + Lirik (referensi video pengguna)
-    private var cachedPlayerBackdrop: Bitmap? = null
-    private var cachedLyricsBackdrop: Bitmap? = null
-    private var cachedPlayerCover: Bitmap? = null
-    private var lastLyricsWidgetSignature: String? = null
-    private val lyricsClockAnchor = LyricsClockAnchor()
-
     // Auralys Blur + Streak cached bitmaps
     private var cachedAuralysBackdropLandscape: Bitmap? = null
     private var cachedAuralysBackdropSquare: Bitmap? = null
@@ -80,14 +67,12 @@ class AntidopWidgetManager @Inject constructor(
     fun hasActiveWidgets(): Boolean {
         val appWidgetManager = AppWidgetManager.getInstance(context)
         return appWidgetManager.getAppWidgetIds(ComponentName(context, MusicWidgetReceiver::class.java)).isNotEmpty() ||
-            appWidgetManager.getAppWidgetIds(ComponentName(context, LyricsWidgetReceiver::class.java)).isNotEmpty()
-    }
-
-    fun hasActiveLyricsWidget(): Boolean {
-        val appWidgetManager = AppWidgetManager.getInstance(context)
-        return appWidgetManager.getAppWidgetIds(
-            ComponentName(context, LyricsWidgetReceiver::class.java)
-        ).isNotEmpty()
+            appWidgetManager.getAppWidgetIds(ComponentName(context, CompactSquareWidgetReceiver::class.java)).isNotEmpty() ||
+            appWidgetManager.getAppWidgetIds(ComponentName(context, CompactWideWidgetReceiver::class.java)).isNotEmpty() ||
+            appWidgetManager.getAppWidgetIds(ComponentName(context, LiquidGlassWidgetReceiver::class.java)).isNotEmpty() ||
+            appWidgetManager.getAppWidgetIds(ComponentName(context, LiquidGlassWideWidgetReceiver::class.java)).isNotEmpty() ||
+            appWidgetManager.getAppWidgetIds(ComponentName(context, AuralysBlurWidgetReceiver::class.java)).isNotEmpty() ||
+            appWidgetManager.getAppWidgetIds(ComponentName(context, AuralysBlurSquareWidgetReceiver::class.java)).isNotEmpty()
     }
 
     suspend fun updateWidgets(
@@ -97,234 +82,188 @@ class AntidopWidgetManager @Inject constructor(
         isPlaying: Boolean,
         isLiked: Boolean,
         duration: Long = 0,
-        currentPosition: Long = 0,
-        songId: String? = null,
-        lyricsOffsetMs: Long = 0,
-        playbackSpeed: Float = 1f
+        currentPosition: Long = 0
     ) {
         if (!hasActiveWidgets()) return
         val appWidgetManager = AppWidgetManager.getInstance(context)
         val normalizedArtworkUri = resolveArtworkUrl(artworkUri)
 
+        // Use cached album art if URI hasn't changed, otherwise load new one
         val albumArt: Bitmap?
+
         if (normalizedArtworkUri != null && normalizedArtworkUri == cachedArtworkUri && cachedAlbumArt != null) {
             albumArt = cachedAlbumArt
         } else {
-            albumArt = normalizedArtworkUri?.let { loadAlbumArt(it, 480) }
+            albumArt = normalizedArtworkUri?.let { loadAlbumArt(it, 300) }
             cachedArtworkUri = normalizedArtworkUri
             cachedAlbumArt = albumArt
-            cachedPlayerBackdrop = null
-            cachedLyricsBackdrop = null
-            cachedPlayerCover = null
-            lastLyricsWidgetSignature = null
+            cachedAuralysBackdropLandscape = null
+            cachedAuralysBackdropSquare = null
+            cachedAuralysCover = null
+            cachedGlassBackdropFull = renderLiquidGlassBackdrop(albumArt, width = 600, height = 280, cornerRadius = 64f)
+            cachedGlassBackdropWide = renderLiquidGlassBackdrop(albumArt, width = 640, height = 148, cornerRadius = 74f)
+            cachedGlassBackdropSquare = renderLiquidGlassBackdrop(albumArt, width = 320, height = 320, cornerRadius = 68f)
         }
 
-        val cornerPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0f else 84f
-        val playerBackdrop = cachedPlayerBackdrop
-            ?: WidgetBitmapUtils.renderBlurredCoverBackdrop(albumArt, 720, 360, cornerPx).also {
-                cachedPlayerBackdrop = it
+        val glassBackdropFull = cachedGlassBackdropFull
+            ?: renderLiquidGlassBackdrop(albumArt, width = 600, height = 280, cornerRadius = 64f).also {
+                cachedGlassBackdropFull = it
             }
-        val lyricsBackdrop = cachedLyricsBackdrop
-            ?: WidgetBitmapUtils.renderBlurredCoverBackdrop(albumArt, 720, 430, cornerPx).also {
-                cachedLyricsBackdrop = it
+        val glassBackdropWide = cachedGlassBackdropWide
+            ?: renderLiquidGlassBackdrop(albumArt, width = 640, height = 148, cornerRadius = 74f).also {
+                cachedGlassBackdropWide = it
             }
-        val playerCover = cachedPlayerCover ?: run {
-            val raw = albumArt ?: WidgetBitmapUtils.loadDefaultMusicIconBitmap(context, 360)
-            val rounded = WidgetBitmapUtils.clipRoundedRect(raw, 360, 360, 54f)
-            if (albumArt == null) raw.recycle()
-            cachedPlayerCover = rounded
-            rounded
+        val glassBackdropSquare = cachedGlassBackdropSquare
+            ?: renderLiquidGlassBackdrop(albumArt, width = 320, height = 320, cornerRadius = 68f).also {
+                cachedGlassBackdropSquare = it
+            }
+
+        // 1. Update main music player widgets
+        val componentName = ComponentName(context, MusicWidgetReceiver::class.java)
+        val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
+        if (widgetIds.isNotEmpty()) {
+            widgetIds.forEach { widgetId ->
+                val options = appWidgetManager.getAppWidgetOptions(widgetId)
+                val views = createRemoteViewsForSize(
+                    options,
+                    title,
+                    artist,
+                    albumArt,
+                    isPlaying,
+                    isLiked,
+                    duration,
+                    currentPosition
+                )
+                appWidgetManager.updateAppWidget(widgetId, views)
+            }
         }
 
-        // 1. Widget Antidop Pemutar (provider lama MusicWidgetReceiver,
-        //    tampilan baru persis referensi: cover besar kiri, latar blur)
-        val playerIds = appWidgetManager.getAppWidgetIds(
-            ComponentName(context, MusicWidgetReceiver::class.java)
-        )
-        if (playerIds.isNotEmpty()) {
-            val playCount = songId?.let { id ->
-                runCatching { database.getLifetimePlayCount(id).firstOrNull() }.getOrNull()
+        // 2. Update compact square widgets
+        val compactSquareComponentName = ComponentName(context, CompactSquareWidgetReceiver::class.java)
+        val compactSquareWidgetIds = appWidgetManager.getAppWidgetIds(compactSquareComponentName)
+        if (compactSquareWidgetIds.isNotEmpty()) {
+            val compactSquareViews = createCompactSquareRemoteViews(albumArt, isPlaying)
+            compactSquareWidgetIds.forEach { widgetId ->
+                appWidgetManager.updateAppWidget(widgetId, compactSquareViews)
             }
-            val views = createAntidopPlayerRemoteViews(
+        }
+
+        // 3. Update compact wide widgets
+        val compactWideComponentName = ComponentName(context, CompactWideWidgetReceiver::class.java)
+        val compactWideWidgetIds = appWidgetManager.getAppWidgetIds(compactWideComponentName)
+        if (compactWideWidgetIds.isNotEmpty()) {
+            val compactWideViews = createCompactWideRemoteViews(title, artist, albumArt, isPlaying, isLiked)
+            compactWideWidgetIds.forEach { widgetId ->
+                appWidgetManager.updateAppWidget(widgetId, compactWideViews)
+            }
+        }
+
+        // 4. Update Liquid Glass Player (4x2 / Resizable) widgets
+        val liquidGlassComponentName = ComponentName(context, LiquidGlassWidgetReceiver::class.java)
+        val liquidGlassWidgetIds = appWidgetManager.getAppWidgetIds(liquidGlassComponentName)
+        if (liquidGlassWidgetIds.isNotEmpty()) {
+            liquidGlassWidgetIds.forEach { widgetId ->
+                val options = appWidgetManager.getAppWidgetOptions(widgetId)
+                val views = createLiquidGlassRemoteViewsForSize(
+                    options = options,
+                    title = title,
+                    artist = artist,
+                    albumArt = albumArt,
+                    backdropFull = glassBackdropFull,
+                    backdropWide = glassBackdropWide,
+                    backdropSquare = glassBackdropSquare,
+                    isPlaying = isPlaying,
+                    isLiked = isLiked,
+                    duration = duration,
+                    currentPosition = currentPosition
+                )
+                appWidgetManager.updateAppWidget(widgetId, views)
+            }
+        }
+
+        // 5. Update Liquid Glass Pill (4x1 Wide) widgets
+        val liquidGlassWideComponentName = ComponentName(context, LiquidGlassWideWidgetReceiver::class.java)
+        val liquidGlassWideWidgetIds = appWidgetManager.getAppWidgetIds(liquidGlassWideComponentName)
+        if (liquidGlassWideWidgetIds.isNotEmpty()) {
+            val wideViews = createLiquidGlassWideRemoteViews(
                 title = title,
                 artist = artist,
-                coverBitmap = playerCover,
-                backdropBitmap = playerBackdrop,
-                playCount = playCount,
+                albumArt = albumArt,
+                backdropWide = glassBackdropWide,
                 isPlaying = isPlaying,
                 isLiked = isLiked,
                 duration = duration,
                 currentPosition = currentPosition
             )
-            playerIds.forEach { widgetId ->
-                appWidgetManager.updateAppWidget(widgetId, views)
+            liquidGlassWideWidgetIds.forEach { widgetId ->
+                appWidgetManager.updateAppWidget(widgetId, wideViews)
             }
         }
 
-        // 2. Widget Antidop Lirik: sumber + jam yang sama dengan
-        //    Island/lockscreen (LiveLyricsRepository + LyricsClockAnchor
-        //    + syncActiveIndex + lyricsOffset per lagu). RemoteViews hanya
-        //    dikirim ulang bila baris aktif/berikutnya/footer berubah,
-        //    jadi tick 1 detik tidak membanjiri launcher.
-        val lyricsIds = appWidgetManager.getAppWidgetIds(
-            ComponentName(context, LyricsWidgetReceiver::class.java)
-        )
-        if (lyricsIds.isNotEmpty()) {
-            val state = LiveLyricsRepository.state.value
-            val effectivePos = (
-                lyricsClockAnchor.position(
-                    sampleMs = currentPosition,
+        // 6. Update Auralys Blur + Streak Flame Widgets (4x2 Landscape & Square)
+        val auralysLandscapeIds = appWidgetManager.getAppWidgetIds(ComponentName(context, AuralysBlurWidgetReceiver::class.java))
+        val auralysSquareIds = appWidgetManager.getAppWidgetIds(ComponentName(context, AuralysBlurSquareWidgetReceiver::class.java))
+        if (auralysLandscapeIds.isNotEmpty() || auralysSquareIds.isNotEmpty()) {
+            val streakDays = StreakManager.getCurrentStreakFast(context)
+            val miniFlame = cachedMiniFlameBitmap?.takeIf { streakDays == cachedStreakDays }
+                ?: FlameBitmapRenderer.render(streakDays, 64).also {
+                    cachedStreakDays = streakDays
+                    cachedMiniFlameBitmap = it
+                }
+
+            val sharpCover = cachedAuralysCover ?: run {
+                val raw = albumArt ?: WidgetBitmapUtils.loadDefaultMusicIconBitmap(context, 200)
+                val rounded = WidgetBitmapUtils.clipRoundedRect(raw, 200, 200, 48f)
+                if (albumArt == null) raw.recycle()
+                cachedAuralysCover = rounded
+                rounded
+            }
+            val cornerPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0f else 64f
+
+            if (auralysLandscapeIds.isNotEmpty()) {
+                val blurLandscape = cachedAuralysBackdropLandscape
+                    ?: WidgetBitmapUtils.renderBlurredCoverBackdrop(albumArt, 600, 280, cornerPx).also {
+                        cachedAuralysBackdropLandscape = it
+                    }
+                val landscapeViews = createAuralysLandscapeRemoteViews(
+                    title = title,
+                    artist = artist,
+                    coverBitmap = sharpCover,
+                    backdropBitmap = blurLandscape,
+                    flameBitmap = miniFlame,
+                    streakDays = streakDays,
                     isPlaying = isPlaying,
-                    speed = playbackSpeed,
-                    nowElapsedMs = SystemClock.elapsedRealtime()
-                ) + lyricsOffsetMs
-                ).coerceAtLeast(0L)
-            val lines = if (state.mediaId == songId) state.lines else emptyList()
-            val activeIndex = if (lines.isEmpty()) -1 else lines.syncActiveIndex(effectivePos)
-            val activeLine = lines.getOrNull(activeIndex)
-            val nextLine = lines.getOrNull(activeIndex + 1)
-            val inLongGap = activeLine != null && nextLine != null &&
-                activeLine.endMs > 0L && effectivePos > activeLine.endMs + 4000L &&
-                nextLine.startMs - effectivePos > 4000L
-            val activeText: String
-            val nextText: String
-            when {
-                songId == null -> {
-                    activeText = context.getString(R.string.widget_lyrics_empty_title)
-                    nextText = context.getString(R.string.widget_lyrics_empty_sub)
-                }
-                lines.isEmpty() -> {
-                    activeText = if (state.loading && state.mediaId == songId) "••••"
-                        else context.getString(R.string.widget_lyrics_empty_title)
-                    nextText = if (state.loading && state.mediaId == songId) ""
-                        else context.getString(R.string.widget_lyrics_empty_sub)
-                }
-                activeIndex < 0 -> {
-                    activeText = "••••"
-                    nextText = nextLine?.text.orEmpty()
-                }
-                inLongGap -> {
-                    activeText = "••••"
-                    nextText = nextLine?.text.orEmpty()
-                }
-                else -> {
-                    activeText = activeLine?.text?.takeIf { it.isNotBlank() } ?: "••••"
-                    nextText = nextLine?.text.orEmpty()
-                }
-            }
-            val footer = if (songId == null) {
-                context.getString(R.string.widget_lyrics_name)
-            } else {
-                "$title • $artist"
-            }
-            val signature = listOf(
-                songId, activeIndex, activeText, nextText, footer, normalizedArtworkUri
-            ).joinToString("|")
-            if (signature != lastLyricsWidgetSignature) {
-                lastLyricsWidgetSignature = signature
-                val views = createAntidopLyricsRemoteViews(
-                    backdropBitmap = lyricsBackdrop,
-                    activeText = activeText,
-                    nextText = nextText,
-                    footer = footer
+                    isLiked = isLiked,
+                    duration = duration,
+                    currentPosition = currentPosition
                 )
-                lyricsIds.forEach { widgetId ->
-                    appWidgetManager.updateAppWidget(widgetId, views)
+                auralysLandscapeIds.forEach { widgetId ->
+                    appWidgetManager.updateAppWidget(widgetId, landscapeViews)
+                }
+            }
+
+            if (auralysSquareIds.isNotEmpty()) {
+                val blurSquare = cachedAuralysBackdropSquare
+                    ?: WidgetBitmapUtils.renderBlurredCoverBackdrop(albumArt, 400, 400, cornerPx).also {
+                        cachedAuralysBackdropSquare = it
+                    }
+                val squareViews = createAuralysSquareRemoteViews(
+                    title = title,
+                    artist = artist,
+                    coverBitmap = sharpCover,
+                    backdropBitmap = blurSquare,
+                    flameBitmap = miniFlame,
+                    streakDays = streakDays,
+                    isPlaying = isPlaying,
+                    isLiked = isLiked,
+                    duration = duration,
+                    currentPosition = currentPosition
+                )
+                auralysSquareIds.forEach { widgetId ->
+                    appWidgetManager.updateAppWidget(widgetId, squareViews)
                 }
             }
         }
-    }
-
-    private fun createAntidopPlayerRemoteViews(
-        title: String,
-        artist: String,
-        coverBitmap: Bitmap,
-        backdropBitmap: Bitmap,
-        playCount: Int?,
-        isPlaying: Boolean,
-        isLiked: Boolean,
-        duration: Long,
-        currentPosition: Long
-    ): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_antidop_player)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            views.setInt(R.id.widget_antidop_root, "setBackgroundResource", R.drawable.bg_antidop_widget_clip)
-            views.setBoolean(R.id.widget_antidop_root, "setClipToOutline", true)
-        } else {
-            views.setInt(R.id.widget_antidop_root, "setBackgroundResource", android.R.color.transparent)
-        }
-        views.setImageViewBitmap(R.id.widget_antidop_backdrop, backdropBitmap)
-        views.setImageViewBitmap(R.id.widget_antidop_cover, coverBitmap)
-        views.setTextViewText(R.id.widget_antidop_title, title)
-        views.setTextViewText(R.id.widget_antidop_artist, artist)
-        // Jumlah putar asli dari statistik (playCount); tanpa data = kosong,
-        // tidak pernah angka palsu seperti 100.000 di referensi.
-        if (playCount != null && playCount > 0) {
-            views.setViewVisibility(R.id.widget_antidop_play_count, View.VISIBLE)
-            views.setTextViewText(R.id.widget_antidop_play_count, formatPlayCount(playCount))
-        } else {
-            views.setViewVisibility(R.id.widget_antidop_play_count, View.GONE)
-        }
-        views.setImageViewResource(
-            R.id.widget_antidop_like,
-            if (isLiked) R.drawable.ic_widget_auralys_heart_filled
-            else R.drawable.ic_widget_auralys_heart_outline
-        )
-        views.setImageViewResource(
-            R.id.widget_antidop_play_pause,
-            if (isPlaying) R.drawable.ic_antidop_widget_pause
-            else R.drawable.ic_antidop_widget_play
-        )
-        val safePos = currentPosition.coerceAtLeast(0L)
-        val safeDur = duration.coerceAtLeast(0L)
-        val progress = if (safeDur > 0L) {
-            ((safePos.toDouble() / safeDur.toDouble()) * 10000).toInt().coerceIn(0, 10000)
-        } else 0
-        views.setProgressBar(R.id.widget_antidop_progress, 10000, progress, false)
-        views.setTextViewText(R.id.widget_antidop_pos, WidgetBitmapUtils.formatDurationMs(safePos))
-        views.setTextViewText(R.id.widget_antidop_dur, WidgetBitmapUtils.formatDurationMs(safeDur))
-
-        val openAppIntent = getOpenAppIntent()
-        views.setOnClickPendingIntent(R.id.widget_antidop_root, openAppIntent)
-        views.setOnClickPendingIntent(R.id.widget_antidop_cover, openAppIntent)
-        views.setOnClickPendingIntent(R.id.widget_antidop_info, openAppIntent)
-        views.setOnClickPendingIntent(R.id.widget_antidop_like, getLikeIntent())
-        views.setOnClickPendingIntent(R.id.widget_antidop_prev, getPreviousIntent())
-        views.setOnClickPendingIntent(R.id.widget_antidop_play_pause, getPlayPauseIntent())
-        views.setOnClickPendingIntent(R.id.widget_antidop_next, getNextIntent())
-        return views
-    }
-
-    private fun createAntidopLyricsRemoteViews(
-        backdropBitmap: Bitmap,
-        activeText: String,
-        nextText: String,
-        footer: String
-    ): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_antidop_lyrics)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            views.setInt(R.id.widget_antidop_lyrics_root, "setBackgroundResource", R.drawable.bg_antidop_widget_clip)
-            views.setBoolean(R.id.widget_antidop_lyrics_root, "setClipToOutline", true)
-        } else {
-            views.setInt(R.id.widget_antidop_lyrics_root, "setBackgroundResource", android.R.color.transparent)
-        }
-        views.setImageViewBitmap(R.id.widget_antidop_lyrics_backdrop, backdropBitmap)
-        views.setTextViewText(R.id.widget_antidop_lyrics_active, activeText)
-        views.setTextViewText(R.id.widget_antidop_lyrics_next, nextText)
-        views.setTextViewText(R.id.widget_antidop_lyrics_footer, footer)
-        val openAppIntent = getOpenAppIntent()
-        views.setOnClickPendingIntent(R.id.widget_antidop_lyrics_root, openAppIntent)
-        return views
-    }
-
-    private fun formatPlayCount(count: Int): String {
-        val digits = count.toString()
-        val sb = StringBuilder()
-        digits.forEachIndexed { index, ch ->
-            if (index > 0 && (digits.length - index) % 3 == 0) sb.append('.')
-            sb.append(ch)
-        }
-        return sb.toString()
     }
 
     private fun createAuralysLandscapeRemoteViews(

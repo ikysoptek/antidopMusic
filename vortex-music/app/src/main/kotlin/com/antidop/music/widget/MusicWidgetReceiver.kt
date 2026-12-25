@@ -42,18 +42,16 @@ class MusicWidgetReceiver : AppWidgetProvider() {
             // Even when service isn't running, show default content when user adds widget
             // This ensures widget displays properly before user opens the app
             appWidgetIds.forEach { widgetId ->
-                val views = RemoteViews(context.packageName, R.layout.widget_antidop_player)
-                views.setTextViewText(R.id.widget_antidop_title, context.getString(R.string.no_song_playing))
-                views.setTextViewText(R.id.widget_antidop_artist, context.getString(R.string.tap_to_open))
-                views.setImageViewResource(R.id.widget_antidop_play_pause, R.drawable.ic_antidop_widget_play)
-                views.setImageViewResource(R.id.widget_antidop_like, R.drawable.ic_widget_auralys_heart_outline)
-                views.setOnClickPendingIntent(R.id.widget_antidop_root, getOpenAppIntent(context))
-                views.setOnClickPendingIntent(R.id.widget_antidop_cover, getOpenAppIntent(context))
-                views.setOnClickPendingIntent(R.id.widget_antidop_info, getOpenAppIntent(context))
-                views.setOnClickPendingIntent(R.id.widget_antidop_play_pause, getActionIntent(context, ACTION_PLAY_PAUSE))
-                views.setOnClickPendingIntent(R.id.widget_antidop_prev, getActionIntent(context, ACTION_PREVIOUS))
-                views.setOnClickPendingIntent(R.id.widget_antidop_next, getActionIntent(context, ACTION_NEXT))
-                views.setOnClickPendingIntent(R.id.widget_antidop_like, getActionIntent(context, ACTION_LIKE))
+                val views = RemoteViews(context.packageName, R.layout.widget_music_player)
+                views.setTextViewText(R.id.widget_song_title, context.getString(R.string.no_song_playing))
+                views.setTextViewText(R.id.widget_artist_name, context.getString(R.string.tap_to_open))
+                views.setImageViewResource(R.id.widget_play_pause, R.drawable.ic_widget_play_dark)
+                views.setImageViewResource(R.id.widget_like_button, R.drawable.ic_widget_heart_outline_nav)
+                views.setOnClickPendingIntent(R.id.widget_album_art, getOpenAppIntent(context))
+                views.setOnClickPendingIntent(R.id.widget_play_pause, getActionIntent(context, ACTION_PLAY_PAUSE))
+                views.setOnClickPendingIntent(R.id.widget_previous, getActionIntent(context, ACTION_PREVIOUS))
+                views.setOnClickPendingIntent(R.id.widget_next, getActionIntent(context, ACTION_NEXT))
+                views.setOnClickPendingIntent(R.id.widget_like_button, getActionIntent(context, ACTION_LIKE))
                 appWidgetManager.updateAppWidget(widgetId, views)
             }
         }

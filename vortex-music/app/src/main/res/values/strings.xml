@@ -358,7 +358,7 @@
     <string name="queue_searched_songs">Lagu yang dicari</string>
     <string name="music_player">Antidop Musik</string>
     <string name="video_player">Pemutar Video</string>
-    <string name="widget_music_player">Antidop Pemutar</string>
+    <string name="widget_music_player">Pemutar Musik</string>
     <string name="widget_song_title">Judul lagu</string>
     <string name="widget_artist_name">Nama Artis</string>
     <string name="widget_album_art">Seni album</string>
@@ -377,7 +377,7 @@
     <string name="widget_wide_play_pause">Putar / Jeda</string>
     <string name="widget_wide_like_button">Suka</string>
     <string name="widget_wide_play_container">Putar</string>
-    <string name="widget_music_player_desc">Cover besar, latar blur, kontrol dan progress lagu yang sedang diputar</string>
+    <string name="widget_music_player_desc">Kontrol musik Anda dengan tombol putar/jeda, lewati, dan suka</string>
     <string name="widget_lyrics_name">Antidop Lirik</string>
     <string name="widget_lyrics_desc">Baris lirik aktif dan berikutnya mengikuti lagu yang sedang diputar</string>
     <string name="widget_lyrics_empty_title">Antidop Musik</string>

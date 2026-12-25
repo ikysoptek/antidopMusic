@@ -566,7 +566,7 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
-        <!-- Antidop Pemutar Widget (pengganti semua widget pemutar lama) -->
+        <!-- Music Widget -->
         <receiver
             android:name=".widget.MusicWidgetReceiver"
             android:exported="true"
@@ -582,26 +582,81 @@
 
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/antidop_player_widget_info" />
+                android:resource="@xml/music_widget_info" />
         </receiver>
 
-        <!-- Antidop Lirik Widget -->
+        <!-- Compact Square Widget -->
         <receiver
-            android:name=".widget.LyricsWidgetReceiver"
+            android:name=".widget.CompactSquareWidgetReceiver"
             android:exported="true"
-            android:label="@string/widget_lyrics_name">
+            android:label="@string/widget_compact_square">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.antidop.music.widget.COMPACT_SQUARE_PLAY_PAUSE" />
+                <action android:name="com.antidop.music.widget.COMPACT_SQUARE_PREVIOUS" />
+                <action android:name="com.antidop.music.widget.COMPACT_SQUARE_NEXT" />
+                <action android:name="com.antidop.music.widget.COMPACT_SQUARE_UPDATE" />
             </intent-filter>
 
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/antidop_lyrics_widget_info" />
+                android:resource="@xml/compact_square_widget_info" />
         </receiver>
 
+        <!-- Compact Wide Widget -->
+        <receiver
+            android:name=".widget.CompactWideWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_compact_wide">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.antidop.music.widget.COMPACT_WIDE_PLAY_PAUSE" />
+                <action android:name="com.antidop.music.widget.COMPACT_WIDE_LIKE" />
+                <action android:name="com.antidop.music.widget.COMPACT_WIDE_UPDATE" />
+            </intent-filter>
 
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/compact_wide_widget_info" />
+        </receiver>
 
+        <!-- Liquid Glass Player Widget (4x2 Resizable) -->
+        <receiver
+            android:name=".widget.LiquidGlassWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_liquid_glass">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_PLAY_PAUSE" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_LIKE" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_NEXT" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_PREVIOUS" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_UPDATE" />
+            </intent-filter>
 
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/liquid_glass_widget_info" />
+        </receiver>
+
+        <!-- Liquid Glass Pill Widget (4x1 Wide) -->
+        <receiver
+            android:name=".widget.LiquidGlassWideWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_liquid_glass_wide">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_WIDE_PLAY_PAUSE" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_WIDE_LIKE" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_WIDE_NEXT" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_WIDE_PREVIOUS" />
+                <action android:name="com.antidop.music.widget.LIQUID_GLASS_WIDE_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/liquid_glass_wide_widget_info" />
+        </receiver>
 
         <!-- Photo Gallery Widgets (ported from Vortex lama) -->
         <receiver
@@ -662,7 +717,40 @@
             </intent-filter>
         </activity>
 
+        <!-- Auralys Blur + Streak Widgets (ported from Vortex lama) -->
+        <receiver
+            android:name=".widget.AuralysBlurWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_auralys_blur">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.antidop.music.widget.AURALYS_PLAY_PAUSE" />
+                <action android:name="com.antidop.music.widget.AURALYS_LIKE" />
+                <action android:name="com.antidop.music.widget.AURALYS_NEXT" />
+                <action android:name="com.antidop.music.widget.AURALYS_PREVIOUS" />
+                <action android:name="com.antidop.music.widget.AURALYS_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/auralys_blur_widget_info" />
+        </receiver>
 
+        <receiver
+            android:name=".widget.AuralysBlurSquareWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_auralys_blur_square">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.antidop.music.widget.AURALYS_PLAY_PAUSE" />
+                <action android:name="com.antidop.music.widget.AURALYS_LIKE" />
+                <action android:name="com.antidop.music.widget.AURALYS_NEXT" />
+                <action android:name="com.antidop.music.widget.AURALYS_PREVIOUS" />
+                <action android:name="com.antidop.music.widget.AURALYS_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/auralys_blur_square_widget_info" />
+        </receiver>
 
         <!-- Streak Musik Widget (ported from Vortex lama) -->
         <receiver
