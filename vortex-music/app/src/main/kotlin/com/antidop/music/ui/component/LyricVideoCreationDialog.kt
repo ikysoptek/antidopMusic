@@ -69,6 +69,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -176,19 +177,19 @@ private fun studioIsDark(): Boolean =
 
 @Composable
 private fun studioBg(): Color =
-    if (studioIsDark()) Color(0xFF0C0F16) else Color(0xFFF4F6F9)
+    if (studioIsDark()) Color(0xE6121216) else Color(0xE6F7F7FA)
 
 @Composable
 private fun studioCard(): Color =
-    if (studioIsDark()) Color(0xFF171C26) else Color.White
+    if (studioIsDark()) Color.White.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.55f)
 
 @Composable
 private fun studioCardAlt(): Color =
-    if (studioIsDark()) Color(0xFF1F2634) else Color(0xFFE9EEF5)
+    if (studioIsDark()) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.78f)
 
 @Composable
 private fun studioStroke(): Color =
-    if (studioIsDark()) Color.White.copy(alpha = 0.09f) else Color(0xFF0C0F16).copy(alpha = 0.10f)
+    if (studioIsDark()) Color.White.copy(alpha = 0.13f) else Color(0xFF141416).copy(alpha = 0.09f)
 
 @Composable
 private fun studioText(): Color =
@@ -196,11 +197,11 @@ private fun studioText(): Color =
 
 @Composable
 private fun studioMuted(): Color =
-    if (studioIsDark()) Color(0xFF9AA6B8) else Color(0xFF5B6B82)
+    if (studioIsDark()) Color(0xFFA8A8B3) else Color(0xFF5F5F6B)
 
 @Composable
 private fun studioAccentSoft(): Color =
-    if (studioIsDark()) Color(0xFF3D0E18) else Color(0xFFFFE1E5)
+    if (studioIsDark()) AntidopStudio.Accent.copy(alpha = 0.13f) else Color(0xFFFFE1E5)
 
 @Composable
 private fun studioOnAccentSoft(): Color =
@@ -223,31 +224,18 @@ private fun antidopSliderColors() = SliderDefaults.colors(
     inactiveTrackColor = studioStroke()
 )
 
-// Kepala seksi bernomor: pill gradasi merah + judul + garis penutup.
+// Kepala seksi: judul bersih + garis rambut. Chip nomor dibuang.
 @Composable
 private fun AntidopSectionHeader(
-    number: String,
+    @Suppress("UNUSED_PARAMETER") number: String,
     title: String,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(AntidopStudio.Gradient)
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-        ) {
-            Text(
-                text = number,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.White
-            )
-        }
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
@@ -265,20 +253,10 @@ private fun AntidopSectionHeader(
     }
 }
 
-// Sub-kepala panel: batang merah vertikal + judul.
+// Sub-kepala panel: judul bersih saja.
 @Composable
 private fun AntidopSubHeader(title: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(16.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(AntidopStudio.BarGradient)
-        )
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
@@ -307,7 +285,7 @@ private fun AntidopSelectMark(selected: Boolean, modifier: Modifier = Modifier) 
             .clip(CircleShape)
             .then(
                 if (selected) {
-                    Modifier.background(AntidopStudio.Gradient)
+                    Modifier.background(AntidopStudio.Accent.copy(alpha = 0.16f))
                 } else {
                     Modifier.background(studioCardAlt())
                 }
@@ -323,7 +301,7 @@ private fun AntidopSelectMark(selected: Boolean, modifier: Modifier = Modifier) 
             Icon(
                 painter = painterResource(R.drawable.check),
                 contentDescription = null,
-                tint = Color.White,
+                tint = AntidopStudio.Accent,
                 modifier = Modifier.size(13.dp)
             )
         }
@@ -683,12 +661,22 @@ fun LyricVideoCreationDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.78f))
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .background(Color.Black.copy(alpha = 0.72f)),
             contentAlignment = Alignment.BottomCenter
         ) {
+            if (!mediaMetadata.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = mediaMetadata.thumbnailUrl,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().blur(64.dp),
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.5f
+                )
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+            }
             Card(
                 modifier = Modifier
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
                     .heightIn(max = 820.dp)
@@ -703,13 +691,6 @@ fun LyricVideoCreationDialog(
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // Garis aksen merah-hitam + drag handle sheet Antidop.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .background(AntidopStudio.Gradient)
-                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -732,14 +713,6 @@ fun LyricVideoCreationDialog(
                             .padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(5.dp)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(AntidopStudio.BarGradient)
-                        )
-                        Spacer(Modifier.width(12.dp))
                         Text(
                             text = com.antidop.music.utils.AppLocaleManager.localized("Lyric Video Studio", "Studio Video Lirik"),
                             style = MaterialTheme.typography.titleLarge,
@@ -1641,7 +1614,7 @@ fun LyricVideoCreationDialog(
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .then(
                                                     if (isLyricsCodeSelected) {
-                                                        Modifier.background(AntidopStudio.Gradient)
+                                                        Modifier.background(AntidopStudio.Accent.copy(alpha = 0.16f))
                                                     } else {
                                                         Modifier.background(studioCardAlt())
                                                     }
@@ -1651,7 +1624,7 @@ fun LyricVideoCreationDialog(
                                             Icon(
                                                 painter = painterResource(R.drawable.ic_code),
                                                 contentDescription = "LyricsCode Style",
-                                                tint = Color.White,
+                                                tint = if (isLyricsCodeSelected) AntidopStudio.Accent else studioMuted(),
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -2215,7 +2188,7 @@ fun LyricVideoCreationDialog(
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .then(
                                                     if (isCyberOrbitSelected) {
-                                                        Modifier.background(AntidopStudio.Gradient)
+                                                        Modifier.background(AntidopStudio.Accent.copy(alpha = 0.16f))
                                                     } else {
                                                         Modifier.background(studioCardAlt())
                                                     }
@@ -2225,7 +2198,7 @@ fun LyricVideoCreationDialog(
                                             Icon(
                                                 painter = painterResource(R.drawable.movie),
                                                 contentDescription = "Cyber Orbit HUD Style",
-                                                tint = Color.White,
+                                                tint = if (isCyberOrbitSelected) AntidopStudio.Accent else studioMuted(),
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -2851,10 +2824,11 @@ fun LyricVideoCreationDialog(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(52.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(50),
                                 border = BorderStroke(1.dp, studioStroke()),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = studioMuted()
+                                    containerColor = studioCard(),
+                                    contentColor = studioText()
                                 )
                             ) {
                                 Text(
@@ -3072,10 +3046,10 @@ fun LyricVideoCreationDialog(
                                 modifier = Modifier
                                     .weight(1.7f)
                                     .height(52.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(50),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color.Transparent,
-                                    contentColor = Color.White
+                                    contentColor = Color(0xFF141416)
                                 ),
                                 contentPadding = PaddingValues(0.dp),
                                 elevation = ButtonDefaults.buttonElevation(
@@ -3086,14 +3060,15 @@ fun LyricVideoCreationDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(AntidopStudio.Gradient),
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.96f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
                                             painter = painterResource(R.drawable.movie),
                                             contentDescription = null,
-                                            tint = Color.White,
+                                            tint = Color(0xFF141416),
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(Modifier.width(8.dp))
@@ -3103,7 +3078,7 @@ fun LyricVideoCreationDialog(
                                                 "Mulai Render (${renderDurationSec}d)"
                                             ),
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = Color.White,
+                                            color = Color(0xFF141416),
                                             maxLines = 1
                                         )
                                     }
@@ -3283,9 +3258,9 @@ private fun StyleOptionCard(
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) studioAccentSoft() else studioCard(),
+        color = if (selected) studioCardAlt() else studioCard(),
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
+            width = if (selected) 1.2.dp else 1.dp,
             color = if (selected) AntidopStudio.Accent else studioStroke()
         )
     ) {
@@ -3305,7 +3280,7 @@ private fun StyleOptionCard(
                         .clip(RoundedCornerShape(12.dp))
                         .then(
                             if (selected) {
-                                Modifier.background(AntidopStudio.Gradient)
+                                Modifier.background(AntidopStudio.Accent.copy(alpha = 0.16f))
                             } else {
                                 Modifier.background(studioCardAlt())
                             }
@@ -3315,7 +3290,7 @@ private fun StyleOptionCard(
                     Icon(
                         painter = painterResource(iconRes),
                         contentDescription = null,
-                        tint = if (selected) Color.White else studioMuted(),
+                        tint = if (selected) AntidopStudio.Accent else studioMuted(),
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -3339,20 +3314,6 @@ private fun StyleOptionCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            // Strip aksen mini di kaki kartu: gradasi merah saat terpilih.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .then(
-                        if (selected) {
-                            Modifier.background(AntidopStudio.Gradient)
-                        } else {
-                            Modifier.background(studioStroke())
-                        }
-                    )
-            )
         }
     }
 }
@@ -3981,7 +3942,7 @@ private fun StudioLaunchRow(
                     .clip(RoundedCornerShape(12.dp))
                     .then(
                         if (selected) {
-                            Modifier.background(AntidopStudio.Gradient)
+                            Modifier.background(AntidopStudio.Accent.copy(alpha = 0.16f))
                         } else {
                             Modifier.background(studioCardAlt())
                         }
@@ -3991,7 +3952,7 @@ private fun StudioLaunchRow(
                 Icon(
                     painter = painterResource(R.drawable.movie),
                     contentDescription = title,
-                    tint = if (selected) Color.White else studioMuted(),
+                    tint = if (selected) AntidopStudio.Accent else studioMuted(),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -4180,14 +4141,6 @@ private fun CodeOptionField(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(20.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(AntidopStudio.BarGradient)
-            )
-            Spacer(Modifier.width(10.dp))
             BasicTextField(
                 value = value,
                 onValueChange = onChange,
