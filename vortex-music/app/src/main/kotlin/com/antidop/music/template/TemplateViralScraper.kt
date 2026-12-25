@@ -484,7 +484,7 @@ object TemplateViralScraper {
         }
         webResult.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         val webResponse = webResult.getOrNull()
-        val response = if (webResponse != null && webResponse.status >= 0) {
+        val response = if (webResponse != null && webResponse.code >= 0) {
             webResponse
         } else {
             val r = http.newCall(rb.build()).execute()
