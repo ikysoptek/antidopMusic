@@ -55,7 +55,7 @@ internal fun Modifier.liquidGlass(
             val ratio = src.height.toFloat() / src.width.coerceAtLeast(1)
             fun scaled(from: Bitmap, w: Int) =
                 Bitmap.createScaledBitmap(from, w, (w * ratio).roundToInt().coerceAtLeast(1), true)
-            scaled(scaled(scaled(src, 180), 72), 216).asImageBitmap()
+            scaled(scaled(scaled(scaled(src, 420), 180), 72), 216).asImageBitmap()
         }
     }
     return this
