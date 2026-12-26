@@ -505,9 +505,32 @@ fun PlayerActiveLyricLine(
     val idx = lines.syncActiveIndex(pos + KARAOKE_LEAD_MS)
     if (idx < 0) return
     val line = lines[idx]
-    if (!karaokeMode) {
+    // Kedua mode tersorot mengikuti nyanyian; "Baris sekarang" tambah pudar
+    // halus saat baris berganti.
+    val sweep: @Composable (Int, Modifier) -> Unit = { index, textModifier ->
+        lines.getOrNull(index)?.let { current ->
+            val words = remember(current, index, lines) {
+                karaokeWords(current, lines.getOrNull(index + 1)?.time)
+            }
+            KaraokeLyricText(
+                words = words,
+                positionProvider = lyricClock,
+                modifier = textModifier,
+                fontSize = fontSize,
+                lineHeight = fontSize * 1.25f,
+                fontWeight = FontWeight.Bold,
+                color = color,
+                dimAlpha = 0.45f,
+                maxLines = 2,
+                shadow = null,
+            )
+        }
+    }
+    if (karaokeMode) {
+        sweep(idx, modifier)
+    } else {
         androidx.compose.animation.AnimatedContent(
-            targetState = line,
+            targetState = idx,
             transitionSpec = {
                 androidx.compose.animation.fadeIn(
                     androidx.compose.animation.core.tween(280)
@@ -517,35 +540,8 @@ fun PlayerActiveLyricLine(
             },
             label = "coverLyricLine",
             modifier = modifier,
-        ) { current ->
-            Text(
-                text = current.text,
-                color = color,
-                fontSize = fontSize,
-                lineHeight = fontSize * 1.25f,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        return
+        ) { index -> sweep(index, Modifier) }
     }
-    val words = remember(line, idx, lines) {
-        karaokeWords(line, lines.getOrNull(idx + 1)?.time)
-    }
-    KaraokeLyricText(
-        words = words,
-        positionProvider = lyricClock,
-        modifier = modifier,
-        fontSize = fontSize,
-        lineHeight = fontSize * 1.25f,
-        fontWeight = FontWeight.Bold,
-        color = color,
-        dimAlpha = 0.45f,
-        maxLines = 2,
-        shadow = null,
-    )
 }
 
 /** Pill format & bitrate, mis. "Opus • 135 kbps". */

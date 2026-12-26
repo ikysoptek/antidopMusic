@@ -7,6 +7,22 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import kotlin.math.abs
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.Icons
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -104,24 +120,51 @@ fun IslandSettingsScreen(navController: NavController) {
         }
     }
 
-    VxPage(title = "Dynamic Island", subtitle = "Kapsul lirik dan widget", onBack = { navController.navigateUp() }) {
-        item {
-            VxCard {
-                Box(Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.TopCenter) {
-                    Box(
-                        Modifier
-                            .padding(top = (topOffset / 2).dp)
-                            .offset(x = (offsetX / 2).dp)
-                            .graphicsLayer {
-                                scaleX = scale; scaleY = scale
-                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-                            }
-                    ) {
-                        IslandPreview(style, mode, Color(bgInt), Color(accentInt), glow)
+    var page by rememberSaveable { mutableStateOf("main") }
+    BackHandler(enabled = page != "main") { page = "main" }
+
+    val sizes = listOf("Kecil" to 0.8f, "Sedang" to 1.0f, "Besar" to 1.2f, "Jumbo" to 1.4f)
+    val sizeValue = sizes.minByOrNull { abs(it.second - scale) }!!.second
+    val sizeName = sizes.first { it.second == sizeValue }.first
+    val modeName = when (mode) {
+        DynamicIslandMode.KECIL -> "Kapsul"
+        DynamicIslandMode.SEDANG -> "Kartu"
+        DynamicIslandMode.BOLA -> "Sampul"
+    }
+    val preview: @Composable () -> Unit = {
+        PhoneTop {
+            Box(
+                Modifier
+                    .padding(top = (24 + topOffset / 4).dp)
+                    .offset(x = (offsetX / 3).dp)
+                    .graphicsLayer {
+                        scaleX = scale; scaleY = scale
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                     }
-                }
+            ) {
+                IslandPreview(style, mode, Color(bgInt), Color(accentInt), glow)
             }
         }
+    }
+    val title = when (page) {
+        "style" -> "Gaya dan preset"
+        "color" -> "Warna dan cahaya"
+        "shape" -> "Bentuk"
+        "place" -> "Letak dan ukuran"
+        "widget" -> "Widget"
+        else -> "Dynamic Island"
+    }
+
+    // key(page): tiap halaman punya posisi gulir sendiri.
+    key(page) {
+        VxPage(
+            title = title,
+            subtitle = if (page == "main") "Kapsul lirik dan widget" else null,
+            onBack = { if (page == "main") navController.navigateUp() else page = "main" },
+        ) {
+            when (page) {
+                "main" -> {
+                    item { preview() }
         item {
             VxCard {
                 VxToggleRow(
@@ -144,6 +187,42 @@ fun IslandSettingsScreen(navController: NavController) {
                 }
             }
         }
+                    item {
+                        VxLabel("Atur")
+                        Spacer(Modifier.height(6.dp))
+                        VxCard {
+                            SettingRow(Icons.Rounded.Style, "Gaya dan preset", preset.ifEmpty { null }) { page = "style" }
+                            SettingRow(Icons.Rounded.Palette, "Warna dan cahaya") { page = "color" }
+                            SettingRow(Icons.Rounded.ViewAgenda, "Bentuk", modeName) { page = "shape" }
+                            SettingRow(Icons.Rounded.OpenWith, "Letak dan ukuran", sizeName) { page = "place" }
+                        }
+                    }
+                    item {
+                        VxCard {
+                            SettingRow(Icons.Rounded.RestartAlt, "Atur ulang Dynamic Island", chevron = false) {
+                        scope.launch {
+                            context.dataStore.edit { p ->
+                                listOf(
+                                    DynamicIslandThemeKey, DynamicIslandModeKey, DynamicIslandPresetKey, DynamicIslandBgColorKey,
+                                    DynamicIslandAccentColorKey, DynamicIslandUseDynamicAccentKey, DynamicIslandUseDynamicBgKey,
+                                    DynamicIslandBorderGlowKey, DynamicIslandBlurRadiusKey, DynamicIslandTopOffsetKey,
+                                    DynamicIslandOffsetXKey, DynamicIslandScaleKey
+                                ).forEach { k -> p.remove(k) }
+                            }
+                        }
+                            }
+                        }
+                    }
+                    item {
+                        VxLabel("Widget")
+                        Spacer(Modifier.height(6.dp))
+                        VxCard {
+                            SettingRow(Icons.Rounded.Widgets, "Tambah widget") { page = "widget" }
+                        }
+                    }
+                }
+                "style" -> {
+                    item { preview() }
         item {
             VxLabel("Gaya")
             Spacer(Modifier.height(6.dp))
@@ -177,6 +256,9 @@ fun IslandSettingsScreen(navController: NavController) {
                 }
             }
         }
+                }
+                "color" -> {
+                    item { preview() }
         item {
             VxLabel("Warna dan cahaya")
             Spacer(Modifier.height(6.dp))
@@ -187,6 +269,9 @@ fun IslandSettingsScreen(navController: NavController) {
                 VxSliderRow("Blur kaca", "$blur", blur.toFloat(), 0f..48f, onChange = { setBlur(it.toInt()) })
             }
         }
+                }
+                "shape" -> {
+                    item { preview() }
         item {
             VxLabel("Kapsul, kartu, dan sampul")
             Spacer(Modifier.height(6.dp))
@@ -201,66 +286,56 @@ fun IslandSettingsScreen(navController: NavController) {
                 )
             }
         }
-        item {
-            VxLabel("Letak dan ukuran")
-            Spacer(Modifier.height(6.dp))
-            VxCard {
-                // Papan seret kapsul
-                Box(
-                    Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(18.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, drag ->
-                                change.consume()
-                                setOffsetX((offsetX + (drag.x / density * 0.5f).toInt()).coerceIn(-160, 160))
-                                setTop((topOffset + (drag.y / density * 0.5f).toInt()).coerceIn(0, 120))
-                            }
-                        }
-                ) {
-                    Box(
-                        Modifier.align(Alignment.TopCenter)
-                            .padding(top = (6 + topOffset / 3).dp)
-                            .offset(x = (offsetX / 3).dp)
-                            .size(width = 86.dp, height = 22.dp)
-                            .clip(CircleShape).background(Color.White.copy(alpha = 0.85f))
-                    )
-                    Text(
-                        "Seret kapsul", color = Color.White.copy(alpha = 0.4f), fontSize = 12.sp,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
-                    )
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    NudgeButton("\u2190") { setOffsetX((offsetX - 4).coerceIn(-160, 160)) }
-                    NudgeButton("\u2191") { setTop((topOffset - 4).coerceIn(0, 120)) }
-                    NudgeButton("\u2193") { setTop((topOffset + 4).coerceIn(0, 120)) }
-                    NudgeButton("\u2192") { setOffsetX((offsetX + 4).coerceIn(-160, 160)) }
-                }
-                VxSliderRow("Jarak atas", "$topOffset dp", topOffset.toFloat(), 0f..120f, onChange = { setTop(it.toInt()) })
-                VxSliderRow("Ukuran", String.format(Locale.US, "%.2f\u00D7", scale), scale, 0.7f..1.4f, onChange = { setScale((it * 20f).toInt() / 20f) })
-            }
-        }
-        item {
-            VxCard {
-                Text("Atur ulang", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("Kembalikan gaya, warna, letak, dan ukuran ke bawaan.", color = Color.White.copy(alpha = 0.55f), fontSize = 12.5.sp)
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable {
-                        scope.launch {
-                            context.dataStore.edit { p ->
-                                listOf(
-                                    DynamicIslandThemeKey, DynamicIslandModeKey, DynamicIslandPresetKey, DynamicIslandBgColorKey,
-                                    DynamicIslandAccentColorKey, DynamicIslandUseDynamicAccentKey, DynamicIslandUseDynamicBgKey,
-                                    DynamicIslandBorderGlowKey, DynamicIslandBlurRadiusKey, DynamicIslandTopOffsetKey,
-                                    DynamicIslandOffsetXKey, DynamicIslandScaleKey
-                                ).forEach { k -> p.remove(k) }
-                            }
+                "place" -> {
+                    item {
+                        Text(
+                            "Seret kapsul ke tempatnya",
+                            color = Color.White.copy(alpha = 0.6f),
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    item {
+                        PlacementBoard(
+                            offsetX = offsetX, topOffset = topOffset, scale = scale,
+                            onMove = { x, y -> setOffsetX(x); setTop(y) },
+                        )
+                    }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                        ) {
+                            NudgeButton("\u2039") { setOffsetX((offsetX - 4).coerceIn(-160, 160)) }
+                            NudgeButton("\u2191") { setTop((topOffset - 4).coerceIn(0, 120)) }
+                            NudgeButton("\u2193") { setTop((topOffset + 4).coerceIn(0, 120)) }
+                            NudgeButton("\u203A") { setOffsetX((offsetX + 4).coerceIn(-160, 160)) }
                         }
-                    }.padding(horizontal = 20.dp, vertical = 10.dp)
-                ) { Text("Atur ulang", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
-            }
-        }
+                    }
+                    item {
+                        VxCard {
+                            VxSliderRow("Jarak dari atas", "$topOffset dp", topOffset.toFloat(), 0f..120f, onChange = { setTop(it.toInt()) })
+                            Spacer(Modifier.height(8.dp))
+                            Text("Ukuran", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(8.dp))
+                            VxSegmented(options = sizes, selected = sizeValue, onSelect = { setScale(it) })
+                            Spacer(Modifier.height(10.dp))
+                            SettingRow(Icons.Rounded.PhoneAndroid, "Taruh di kamera depan", chevron = false) {
+                                setOffsetX(0); setTop(0)
+                                Toast.makeText(context, "Kapsul ditaruh di dekat kamera depan", Toast.LENGTH_SHORT).show()
+                            }
+                            SettingRow(Icons.Rounded.MyLocation, "Kembali ke tengah", chevron = false) { setOffsetX(0) }
+                        }
+                    }
+                    item {
+                        Text(
+                            "Posisi mendatar dan jarak dari atas disimpan terpisah.",
+                            color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                    }
+                }
+                "widget" -> {
         item {
             VxLabel("Widget")
             Spacer(Modifier.height(6.dp))
@@ -286,6 +361,106 @@ fun IslandSettingsScreen(navController: NavController) {
                 }
             }
         }
+                }
+            }
+        }
+    }
+}
+
+/** Bagian atas ponsel mini: baterai, kamera, lalu kapsul. */
+@Composable
+private fun PhoneTop(content: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(128.dp).clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF15212B)),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        PhoneStatus()
+        content()
+    }
+}
+
+@Composable
+private fun PhoneStatus() {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            repeat(3) {
+                Box(Modifier.size(width = 8.dp, height = 3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.6f)))
+            }
+        }
+        Box(Modifier.align(Alignment.Center).size(10.dp).clip(CircleShape).background(Color.Black))
+        Box(
+            Modifier.align(Alignment.CenterEnd).size(width = 16.dp, height = 8.dp)
+                .clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.6f))
+        )
+    }
+}
+
+/** Layar ponsel mini tempat kapsul diseret. */
+@Composable
+private fun PlacementBoard(
+    offsetX: Int,
+    topOffset: Int,
+    scale: Float,
+    onMove: (Int, Int) -> Unit,
+) {
+    val currentX by rememberUpdatedState(offsetX)
+    val currentY by rememberUpdatedState(topOffset)
+    val move by rememberUpdatedState(onMove)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.width(230.dp).height(380.dp).clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF15212B))
+                .pointerInput(Unit) {
+                    var x = 0f
+                    var y = 0f
+                    detectDragGestures(
+                        onDragStart = { x = currentX.toFloat(); y = currentY.toFloat() },
+                    ) { change, drag ->
+                        change.consume()
+                        x = (x + drag.x / density * 2f).coerceIn(-160f, 160f)
+                        y = (y + drag.y / density).coerceIn(0f, 120f)
+                        move(x.toInt(), y.toInt())
+                    }
+                },
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(Modifier.width(1.dp).height(380.dp).background(Color.White.copy(alpha = 0.10f)))
+            PhoneStatus()
+            Box(
+                Modifier.padding(top = (26 + topOffset).dp)
+                    .offset(x = (offsetX / 2).dp)
+                    .size(width = (80f * scale).dp, height = (22f * scale).dp)
+                    .clip(CircleShape).background(Color.Black)
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(
+    icon: ImageVector,
+    title: String,
+    value: String? = null,
+    chevron: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (value != null) Text(value, color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+        if (chevron) Text("  \u203A", color = Color.White.copy(alpha = 0.6f), fontSize = 20.sp)
     }
 }
 
