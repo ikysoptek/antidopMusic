@@ -90,6 +90,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -463,8 +465,20 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         var baseY: Float? = null
         val listener = object : SensorEventListener {
             override fun onSensorChanged(e: SensorEvent) {
-                val gx = e.values[0]
-                val gy = e.values[1]
+                val gx: Float
+                val gy: Float
+                if (e.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR) {
+                    // Arah gravitasi dari fusi gyro: halus dan tanpa lag.
+                    val m = FloatArray(9)
+                    SensorManager.getRotationMatrixFromVector(
+                        m, e.values.copyOf(minOf(e.values.size, 4)),
+                    )
+                    gx = m[6] * SensorManager.GRAVITY_EARTH
+                    gy = m[7] * SensorManager.GRAVITY_EARTH
+                } else {
+                    gx = e.values[0]
+                    gy = e.values[1]
+                }
                 @Suppress("DEPRECATION")
                 val rotation = windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_90
                 val mapped = when (rotation) {
@@ -492,8 +506,13 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     return if (a < 0.015f) 0f
                     else (if (v < 0f) -1f else 1f) * (a - 0.015f) / 0.985f
                 }
-                tx = tilt.targetX + (soft(tx) - tilt.targetX) * 0.16f
-                ty = tilt.targetY + (soft(ty) - tilt.targetY) * 0.16f
+                // Tanpa gyro, akselerometer berisik: saring kuat saat
+                // HP hampir diam, longgarkan saat benar-benar digerakkan.
+                fun gain(delta: Float): Float =
+                    if (e.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR) 0.55f
+                    else (0.08f + abs(delta) * 1.6f).coerceAtMost(0.5f)
+                tx = tilt.targetX + (soft(tx) - tilt.targetX) * gain(soft(tx) - tilt.targetX)
+                ty = tilt.targetY + (soft(ty) - tilt.targetY) * gain(soft(ty) - tilt.targetY)
                 if (tx != tilt.targetX || ty != tilt.targetY) {
                     tilt.targetX = tx
                     tilt.targetY = ty
@@ -505,7 +524,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
         if (effectiveMotion) {
-            val sensor = manager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            val sensor = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                ?: manager.getDefaultSensor(Sensor.TYPE_GRAVITY)
                 ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             // ~30Hz cukup untuk tilt halus; SENSOR_DELAY_GAME (50-100Hz)
             // hanya membakar CPU/baterai untuk gerak sekecil ini.
@@ -528,16 +548,16 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 lastFrame = frame
                 val tx = if (effectiveMotion) tilt.targetX.coerceIn(-1f, 1f) else 0f
                 val ty = if (effectiveMotion) tilt.targetY.coerceIn(-1f, 1f) else 0f
-                // Spring kritis-teredam (k=72, c=17, zeta~1): mengejar
-                // target secepat mungkin TANPA overshoot/mantul —
-                // goyangan terasa cair seperti referensi.
-                tilt.velX += ((tx - tilt.curX) * 72f - tilt.velX * 17f) * dt
-                tilt.curX += tilt.velX * dt
-                tilt.velY += ((ty - tilt.curY) * 72f - tilt.velY * 17f) * dt
-                tilt.curY += tilt.velY * dt
+                // Pelacakan eksponensial per frame (±55 ms): sinkron
+                // dengan gerakan HP, stabil di 60/90/120 Hz, tanpa mantul.
+                val follow = 1f - kotlin.math.exp(-dt * 18f)
+                tilt.velX = (tx - tilt.curX) * follow
+                tilt.curX += tilt.velX
+                tilt.velY = (ty - tilt.curY) * follow
+                tilt.curY += tilt.velY
                 tiltTick.longValue = frame
                 if (abs(tx - tilt.curX) < 0.0015f && abs(ty - tilt.curY) < 0.0015f &&
-                    abs(tilt.velX) < 0.01f && abs(tilt.velY) < 0.01f
+                    abs(tilt.velX) < 0.001f && abs(tilt.velY) < 0.001f
                 ) {
                     tilt.curX = tx
                     tilt.curY = ty
@@ -649,8 +669,10 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         }
     }
 
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
     Box(
         Modifier.fillMaxSize()
+            .onSizeChanged { rootSize = it }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -781,11 +803,11 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             // kolom lirik kanan ±28% lebar, sisanya ruang kosong dan
             // gap lega (gap fleksibel di Row, bukan elemen membesar).
             // Batas dp hanya pengaman layar sangat kecil/besar.
-            val glassPanel = (maxWidth * 0.18f).coerceIn(136.dp, 178.dp)
+            val glassPanel = (maxWidth * 0.21f).coerceIn(150.dp, 200.dp)
             // ±35% tinggi; lantai naik mengikuti fontScale supaya
             // isi pill tidak pernah terpotong clip pada font besar.
             val glassPanelHeight = maxOf(
-                (maxHeight * 0.35f).coerceIn(118.dp, 152.dp),
+                (maxHeight * 0.38f).coerceIn(128.dp, 166.dp),
                 (94f + 36f * fontScale).dp,
             )
             val glassCover = minOf(maxWidth * 0.29f, maxHeight * 0.72f)
@@ -795,13 +817,15 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             // kontrol (subjek di tengah), tapi ikut dikecilkan —
             // lebar ±20,5% layar, cover dianggarkan dari tinggi
             // setelah isi kontrol kecil di bawahnya (~132dp).
-            val photoCoverBudget = (maxHeight - 28.dp - 132.dp -
+            // Kartu foto mengikuti referensi: tinggi ±79% layar,
+            // lebar ±19%, sedikit di atas tengah (atas 7,4%, bawah 13,6%).
+            val photoCardHeight = (maxHeight * 0.79f).coerceAtLeast(220.dp)
+            val photoCoverBudget = (photoCardHeight - 138.dp -
                 ((fontScale - 1f).coerceAtLeast(0f) * 36f).dp)
                 .coerceAtLeast(84.dp)
-            val photoCardWidth = minOf(maxWidth * 0.195f, photoCoverBudget + 24.dp)
+            val photoCardWidth = minOf(maxWidth * 0.193f, photoCoverBudget + 20.dp)
                 .coerceAtLeast(132.dp)
-            val photoCardHeight = (maxHeight * 0.86f).coerceAtLeast(220.dp)
-            val photoCover = (photoCardWidth - 24.dp).coerceAtLeast(84.dp)
+            val photoCover = minOf(photoCardWidth - 20.dp, photoCoverBudget)
             val photoMiddleEst =
                 (maxWidth * 0.905f - photoCardWidth - 34.dp - lyricColumnWidth)
                     .coerceAtLeast(160.dp)
@@ -837,9 +861,11 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     // tengah), tanpa pill Audio/Video. Tilt 3D tipis +
                     // parallax; transform saja di graphicsLayer, isi
                     // pill tidak recompose sensor.
-                    val shape = RoundedCornerShape(if (usePhoto) 24.dp else 18.dp)
+                    val glassDensity = LocalDensity.current
+                    var cardPosition by remember { mutableStateOf(Offset.Zero) }
                     Column(
-                        Modifier.width(if (usePhoto) photoCardWidth else glassPanel)
+                        Modifier.offset(y = if (usePhoto) areaHeight * -0.03f else 0.dp)
+                            .width(if (usePhoto) photoCardWidth else glassPanel)
                             // Pill tanpa foto: tinggi ±35% layar persis
                             // b0; kartu foto tingginya mengikuti cover.
                             .height(if (usePhoto) photoCardHeight else glassPanelHeight)
@@ -847,6 +873,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             // atas subjek bila tilt membuatnya tumpang
                             // tindih; tanpa foto urutan lama persis.
                             .zIndex(if (usePhoto) 2f else 0f)
+                            // Posisi layout asli (sebelum tilt) untuk bias kaca.
+                            .onGloballyPositioned { cardPosition = it.positionInRoot() }
                             .graphicsLayer {
                                 // Kartu/pill kiri lapisan depan-menengah:
                                 // foto custom amplitudo paling besar
@@ -869,46 +897,35 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                     rotationX = -tilt.curY * 2.5f * depthFactor
                                 }
                             }
-                            .shadow(
-                                20.dp, shape, clip = false,
-                                ambientColor = Color.Black.copy(alpha = 0.42f),
-                                spotColor = Color.Black.copy(alpha = 0.42f),
-                            )
-                            .clip(shape)
-                            .background(
-                                if (usePhoto) {
-                                    // Kartu foto custom referensi video 2:
-                                    // liquid glass bertint warna cover
-                                    // transparan kontras (biru di video).
-                                    Brush.verticalGradient(
-                                        0f to tint.copy(alpha = 0.40f),
-                                        0.55f to tint.copy(alpha = 0.30f),
-                                        1f to androidx.compose.ui.graphics.lerp(
-                                            tint, Color.Black, 0.38f,
-                                        ).copy(alpha = 0.44f),
+                            .liquidGlass(
+                                backdrop = bgBitmap,
+                                rootSize = { rootSize },
+                                backdropScale = 1.04f,
+                                radius = if (usePhoto) 24.dp else 20.dp,
+                                veil = if (usePhoto) {
+                                    listOf(
+                                        tint.copy(alpha = 0.22f),
+                                        tint.copy(alpha = 0.14f),
+                                        Color.Black.copy(alpha = 0.22f),
                                     )
                                 } else {
-                                    // Frosted translucent bertint cover:
-                                    // latar blur tembus terlihat, bukan
-                                    // putih opak kotak. Tinta gelap tetap
-                                    // kontras karena tint selalu terang.
-                                    Brush.verticalGradient(
-                                        0f to pillTintTop.copy(alpha = 0.56f),
-                                        0.55f to pillTintTop.copy(alpha = 0.46f),
-                                        1f to pillTintBottom.copy(alpha = 0.52f),
-                                    )
-                                }
-                            )
-                            .border(
-                                1.dp,
-                                Brush.linearGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.95f),
-                                        Color.White.copy(alpha = 0.45f),
-                                        tint.copy(alpha = 0.35f),
+                                        pillTintTop.copy(alpha = 0.50f),
+                                        pillTintTop.copy(alpha = 0.34f),
+                                        pillTintBottom.copy(alpha = 0.46f),
                                     )
-                                ),
-                                shape,
+                                },
+                                position = { cardPosition },
+                                shift = {
+                                    tiltTick.longValue
+                                    val k = if (usePhoto) 1f else depthFactor
+                                    val moveX = with(glassDensity) { (if (usePhoto) 28.dp else 10.dp).toPx() }
+                                    val moveY = with(glassDensity) { (if (usePhoto) 17.dp else 6.dp).toPx() }
+                                    Offset(
+                                        -tilt.curX * (rootSize.width * 0.006f * depthFactor + moveX * k),
+                                        -tilt.curY * (rootSize.height * 0.008f * depthFactor + moveY * k),
+                                    )
+                                },
                             )
                             .padding(
                                 start = if (usePhoto) 12.dp else 11.dp,
@@ -2252,7 +2269,7 @@ private fun LyricCarousel(
         }
     }
 
-    val density = LocalDensity.current
+    val glassDensity = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     // Kaca b0: aktif ±16,5sp pada landscape umum (21 × skala 0,78),
     // tetangga 0,90× ≈ 14,8sp — aktif hanya sedikit lebih besar dan
@@ -2613,7 +2630,7 @@ private fun CoverImage(
                         translationX = -(tilt?.curX ?: 0f) * 14.dp.toPx() + 4.dp.toPx()
                         translationY = -(tilt?.curY ?: 0f) * 9.dp.toPx() + 16.dp.toPx()
                     }
-                    .blur(26.dp)
+                    .blur(26.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
                     .background(Color.Black.copy(alpha = 0.42f), shape)
             )
             Box(
@@ -2623,7 +2640,7 @@ private fun CoverImage(
                         translationX = -(tilt?.curX ?: 0f) * 7.dp.toPx() + 2.dp.toPx()
                         translationY = -(tilt?.curY ?: 0f) * 5.dp.toPx() + 7.dp.toPx()
                     }
-                    .blur(12.dp)
+                    .blur(12.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded)
                     .background(Color.Black.copy(alpha = 0.38f), shape)
             )
         }

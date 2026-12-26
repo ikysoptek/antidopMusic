@@ -190,49 +190,6 @@ fun LockScreenSettingsDialog(
                     )
                 }
 
-                // Gaya layar kunci diganti langsung di layar kunci:
-                // tahan cover membuka carousel gaya (KLASIK/POSTER/
-                // RAKSASA/MINIM/SINEMA/PIRINGAN) + Buat gaya + Sesuaikan.
-                // Entri theme di Pengaturan dicabut.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.album),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = com.antidop.music.utils.AppLocaleManager.localized(
-                                "Lock Screen Style",
-                                "Gaya Layar Kunci",
-                            ),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = com.antidop.music.utils.AppLocaleManager.localized(
-                                "Long-press the cover on the lock screen to open " +
-                                    "the style carousel, create a style, and customize it",
-                                "Tahan cover di layar kunci untuk membuka carousel " +
-                                    "gaya, membuat gaya, dan menyesuaikannya",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
                 // Info note tailored for Xiaomi/HyperOS vs Android 14+ / Emulator vs Android <= 13
                 Surface(
                     shape = RoundedCornerShape(14.dp),

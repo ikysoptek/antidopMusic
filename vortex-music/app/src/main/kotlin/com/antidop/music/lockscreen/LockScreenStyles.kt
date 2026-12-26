@@ -71,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -219,23 +221,6 @@ fun LockStyleContent(style: Int, ui: LockUiState, modifier: Modifier = Modifier)
             5 -> LockStylePiringan(styledUi)
             else -> LockStyleKlasik(styledUi)
         }
-        // Watermark kecil, tempatnya beda per gaya, tidak menimpa
-        // lirik/kontrol (overlay, tidak menggeser tata letak gaya).
-        val watermarkPlace: Pair<Alignment, PaddingValues> = when (style) {
-            1 -> Alignment.BottomEnd to PaddingValues(
-                end = 22.dp,
-                bottom = if (ui.options.showPlayer) 118.dp else 56.dp,
-            )
-            2 -> Alignment.TopEnd to PaddingValues(top = 46.dp, end = 18.dp)
-            3 -> Alignment.BottomEnd to PaddingValues(end = 22.dp, bottom = 16.dp)
-            4 -> Alignment.TopEnd to PaddingValues(top = 48.dp, end = 22.dp)
-            5 -> Alignment.BottomStart to PaddingValues(start = 22.dp, bottom = 16.dp)
-            else -> Alignment.TopEnd to PaddingValues(top = 50.dp, end = 22.dp)
-        }
-        LockWatermark(
-            modifier = Modifier.align(watermarkPlace.first)
-                .padding(watermarkPlace.second)
-        )
     }
 }
 
@@ -474,22 +459,6 @@ private fun Modifier.lockLongPress(ui: LockUiState): Modifier {
             detectTapGestures(onLongPress = { currentUi.onLongPressStyle() })
         }
     }
-}
-
-@Composable
-private fun LockWatermark(color: Color = Color.White, modifier: Modifier = Modifier) {
-    Text(
-        text = "Antidop Musik",
-        modifier = modifier,
-        style = TextStyle(
-            fontSize = 11.sp,
-            fontFamily = com.antidop.music.ui.theme.SoftDisplayFont,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.6.sp,
-            color = color.copy(alpha = 0.55f),
-        ),
-        maxLines = 1,
-    )
 }
 
 @Composable
@@ -761,24 +730,8 @@ private fun LockKaraokeLine(
     underlineActiveWord: Boolean = false,
     fontWeight: FontWeight = FontWeight.ExtraBold,
 ) {
-    val liveLine = remember(entry) {
-        val words = entry.words.orEmpty().filter { it.text.isNotBlank() }
-        val ranges = LyricsUtils.wordCharRanges(entry.text, words.map { it.text.trim() })
-        LiveLine(
-            startMs = entry.time,
-            endMs = entry.endTime,
-            text = entry.text,
-            words = words.mapIndexed { i, w ->
-                LiveWord(
-                    text = w.text.trim(),
-                    startMs = (w.startTime * 1000.0).toLong(),
-                    endMs = (w.endTime * 1000.0).toLong(),
-                    charStart = ranges.getOrNull(i)?.first ?: -1,
-                    charEnd = ranges.getOrNull(i)?.last ?: -1,
-                )
-            },
-        )
-    }
+    val nextTimeMs = ui.nextEntryTimeMs
+    val words = remember(entry, nextTimeMs) { lockWordSpans(entry, nextTimeMs) }
     // Tick hanya di baris aktif (delay-based, bukan frame clock: frame bisa
     // berhenti di layar kunci). Posisi dari jam bersama build-114.
     var posMs by remember(entry) { mutableLongStateOf(ui.positionProvider()) }
@@ -788,117 +741,123 @@ private fun LockKaraokeLine(
         while (isActive) {
             val pos = providerState.value()
             if (pos != posMs) posMs = pos
-            delay(if (playingState.value) 32L else 120L)
+            delay(if (playingState.value) 16L else 120L)
         }
     }
-    val nextTimeMs = ui.nextEntryTimeMs
-    val annotated = remember(liveLine, posMs, nextTimeMs, sungColor, activeColor, unsungColor) {
-        buildAnnotatedString {
-            val ranged = liveLine.words.filter { it.charStart >= 0 && it.charEnd >= it.charStart }
-            if (ranged.isNotEmpty() && ranged.size == liveLine.words.size) {
-                var cursor = 0
-                ranged.forEachIndexed { i, w ->
-                    val wEnd = if (w.endMs > w.startMs) {
-                        w.endMs
-                    } else {
-                        ranged.getOrNull(i + 1)?.startMs?.takeIf { it > w.startMs }
-                            ?: (w.startMs + 300L)
-                    }
-                    if (w.charStart > cursor) {
-                        val gapColor = if (posMs >= w.startMs) sungColor else unsungColor
-                        withStyle(SpanStyle(color = gapColor)) {
-                            append(liveLine.text.substring(cursor, w.charStart))
-                        }
-                    }
-                    val wordEnd = (w.charEnd + 1).coerceAtMost(liveLine.text.length)
-                    when {
-                        posMs >= wEnd -> withStyle(SpanStyle(color = sungColor)) {
-                            append(liveLine.text.substring(w.charStart, wordEnd))
-                        }
-                        posMs >= w.startMs -> withStyle(
-                            SpanStyle(
-                                color = activeColor,
-                                textDecoration = if (underlineActiveWord) {
-                                    TextDecoration.Underline
-                                } else {
-                                    null
-                                },
-                            )
-                        ) {
-                            append(liveLine.text.substring(w.charStart, wordEnd))
-                        }
-                        else -> withStyle(SpanStyle(color = unsungColor)) {
-                            append(liveLine.text.substring(w.charStart, wordEnd))
-                        }
-                    }
-                    cursor = wordEnd
-                }
-                if (cursor < liveLine.text.length) {
-                    val tailColor = if (posMs >= (ranged.lastOrNull()?.endMs ?: Long.MAX_VALUE)) {
-                        sungColor
-                    } else {
-                        unsungColor
-                    }
-                    withStyle(SpanStyle(color = tailColor)) {
-                        append(liveLine.text.substring(cursor))
-                    }
-                }
-            } else {
-                // Tanpa word timing: sapuan karakter dari jam yang sama.
-                val sung = liveLine.sungCharPosition(posMs, nextTimeMs)
-                val frac = sung / liveLine.text.length.coerceAtLeast(1)
-                val exact = liveLine.text.length * frac.coerceIn(0f, 1f)
-                val whole = exact.toInt().coerceIn(0, liveLine.text.length)
-                if (whole > 0) {
-                    withStyle(SpanStyle(color = sungColor)) {
-                        append(liveLine.text.substring(0, whole))
-                    }
-                }
-                if (whole < liveLine.text.length) {
-                    val part = exact - whole
-                    withStyle(
-                        SpanStyle(
-                            color = lerp(unsungColor, activeColor, part),
-                            textDecoration = if (underlineActiveWord) {
-                                TextDecoration.Underline
-                            } else {
-                                null
-                            },
-                        )
-                    ) {
-                        append(liveLine.text[whole].toString())
-                    }
-                    if (whole + 1 < liveLine.text.length) {
-                        withStyle(SpanStyle(color = unsungColor)) {
-                            append(liveLine.text.substring(whole + 1))
-                        }
-                    }
-                }
+    // POSTER (bergaris bawah): kata muncul satu per satu dari buram.
+    val reveal = underlineActiveWord
+    val annotated = buildAnnotatedString {
+        append(entry.text)
+        words.forEach { w ->
+            val enter = ((posMs - w.startMs + 90L) / 180f).coerceIn(0f, 1f)
+            val leave = ((posMs - w.endMs) / 240f).coerceIn(0f, 1f)
+            val lit = lerp(unsungColor, activeColor, enter)
+            val color = if (posMs >= w.endMs) lerp(activeColor, sungColor, leave) else lit
+            val span = when {
+                !reveal -> SpanStyle(color = color)
+                enter <= 0f -> SpanStyle(
+                    color = Color.Transparent,
+                    shadow = Shadow(Color.Transparent, Offset.Zero, 0f),
+                )
+                enter < 1f -> SpanStyle(
+                    color = color.copy(alpha = enter * enter),
+                    shadow = Shadow(
+                        color.copy(alpha = enter), Offset.Zero, (1f - enter) * 24f + 1f,
+                    ),
+                )
+                else -> SpanStyle(color = color)
             }
+            addStyle(span, w.start, w.end)
         }
     }
+    var layout by remember(entry) { mutableStateOf<TextLayoutResult?>(null) }
     Text(
         text = annotated,
+        onTextLayout = { layout = it },
         style = TextStyle(
             fontFamily = lockLyricsFont(),
             fontSize = fontSizeSp.sp,
             lineHeight = (fontSizeSp * 1.22f).sp,
             fontWeight = fontWeight,
             textAlign = textAlign,
+            color = unsungColor,
             shadow = Shadow(
                 color = Color.Black.copy(alpha = 0.35f),
                 offset = Offset(0f, 2f),
                 blurRadius = 10f,
             ),
         ),
-        modifier = modifier.then(
-            if (ui.interactive) {
-                Modifier.clickable { ui.onSeekToLine(entry.time) }
-            } else {
-                Modifier
+        modifier = modifier
+            .drawWithContent {
+                drawContent()
+                val result = layout ?: return@drawWithContent
+                if (!underlineActiveWord) return@drawWithContent
+                val w = words.lastOrNull { posMs >= it.startMs && posMs < it.endMs }
+                    ?: return@drawWithContent
+                if (w.end > result.layoutInput.text.length) return@drawWithContent
+                // Garis bawah menyapu mengikuti nyanyian.
+                val done = (w.end - w.start) *
+                    ((posMs - w.startMs).toFloat() / (w.endMs - w.startMs)).coerceIn(0f, 1f)
+                val thickness = fontSizeSp.sp.toPx() * 0.07f
+                for (i in w.start until w.end) {
+                    val part = (done - (i - w.start)).coerceIn(0f, 1f)
+                    if (part <= 0f) break
+                    val box = result.getBoundingBox(i)
+                    val y = result.getLineBaseline(result.getLineForOffset(i)) +
+                        thickness * 2f
+                    drawLine(
+                        activeColor,
+                        Offset(box.left, y),
+                        Offset(box.left + box.width * part, y),
+                        thickness,
+                    )
+                }
             }
-        ),
+            .then(
+                if (ui.interactive) {
+                    Modifier.clickable { ui.onSeekToLine(entry.time) }
+                } else {
+                    Modifier
+                }
+            ),
     )
+}
+
+private class LockWordSpan(val start: Int, val end: Int, val startMs: Long, val endMs: Long)
+
+/**
+ * Rentang karakter + waktu tiap kata. Lirik tanpa waktu per kata dibagi
+ * proporsional panjang kata sepanjang durasi baris.
+ */
+private fun lockWordSpans(entry: LyricsEntry, nextTimeMs: Long): List<LockWordSpan> {
+    val timed = entry.words.orEmpty().filter { it.text.isNotBlank() }
+    if (timed.isNotEmpty()) {
+        val ranges = LyricsUtils.wordCharRanges(entry.text, timed.map { it.text.trim() })
+        val spans = timed.mapIndexedNotNull { i, w ->
+            val range = ranges.getOrNull(i) ?: return@mapIndexedNotNull null
+            if (range.first < 0 || range.last < range.first) return@mapIndexedNotNull null
+            val start = (w.startTime * 1000.0).toLong()
+            val end = (w.endTime * 1000.0).toLong().takeIf { it > start }
+                ?: (start + 300L)
+            LockWordSpan(range.first, (range.last + 1).coerceAtMost(entry.text.length), start, end)
+        }
+        if (spans.size == timed.size) return spans
+    }
+    val tokens = Regex("\\S+").findAll(entry.text).toList()
+    val chars = tokens.sumOf { it.value.length }.coerceAtLeast(1)
+    val lineEnd = when {
+        entry.endTime > entry.time -> entry.endTime
+        nextTimeMs > entry.time && nextTimeMs - entry.time < 12_000L -> nextTimeMs
+        else -> entry.time + 4_000L
+    }
+    val duration = (lineEnd - entry.time) * 0.85f
+    var used = 0
+    return tokens.map { t ->
+        val start = entry.time + (duration * used / chars).toLong()
+        used += t.value.length
+        val end = entry.time + (duration * used / chars).toLong()
+        LockWordSpan(t.range.first, t.range.last + 1, start, end.coerceAtLeast(start + 1))
+    }
 }
 
 /**
@@ -915,9 +874,15 @@ private fun LockActiveLineTransition(
     AnimatedContent(
         targetState = entry,
         transitionSpec = {
-            (fadeIn(tween(durationMillis = 340)) +
-                slideInVertically(tween(durationMillis = 340)) { it / 7 })
-                .togetherWith(fadeOut(tween(durationMillis = 260)))
+            val ease = androidx.compose.animation.core.FastOutSlowInEasing
+            (fadeIn(tween(420, delayMillis = 60, easing = ease)) +
+                slideInVertically(tween(480, easing = ease)) { it / 4 } +
+                androidx.compose.animation.scaleIn(tween(480, easing = ease), initialScale = 0.96f))
+                .togetherWith(
+                    fadeOut(tween(240, easing = ease)) +
+                        androidx.compose.animation.slideOutVertically(tween(420, easing = ease)) { -it / 5 }
+                )
+                .using(androidx.compose.animation.SizeTransform(clip = false))
         },
         label = "lockActiveLine",
         modifier = modifier,
@@ -955,9 +920,9 @@ private fun LockLyricsList(ui: LockUiState, modifier: Modifier = Modifier) {
                         if (delta != 0) {
                             listState.animateScrollBy(
                                 delta.toFloat(),
-                                tween(
-                                    durationMillis = 420,
-                                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                                androidx.compose.animation.core.spring(
+                                    dampingRatio = 1f,
+                                    stiffness = 90f,
                                 ),
                             )
                         }
@@ -975,6 +940,17 @@ private fun LockLyricsList(ui: LockUiState, modifier: Modifier = Modifier) {
         userScrollEnabled = ui.interactive,
     ) {
         itemsIndexed(entries, key = { index, entry -> "lock-$index-${entry.time}" }) { index, entry ->
+            // Terang-redup baris berubah halus, tidak melompat.
+            val fade by animateFloatAsState(
+                targetValue = when (abs(index - currentLineIndex.coerceAtLeast(0))) {
+                    0 -> 1f
+                    1 -> 0.52f
+                    2 -> 0.34f
+                    else -> 0.20f
+                },
+                animationSpec = tween(420),
+                label = "lockLineFade",
+            )
             when {
                 index == currentLineIndex -> LockKaraokeLine(
                     ui = ui,
@@ -991,12 +967,6 @@ private fun LockLyricsList(ui: LockUiState, modifier: Modifier = Modifier) {
                     Spacer(Modifier.height((sizeSp * 1.22f).dp))
                 }
                 else -> {
-                    val dist = if (currentLineIndex < 0) index else abs(index - currentLineIndex)
-                    val alpha = when (dist) {
-                        1 -> 0.52f
-                        2 -> 0.34f
-                        else -> 0.20f
-                    }
                     Text(
                         text = entry.text,
                         style = TextStyle(
@@ -1004,7 +974,7 @@ private fun LockLyricsList(ui: LockUiState, modifier: Modifier = Modifier) {
                             fontSize = sizeSp.sp,
                             lineHeight = (sizeSp * 1.22f).sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = alpha),
+                            color = Color.White.copy(alpha = fade),
                             shadow = Shadow(
                                 color = Color.Black.copy(alpha = 0.25f),
                                 offset = Offset(0f, 1.5f),

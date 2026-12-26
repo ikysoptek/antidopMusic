@@ -662,8 +662,23 @@ private fun LockStylePickerOverlay(
             Color(0xFF2A060B),
         )
     )
+    // Buka carousel: layar mengecil halus menjadi kartu.
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        appear.animateTo(
+            1f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 260f),
+        )
+    }
     Box(
-        Modifier.fillMaxSize().background(carouselBg)
+        Modifier.fillMaxSize()
+            .graphicsLayer {
+                val p = appear.value
+                alpha = p.coerceIn(0f, 1f)
+                scaleX = 1.14f - 0.14f * p
+                scaleY = 1.14f - 0.14f * p
+            }
+            .background(carouselBg)
             .statusBarsPadding().navigationBarsPadding()
             .testTag("lockscreen_style_picker"),
     ) {
@@ -686,17 +701,17 @@ private fun LockStylePickerOverlay(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) { page ->
                     val selected = page == pagerState.currentPage
-                    val cardScale by androidx.compose.animation.core.animateFloatAsState(
-                        targetValue = if (selected) 1f else 0.94f,
-                        animationSpec = tween(320),
-                        label = "lockCarouselCardScale",
-                    )
                     Box(
                         Modifier.fillMaxSize()
                             .graphicsLayer {
-                                scaleX = cardScale
-                                scaleY = cardScale
-                                alpha = if (selected) 1f else 0.72f
+                                // Mengikuti jari secara kontinu.
+                                val away = abs(
+                                    pagerState.currentPage - page +
+                                        pagerState.currentPageOffsetFraction
+                                ).coerceIn(0f, 1f)
+                                scaleX = 1f - 0.06f * away
+                                scaleY = 1f - 0.06f * away
+                                alpha = 1f - 0.28f * away
                             }
                             .clip(RoundedCornerShape(28.dp))
                             .border(
