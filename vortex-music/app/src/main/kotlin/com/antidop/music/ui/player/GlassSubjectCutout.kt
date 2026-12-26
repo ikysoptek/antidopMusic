@@ -95,7 +95,7 @@ object GlassSubjectCutout {
                 val cachedBg = runCatching { BitmapFactory.decodeFile(bgCacheFile.absolutePath) }
                     .getOrNull()
                 if (cached != null && cachedBg != null &&
-                    coverage(cached) in 0.02f..0.95f
+                    coverage(cached) in 0.015f..0.95f
                 ) {
                     onProgress(1f)
                     return@withContext Result.Success(cached, cachedBg, fromCache = true)
@@ -168,8 +168,9 @@ object GlassSubjectCutout {
             onProgress(0.66f)
             val raw = applyAlpha(input, mask)
             onProgress(0.74f)
-            val finished = trimTransparent(raw)
-            if (coverage(finished) !in 0.02f..0.95f) {
+            // Tidak dipangkas: harus sejajar dengan foto aslinya.
+            val finished = raw
+            if (coverage(finished) !in 0.015f..0.95f) {
                 return@withContext Result.NoSubject
             }
             // Background tanpa subjek dari mask yang sama, sebelum
@@ -200,7 +201,7 @@ object GlassSubjectCutout {
         // ramp erosi lama, background blob/band) supaya tidak ada
         // sisa hasil jelek yang bisa terambil lagi.
         for (suffix in listOf(
-            ".png", "-v2.png",
+            ".png", "-v2.png", "-v3.png", "-v4.png",
             "-bg.jpg", "-bg2.jpg", "-bg3.jpg", "-bg4.jpg",
         )) {
             runCatching {
@@ -219,7 +220,7 @@ object GlassSubjectCutout {
     // tanpa sobek/lubang/gumpalan nempel). Cutout lama (.png, ramp
     // erosi yang menggerogoti kaki) sengaja tidak dipakai lagi.
     private fun cacheFile(context: Context, sourceKey: String): File =
-        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-v3.png")
+        File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}-v4.png")
 
     // -bg4 = inpaint cermin per baris dari mask refinement v2 (area
     // subjek yang dihapus mengikuti siluet utuh, bukan mask sobek).
@@ -631,7 +632,7 @@ object GlassSubjectCutout {
     private fun refineMask(conf: FloatArray, w: Int, h: Int): RefinedMask? {
         val n = w * h
         if (conf.size < n || w <= 0 || h <= 0) return null
-        var solid = BooleanArray(n) { conf[it] >= 0.32f }
+        var solid = BooleanArray(n) { conf[it] >= 0.45f }
         var stats = pruneComponents(solid, w, h)
         if (stats.mainArea == 0 || stats.totalArea == 0) return null
         val coverage = stats.keptArea.toFloat() / n

@@ -383,7 +383,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     // (karakter sama tidak boleh tampil dobel blur di belakang cutout).
     // Bila background-nya gagal dibuat, fallback blur kuat Klasik +
     // overlay gelap di render, bukan blur tipis Kaca.
-    val cutoutActiveForBg = false && glassy && depth && usePhoto &&
+    val cutoutActiveForBg = glassy && depth && usePhoto &&
         GlassCardMode.cutoutFor == customBg && GlassCardMode.cutout != null
     val subjectBgReady = cutoutActiveForBg &&
         GlassCardMode.subjectBgFor == customBg && GlassCardMode.subjectBg != null
@@ -580,9 +580,10 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     val depthFactor = if (depth) 1f else 0.25f
     // Subjek cutout hanya tampil bila memang milik foto yang sedang aktif,
     // efek kedalaman menyala, dan latarnya Foto sendiri.
-    // Dimatikan: hasil potong otomatis sering membawa sisa latar.
-    val subjectCutout: androidx.compose.ui.graphics.ImageBitmap? =
-        GlassCardMode.cutout.takeIf { false }
+    // Cutout seukuran foto, ditumpuk tepat di atas foto asli.
+    val subjectCutout = if (
+        glassy && depth && usePhoto && GlassCardMode.cutoutFor == customBg
+    ) GlassCardMode.cutout else null
 
     val onSeek: (Long) -> Unit = { connection.player.seekTo(it) }
     val titleBlock: @Composable (Boolean, Color) -> Unit = { inCard, ink ->
@@ -749,13 +750,22 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 )
             )
         }
-        // Fallback anti-dobel: cutout tampil tapi background
-        // subject-removed tidak tersedia -> latar sudah blur kuat dari
-        // effect di atas, ditambah gelap tipis di sini sampai siluet
-        // karakter latar tidak terbaca. Jalur normal (subject-removed
-        // siap) tidak kena overlay ini sama sekali.
-        if (subjectCutout != null && GlassCardMode.subjectBgFor != customBg) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
+        // Efek kedalaman: karakter bergeser sedikit di atas foto asli.
+        // Karena pikselnya sejajar, sisa potongan yang kurang rapi
+        // tetap menutupi piksel yang sama di foto (tidak tampak).
+        if (subjectCutout != null && bg != null) {
+            Image(
+                bitmap = subjectCutout, contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    tiltTick.longValue
+                    scaleX = 1.045f; scaleY = 1.045f
+                    translationX = -tilt.curX * size.width * 0.006f * depthFactor +
+                        tilt.curX * 6.dp.toPx()
+                    translationY = -tilt.curY * size.height * 0.008f * depthFactor +
+                        tilt.curY * 4.dp.toPx()
+                },
+            )
         }
         // Klasik: penggelapan lokal lama di belakang area lirik +
         // vignette bawah tipis, persis seperti semula. Kaca: TIDAK ada
@@ -1117,7 +1127,6 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 // ada karakter dobel sesaat: selama poster
                                 // tampil latar blur kuat merata.
                                 val centerState = when {
-                                    subjectCutout != null -> "cutout:$customBg"
                                     // Foto custom tanpa cutout (belum
                                     // siap/gagal/kedalaman mati): poster
                                     // foto di tengah, BUKAN cover lagi —
@@ -1854,6 +1863,10 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         Modifier
+                            .graphicsLayer {
+                                rotationY = if (glassy) -10f else 0f
+                                cameraDistance = 9f * density
+                            }
                             .shadow(10.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.32f), spotColor = Color.Black.copy(alpha = 0.32f))
                             .clip(RoundedCornerShape(50))
                             .background(Color.Black.copy(alpha = 0.30f))
@@ -2367,6 +2380,11 @@ private fun LyricCarousel(
             else FontWeight.ExtraBold,
             letterSpacing = if (perspective3d) (-0.2).sp else (-0.4).sp,
             color = Color.White,
+            shadow = if (perspective3d) {
+                Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 10f)
+            } else {
+                null
+            },
         )
     }
     // Baris yang akan punya sub-baris cara baca (skrip non-Latin):
@@ -2531,12 +2549,13 @@ private fun LyricCarousel(
                             rotationY = if (perspective3d) {
                                 // Bidang miring halus berjenjang tetap,
                                 // lebih landai di kolom sempit b0.
-                                tilt.curX * 2.5f * tiltMotion.coerceAtLeast(0.35f)
+                                -8f - ad.coerceAtMost(3f) * 1.2f +
+                                    tilt.curX * 2.5f * tiltMotion.coerceAtLeast(0.35f)
                             } else {
                                 0f
                             }
                             rotationX = if (perspective3d) {
-                                0f
+                                (-d * 7f).coerceIn(-22f, 22f)
                             } else {
                                 (-d * 6f * depthFactor.coerceAtLeast(0.35f))
                                     .coerceIn(-22f, 22f)
