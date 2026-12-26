@@ -105,6 +105,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -2169,7 +2170,11 @@ fun BottomSheetPlayer(
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Clip,
-                                            modifier = Modifier.basicMarquee(
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clipToBounds()
+                                                .basicMarquee(
                                                 iterations = Int.MAX_VALUE,
                                                 initialDelayMillis = 2200,
                                                 spacing = MarqueeSpacing(36.dp),

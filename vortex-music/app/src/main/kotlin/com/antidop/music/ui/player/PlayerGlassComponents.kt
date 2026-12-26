@@ -3,7 +3,6 @@ package com.antidop.music.ui.player
 import android.content.Context
 import android.media.AudioManager
 import android.widget.Toast
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -228,19 +227,55 @@ const val KARAOKE_LEAD_MS = 0L
 /** Kata-kata karaoke untuk satu baris [LyricsEntry] (rich-sync atau interpolasi). */
 fun karaokeWords(line: LyricsEntry, nextStartMs: Long?): List<KaraokeWord> {
     val rich = line.words.orEmpty().filter { it.text.isNotBlank() }
+    val richWords = rich.map {
+        KaraokeWord(
+            text = it.text + if (it.hasTrailingSpace) " " else "",
+            startMs = (it.startTime * 1000).toLong(),
+            endMs = (it.endTime * 1000).toLong(),
+        )
+    }.takeIf { it.isNotEmpty() }
     return karaokeWords(
         text = line.text.trim(),
         startMs = line.time,
         endMs = line.endTime,
         nextStartMs = nextStartMs,
-        rich = rich.map {
-            KaraokeWord(
-                text = it.text + if (it.hasTrailingSpace) " " else "",
-                startMs = (it.startTime * 1000).toLong(),
-                endMs = (it.endTime * 1000).toLong(),
-            )
-        }.takeIf { it.isNotEmpty() },
+        rich = sanitizeRichWords(richWords, line.time, nextStartMs),
     )
+}
+
+/**
+ * Validasi timing kata rich-sync terhadap jendela barisnya sebelum dipakai
+ * menyorot. Sebagian provider/format menyimpan timing kata RELATIF terhadap
+ * awal baris (0,0–3,2 dtk) atau timing baris lain; dipakai apa adanya,
+ * semua kata dianggap sudah lewat begitu baris aktif muncul sehingga lirik
+ * sampul langsung terang/bercahaya semua sekaligus (keluhan user), padahal
+ * halaman lirik menyorot per kata. Aturan:
+ * - Semua kata berakhir sebelum baris mulai -> timing relatif/basi:
+ *   geser (rebase) agar kata pertama mulai tepat di awal baris, durasi
+ *   antar kata dipertahankan.
+ * - Kata pertama mulai jauh sebelum baris (>1,5 dtk) tapi kata terakhir
+ *   masih sesudah awal baris -> timing tidak sejajar baris ini; jangan
+ *   percaya, jatuh ke interpolasi per baris.
+ * - Kata pertama baru mulai sesudah baris berikutnya -> timing milik
+ *   baris lain; jatuh ke interpolasi.
+ * Timing yang masuk akal dipakai persis seperti halaman lirik.
+ */
+private fun sanitizeRichWords(
+    rich: List<KaraokeWord>?,
+    lineStartMs: Long,
+    nextStartMs: Long?,
+): List<KaraokeWord>? {
+    if (rich.isNullOrEmpty()) return null
+    val firstStart = rich.minOf { it.startMs }
+    val lastEnd = rich.maxOf { maxOf(it.endMs, it.startMs) }
+    if (lastEnd <= lineStartMs) {
+        // Relatif terhadap awal baris (atau basi): rebase ke awal baris.
+        val shift = lineStartMs - firstStart
+        return rich.map { it.copy(startMs = it.startMs + shift, endMs = it.endMs + shift) }
+    }
+    if (firstStart < lineStartMs - 1500L) return null
+    if (nextStartMs != null && firstStart >= nextStartMs) return null
+    return rich
 }
 
 /**
@@ -281,12 +316,18 @@ fun karaokeWords(
     } else {
         Long.MAX_VALUE / 4L
     }
-    val span = when {
+    val rawSpan = when {
         endMs > startMs ->
             minOf(endMs - startMs, gapSpan, maxOf(estimated * 11L / 5L, 6000L))
         else ->
             minOf(gapSpan, maxOf(estimated, minOf(gapSpan, estimated * 11L / 5L)))
     }.coerceAtLeast(500L)
+    // Lantai span: endMs yang bogus-pendek (mis. endTime = awal baris + 1
+    // dari entri pseudo) tidak boleh membuat semua kata selesai menyala
+    // seketika begitu baris muncul. Sorotan minimal berjalan selama
+    // estimasi durasi nyanyian baris, dibatasi jarak ke baris berikutnya
+    // agar tetap selesai sebelum baris berganti.
+    val span = maxOf(rawSpan, minOf(gapSpan, estimated)).coerceAtLeast(500L)
     // Bobot kata: panjang huruf (sub-linear, kata panjang tidak mendominasi)
     // ditambah jeda napas sesudah tanda baca.
     val weights = tokens.map { token ->
@@ -352,6 +393,11 @@ fun KaraokeLyricText(
     // Baris sangat panjang (Ambient): satu baris digeser halus mengikuti
     // kata aktif, bukan dipotong ellipsis.
     followActiveWord: Boolean = false,
+    // Lirik sampul: [shadow] hanya menempel pada kata yang sudah/aktif
+    // dinyanyikan (bercahaya mengikuti nyanyian), kata yang belum
+    // dinyanyikan redup tanpa glow. Default false = perilaku lama
+    // (shadow teks utuh) untuk Klasik/Kaca/Ambient.
+    glowSungWords: Boolean = false,
 ) {
     var posMs by remember(words) { mutableLongStateOf(positionProvider()) }
     LaunchedEffect(words) {
@@ -367,11 +413,17 @@ fun KaraokeLyricText(
         }
     }
     val now = posMs + KARAOKE_LEAD_MS
-    val annotated = remember(words, now, fontSize, color, dimAlpha) {
+    val annotated = remember(words, now, fontSize, color, dimAlpha, glowSungWords, shadow) {
+        // Glow per kata (lirik sampul): hanya kata yang sudah/aktif
+        // dinyanyikan yang bercahaya; kata berikutnya redup polos.
+        val sungStyle = SpanStyle(
+            color = color,
+            shadow = if (glowSungWords) shadow else null,
+        )
         buildAnnotatedString {
             words.forEach { word ->
                 when {
-                    now >= word.endMs -> withStyle(SpanStyle(color = color)) { append(word.text) }
+                    now >= word.endMs -> withStyle(sungStyle) { append(word.text) }
                     now <= word.startMs ->
                         withStyle(SpanStyle(color = color.copy(alpha = dimAlpha))) { append(word.text) }
                     else -> {
@@ -385,15 +437,16 @@ fun KaraokeLyricText(
                         val body = word.text.trimEnd()
                         val tail = word.text.substring(body.length)
                         val sung = (frac * body.length).roundToInt().coerceIn(0, body.length)
-                        if (sung > 0) withStyle(SpanStyle(color = color)) { append(body.substring(0, sung)) }
+                        if (sung > 0) withStyle(sungStyle) { append(body.substring(0, sung)) }
                         if (sung < body.length) {
                             withStyle(
                                 SpanStyle(
                                     color = color.copy(alpha = dimAlpha + (1f - dimAlpha) * frac * 0.75f),
+                                    shadow = if (glowSungWords) shadow else null,
                                 )
                             ) { append(body.substring(sung)) }
                         }
-                        if (tail.isNotEmpty()) withStyle(SpanStyle(color = color)) { append(tail) }
+                        if (tail.isNotEmpty()) withStyle(sungStyle) { append(tail) }
                     }
                 }
             }
@@ -405,7 +458,10 @@ fun KaraokeLyricText(
         fontWeight = fontWeight,
         letterSpacing = (-0.4).sp,
         textAlign = textAlign,
-        shadow = shadow,
+        // Mode glow per kata: shadow sudah menempel di span kata yang
+        // dinyanyikan; shadow teks utuh akan membuat kata redup ikut
+        // bercahaya.
+        shadow = if (glowSungWords) null else shadow,
     )
     if (!followActiveWord) {
         Text(
@@ -457,12 +513,14 @@ fun KaraokeLyricText(
 }
 
 /**
- * Lirik di bawah sampul portrait (sheet "Kata di sampul"):
- *  - [karaokeMode] false ("Baris sekarang"): hanya baris aktif, utuh dan
- *    terang, berganti halus saat baris berubah.
- *  - [karaokeMode] true ("Kata karaoke"): baris aktif dengan sorotan
- *    per kata berjalan real-time.
- * Sinkron tanpa lead, sama dengan permukaan lain.
+ * Lirik di bawah sampul portrait (sheet "Kata di sampul"): baris aktif
+ * SELALU tersorot per kata mengikuti nyanyian, sama seperti halaman
+ * lirik — kata yang belum dinyanyikan redup, kata aktif bercahaya dan
+ * menyapu, kata yang sudah lewat terang. [karaokeMode] dipertahankan
+ * untuk kompatibilitas pemanggil/sheet; kedua mode kini sinkron per
+ * kata (mode "Baris sekarang" yang lama menampilkan baris utuh terang
+ * semua sekaligus adalah keluhan user). Sinkron tanpa lead, posisi dari
+ * jam bersama yang sama dengan halaman lirik/Klasik/Kaca.
  */
 @Composable
 fun PlayerActiveLyricLine(
@@ -482,7 +540,11 @@ fun PlayerActiveLyricLine(
     val lines = remember(lyricsEntity) {
         val raw = lyricsEntity?.lyrics?.trim()
         if (!raw.isNullOrEmpty() && raw.startsWith("[")) {
-            LyricsUtils.parseLyrics(raw).filter { it.text.isNotBlank() && !it.isBackground }
+            // Terurut waktu mulai: syarat pencarian biner syncActiveIndex
+            // dan agar "baris berikutnya" untuk jendela kata benar.
+            LyricsUtils.parseLyrics(raw)
+                .filter { it.text.isNotBlank() && !it.isBackground }
+                .sortedBy { it.time }
         } else emptyList()
     }
     // Satu jam bersama: posisi efektif (clock + offset) yang sama dengan
@@ -505,43 +567,34 @@ fun PlayerActiveLyricLine(
     val idx = lines.syncActiveIndex(pos + KARAOKE_LEAD_MS)
     if (idx < 0) return
     val line = lines[idx]
-    // Kedua mode tersorot mengikuti nyanyian; "Baris sekarang" tambah pudar
-    // halus saat baris berganti.
-    val sweep: @Composable (Int, Modifier) -> Unit = { index, textModifier ->
-        lines.getOrNull(index)?.let { current ->
-            val words = remember(current, index, lines) {
-                karaokeWords(current, lines.getOrNull(index + 1)?.time)
-            }
-            KaraokeLyricText(
-                words = words,
-                positionProvider = lyricClock,
-                modifier = textModifier,
-                fontSize = fontSize,
-                lineHeight = fontSize * 1.25f,
-                fontWeight = FontWeight.Bold,
-                color = color,
-                dimAlpha = 0.45f,
-                maxLines = 2,
-                shadow = null,
-            )
-        }
+    // Sorotan per kata langsung dari jam bersama, TANPA AnimatedContent
+    // crossfade: transisi lama menumpuk baris keluar (yang sudah terang
+    // semua karena selesai dinyanyikan, dan terus membaca posisi live)
+    // di atas baris masuk selama fade, sehingga baris baru terlihat
+    // langsung terang/bercahaya semua. Baris berganti seketika dan kata
+    // menyala mengikuti posisi: seek mundur/ganti lagu langsung
+    // tercermin karena posisi dibaca tiap frame dari lyricClock dan
+    // kata dihitung ulang per baris aktif.
+    val words = remember(line, idx, lines) {
+        karaokeWords(line, lines.getOrNull(idx + 1)?.time)
     }
-    if (karaokeMode) {
-        sweep(idx, modifier)
-    } else {
-        androidx.compose.animation.AnimatedContent(
-            targetState = idx,
-            transitionSpec = {
-                androidx.compose.animation.fadeIn(
-                    androidx.compose.animation.core.tween(280)
-                ) togetherWith androidx.compose.animation.fadeOut(
-                    androidx.compose.animation.core.tween(200)
-                )
-            },
-            label = "coverLyricLine",
-            modifier = modifier,
-        ) { index -> sweep(index, Modifier) }
-    }
+    KaraokeLyricText(
+        words = words,
+        positionProvider = lyricClock,
+        modifier = modifier,
+        fontSize = fontSize,
+        lineHeight = fontSize * 1.25f,
+        fontWeight = FontWeight.Bold,
+        color = color,
+        // Redup setegas halaman lirik (kata belum dinyanyikan alpha
+        // ~0,35 di sana); 0,45 lama terlalu terang sehingga seluruh
+        // baris terbaca menyala semua.
+        dimAlpha = 0.32f,
+        maxLines = 2,
+        // Bercahaya hanya pada kata yang sudah/aktif dinyanyikan.
+        shadow = Shadow(color.copy(alpha = 0.55f), Offset(0f, 0f), 14f),
+        glowSungWords = true,
+    )
 }
 
 /** Pill format & bitrate, mis. "Opus • 135 kbps". */

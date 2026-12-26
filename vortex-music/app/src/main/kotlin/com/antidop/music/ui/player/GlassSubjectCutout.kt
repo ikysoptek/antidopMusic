@@ -201,8 +201,8 @@ object GlassSubjectCutout {
         // ramp erosi lama, background blob/band) supaya tidak ada
         // sisa hasil jelek yang bisa terambil lagi.
         for (suffix in listOf(
-            ".png", "-v2.png", "-v3.png", "-v4.png",
-            "-bg.jpg", "-bg2.jpg", "-bg3.jpg", "-bg4.jpg",
+            ".png", "-v2.png", "-v3.png", "-v4.png", "-v5.png",
+            "-bg.jpg", "-bg2.jpg", "-bg3.jpg", "-bg4.jpg", "-bg5.jpg",
         )) {
             runCatching {
                 File(File(context.cacheDir, "glass_cutout"), "${cacheHash(sourceKey)}$suffix")
@@ -216,6 +216,9 @@ object GlassSubjectCutout {
             .digest(sourceKey.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
+    // -v5 = hysteresis threshold (inti >=0,45 tumbuh ke candidate >=0,28
+    // yang terhubung) + fringe alpha rendah tidak lagi diwarnai warna badan.
+    // Cache v4 lama (threshold solid 0,45 memakan kaki/tangan) tidak dipakai.
     // -v2 = refinement confidence mask + morfologi (karakter utuh,
     // tanpa sobek/lubang/gumpalan nempel). Cutout lama (.png, ramp
     // erosi yang menggerogoti kaki) sengaja tidak dipakai lagi.
@@ -651,6 +654,42 @@ object GlassSubjectCutout {
         }
         if (confCount == 0 || confSum / confCount < 0.40f) return null
 
+        // Hysteresis threshold: inti yakin (>=0,45, sudah di-prune di
+        // atas) ditumbuhkan ke piksel candidate >=0,28 yang TERHUBUNG
+        // ke inti. Threshold tunggal 0,45 lama memakan kaki/tangan/
+        // rambut yang confidence-nya 0,28-0,45 (subjek kepotong),
+        // sedangkan threshold tunggal rendah menarik gumpalan latar
+        // jauh yang tidak terhubung ke subjek. Candidate yang tidak
+        // menyentuh inti tidak pernah ikut.
+        run {
+            val stack = IntArray(n)
+            var sp = 0
+            for (i in 0 until n) if (solid[i]) stack[sp++] = i
+            while (sp > 0) {
+                val cur = stack[--sp]
+                val cx = cur % w
+                val cy = cur / w
+                for (dy in -1..1) {
+                    val ny = cy + dy
+                    if (ny < 0 || ny >= h) continue
+                    for (dx in -1..1) {
+                        val nx = cx + dx
+                        if (nx < 0 || nx >= w) continue
+                        val ni = ny * w + nx
+                        if (!solid[ni] && conf[ni] >= 0.28f) {
+                            solid[ni] = true
+                            stack[sp++] = ni
+                        }
+                    }
+                }
+            }
+            var grown = 0
+            for (i in 0 until n) if (solid[i]) grown++
+            if (grown.toFloat() / n > 0.92f) return null
+            stats = pruneComponents(solid, w, h)
+            if (stats.keptArea < n * 0.015f) return null
+        }
+
         val filled = fillSmallHoles(solid, conf, w, h, stats.keptArea)
         if (filled > stats.keptArea * 0.10f) return null
 
@@ -758,7 +797,12 @@ object GlassSubjectCutout {
                 var r = android.graphics.Color.red(pixels[i])
                 var g = android.graphics.Color.green(pixels[i])
                 var b = android.graphics.Color.blue(pixels[i])
-                if (conf[i] < 0.32f) {
+                // Warna badan hanya untuk tambalan INTERIOR (alpha
+                // tinggi: lubang/closing). Feather tepi alpha rendah
+                // ber-confidence rendah TIDAK diwarnai warna badan —
+                // itu yang membuat halo/gumpalan warna kulit-baju
+                // meluber keluar siluet; tepi cukup di-decontaminate.
+                if (conf[i] < 0.32f && a >= 150) {
                     val body = bodyColorAround(pixels, conf, w, h, x, y)
                     if (body != null) {
                         val t = smoothstep(0.12f, 0.32f, conf[i])

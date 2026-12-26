@@ -12,7 +12,6 @@
 
 package com.antidop.music.lockscreen
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -71,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.draw.drawWithContent
@@ -92,7 +92,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -451,9 +453,152 @@ private fun lockDateFontFamily(ui: LockUiState): FontFamily =
 private fun lockDisplayFont(): FontFamily =
     com.antidop.music.ui.theme.LocalResolvedFonts.current.display.fontFamily
 
+/**
+ * Font lirik + watermark per gaya layar kunci. Tiap gaya punya karakter
+ * sendiri (permintaan user), memakai font yang sudah ada di app:
+ * KLASIK bersih (Plus Jakarta Sans), POSTER tegas-condensed (Anton),
+ * RAKSASA geometris sangat tebal (Outfit), MINIM tipis-elegan (Manrope),
+ * SINEMA sinematik (Serif), PIRINGAN retro tulisan tangan (Patrick Hand).
+ */
+private val lockPosterFont: FontFamily = FontFamily(Font(R.font.anton))
+
+private fun lockStyleLyricFont(style: Int): FontFamily = when (style) {
+    1 -> lockPosterFont
+    2 -> com.antidop.music.ui.theme.Outfit
+    3 -> com.antidop.music.ui.theme.Manrope
+    4 -> FontFamily.Serif
+    5 -> com.antidop.music.ui.theme.SoftLyricFont
+    else -> com.antidop.music.ui.theme.SoftSansFont
+}
+
 @Composable
-private fun lockLyricsFont(): FontFamily =
-    com.antidop.music.ui.theme.LocalResolvedFonts.current.lyrics.fontFamily
+private fun lockLyricsFont(ui: LockUiState): FontFamily = lockStyleLyricFont(ui.style)
+
+/** Watermark kecil "Antidop Music", font + bobot mengikuti gaya aktif. */
+@Composable
+private fun LockWatermark(
+    ui: LockUiState,
+    modifier: Modifier = Modifier,
+    color: Color = Color.White,
+    fontSizeSp: Float = 10f,
+    textAlign: TextAlign = TextAlign.Center,
+) {
+    Text(
+        text = "Antidop Music",
+        modifier = modifier,
+        style = TextStyle(
+            fontFamily = lockStyleLyricFont(ui.style),
+            fontSize = fontSizeSp.sp,
+            fontWeight = when (ui.style) {
+                3 -> FontWeight.Light // MINIM tipis-elegan
+                4 -> FontWeight.Medium // SINEMA serif
+                5 -> FontWeight.Normal // PIRINGAN tulisan tangan
+                else -> FontWeight.Bold
+            },
+            fontStyle = if (ui.style == 4) FontStyle.Italic else FontStyle.Normal,
+            letterSpacing = when (ui.style) {
+                1 -> 1.6.sp // POSTER kapital renggang
+                3 -> 2.2.sp // MINIM renggang elegan
+                5 -> 0.4.sp
+                else -> 0.8.sp
+            },
+            color = color.copy(alpha = 0.52f),
+            textAlign = textAlign,
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * Ukuran font lirik yang muat di ruang ter-reserve: font mengecil sampai
+ * hasil wrap kata (simulasi greedy) tidak melebihi [maxLines] baris,
+ * tinggi totalnya tidak melebihi [maxHeightDp], dan kata terpanjang
+ * tidak terpotong. Ini akar fix lirik panjang yang dulu nyelup/ke-clip
+ * menimpa elemen di bawahnya (terutama POSTER).
+ */
+private fun lockFittedLyricSize(
+    text: String,
+    baseSp: Float,
+    widthDp: Float,
+    maxLines: Int,
+    lineHeightRatio: Float,
+    maxHeightDp: Float,
+    charWidthFactor: Float = 0.52f,
+    minSp: Float = 12f,
+): Float {
+    if (text.isBlank()) return baseSp
+    val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return baseSp
+    var size = baseSp
+    while (size > minSp) {
+        val charWidth = size * charWidthFactor
+        val charsPerLine = (widthDp / charWidth).toInt().coerceAtLeast(1)
+        var lines = 1
+        var used = 0
+        var longestFits = true
+        for (word in words) {
+            if (word.length > charsPerLine) longestFits = false
+            val needed = if (used == 0) word.length else used + 1 + word.length
+            if (needed <= charsPerLine) {
+                used = needed
+            } else {
+                lines++
+                used = word.length
+            }
+        }
+        if (longestFits && lines <= maxLines &&
+            lines * size * lineHeightRatio <= maxHeightDp
+        ) {
+            return size
+        }
+        size -= 1f
+    }
+    return minSp
+}
+
+/**
+ * Sudut putaran vinyl bersama untuk semua gaya/pratinjau. Murni fungsi
+ * posisi playback (jam yang sama dengan lirik), BUKAN Animatable per
+ * composable: dulu PIRINGAN memutar dengan Animatable sendiri yang
+ * restart/beda fase tiap ganti gaya atau kartu carousel, dan piringan
+ * kecil POSTER malah diam sama sekali, jadi keduanya tidak sinkron.
+ * Sekarang POSTER, PIRINGAN, dan pratinjau carousel membaca sudut yang
+ * sama pada saat yang sama; pause membekukannya, seek langsung ke sudut
+ * yang benar. Satu putaran = 6 detik posisi lagu. Opsi "nyala" (1)
+ * tetap berputar saat pause memakai jam dinding sebagai tambahan
+ * bersama, jadi semua elemen tetap sefase.
+ */
+@Composable
+private fun rememberLockVinylAngle(ui: LockUiState): Float {
+    val spinning = when (ui.options.vinylSpin) {
+        1 -> true
+        2 -> false
+        else -> ui.isPlaying
+    }
+    val providerState = rememberUpdatedState(ui.positionProvider)
+    val modeState = rememberUpdatedState(ui.options.vinylSpin)
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(spinning) {
+        while (isActive) {
+            val positionMs = providerState.value().coerceAtLeast(0L)
+            val effectiveMs = if (modeState.value == 1) {
+                positionMs + System.currentTimeMillis()
+            } else {
+                positionMs
+            }
+            angle = ((effectiveMs % 6000L).toFloat() / 6000f) * 360f
+            delay(if (spinning) 32L else 250L)
+        }
+    }
+    return angle
+}
+
+private fun lockVinylSpinning(ui: LockUiState): Boolean = when (ui.options.vinylSpin) {
+    1 -> true
+    2 -> false
+    else -> ui.isPlaying
+}
 
 /** Tahan (long-press) untuk membuka carousel gaya; mati di pratinjau carousel. */
 @Composable
@@ -740,6 +885,7 @@ private fun LockKaraokeLine(
     fontWeight: FontWeight = FontWeight.ExtraBold,
     sweep: Boolean = false,
     lineHeightRatio: Float = 1.22f,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val nextTimeMs = ui.nextEntryTimeMs
     val words = remember(entry, nextTimeMs) { lockWordSpans(entry, nextTimeMs) }
@@ -809,11 +955,18 @@ private fun LockKaraokeLine(
     Text(
         text = annotated,
         onTextLayout = { layout = it },
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
         style = TextStyle(
-            fontFamily = lockLyricsFont(),
+            fontFamily = lockLyricsFont(ui),
             fontSize = fontSizeSp.sp,
             lineHeight = (fontSizeSp * lineHeightRatio).sp,
             fontWeight = fontWeight,
+            letterSpacing = when (ui.style) {
+                1 -> 0.4.sp // Anton POSTER
+                3 -> 0.3.sp // Manrope MINIM
+                else -> 0.sp
+            },
             textAlign = textAlign,
             color = unsungColor,
             shadow = Shadow(
@@ -916,10 +1069,14 @@ private fun LockActiveLineTransition(
                     androidx.compose.animation.scaleIn(
                         tween(300, easing = ease),
                         initialScale = 1.06f,
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f),
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.5f),
                     ))
                     .togetherWith(fadeOut(tween(260, easing = ease)))
-                    .using(androidx.compose.animation.SizeTransform(clip = false))
+                    // clip = true + clipToBounds di bawah: baris baru yang
+                    // lebih tinggi dari baris lama tidak lagi digambar
+                    // meluber menimpa elemen di bawah area lirik (ghost/
+                    // overlap POSTER) selama ukuran beranimasi.
+                    .using(androidx.compose.animation.SizeTransform(clip = true))
             } else (fadeIn(tween(420, delayMillis = 60, easing = ease)) +
                 slideInVertically(tween(480, easing = ease)) { it / 4 } +
                 androidx.compose.animation.scaleIn(tween(480, easing = ease), initialScale = 0.96f))
@@ -927,10 +1084,10 @@ private fun LockActiveLineTransition(
                     fadeOut(tween(240, easing = ease)) +
                         androidx.compose.animation.slideOutVertically(tween(420, easing = ease)) { -it / 5 }
                 )
-                .using(androidx.compose.animation.SizeTransform(clip = false))
+                .using(androidx.compose.animation.SizeTransform(clip = true))
         },
         label = "lockActiveLine",
-        modifier = modifier,
+        modifier = modifier.clipToBounds(),
     ) { current ->
         if (current != null) {
             content(current)
@@ -1031,7 +1188,7 @@ private fun LockLyricsList(ui: LockUiState, modifier: Modifier = Modifier) {
                     Text(
                         text = entry.text,
                         style = TextStyle(
-                            fontFamily = lockLyricsFont(),
+                            fontFamily = lockLyricsFont(ui),
                             fontSize = sizeSp.sp,
                             lineHeight = (sizeSp * 1.22f).sp,
                             fontWeight = FontWeight.Bold,
@@ -1134,7 +1291,7 @@ private fun LockStyleKlasik(ui: LockUiState) {
                     itemsIndexed(ui.plainLines) { _, line ->
                         Text(
                             text = line,
-                            fontFamily = lockLyricsFont(),
+                            fontFamily = lockLyricsFont(ui),
                             fontSize = (24f * ui.lyricScale).sp,
                             lineHeight = (31f * ui.lyricScale).sp,
                             fontWeight = FontWeight.Bold,
@@ -1205,6 +1362,8 @@ private fun LockStyleKlasik(ui: LockUiState) {
             }
             Spacer(Modifier.height(12.dp))
         }
+        LockWatermark(ui)
+        Spacer(Modifier.height(6.dp))
         LockUnlockHint(
             ui,
             text = if (ui.isPreviewMode) {
@@ -1306,9 +1465,15 @@ private fun LockStylePoster(ui: LockUiState) {
             // Cover kanan + piringan mengintip + judul/artis rata kanan.
             Column(horizontalAlignment = Alignment.End) {
                 Box {
-                    // Piringan seukuran cover, mengintip di kanan (frame POSTER).
+                    // Piringan seukuran cover, mengintip di kanan (frame
+                    // POSTER). Berputar dengan sudut bersama berbasis
+                    // posisi playback — sama persis dengan vinyl
+                    // PIRINGAN dan pratinjau carousel (dulu diam, jadi
+                    // terasa tidak sinkron dengan pemutaran).
+                    val posterVinylAngle = rememberLockVinylAngle(ui)
                     Box(
                         Modifier.size(102.dp).offset(x = 40.dp, y = 2.dp)
+                            .graphicsLayer { rotationZ = posterVinylAngle }
                             .clip(CircleShape).background(Color(0xFF0D0D0F))
                             .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
                         contentAlignment = Alignment.Center,
@@ -1333,6 +1498,21 @@ private fun LockStylePoster(ui: LockUiState) {
                                     .background(Color(0xFF0D0D0F))
                             )
                         }
+                        // Penanda putaran: alur konsentris + label polos
+                        // itu simetris, jadi tanpa titik ini putarannya
+                        // tidak terlihat sama sekali.
+                        Box(
+                            Modifier.align(Alignment.TopCenter)
+                                .padding(top = 7.dp)
+                                .size(6.dp).clip(CircleShape)
+                                .background(cream.copy(alpha = 0.9f))
+                        )
+                        Box(
+                            Modifier.align(Alignment.Center)
+                                .offset(y = (-13).dp)
+                                .size(4.dp).clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.75f))
+                        )
                     }
                     LockCover(ui, Modifier.size(100.dp), RoundedCornerShape(14.dp))
                 }
@@ -1356,7 +1536,7 @@ private fun LockStylePoster(ui: LockUiState) {
                 )
             }
         }
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(18.dp))
         val prev = ui.prevEntry
         if (ui.showLyrics && prev != null) {
             Row(
@@ -1369,45 +1549,82 @@ private fun LockStylePoster(ui: LockUiState) {
                 )
                 Text(
                     prev.text.uppercase(ui.locale),
+                    fontFamily = lockLyricsFont(ui),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.1.sp,
                     color = Color.White.copy(alpha = 0.62f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
             Spacer(Modifier.height(12.dp))
         }
-        // Area lirik fleksibel: SELANJUTNYA tetap di tempat walau baris panjang.
+        // Area lirik ter-reserve tetap (3 baris) di dalam ruang fleksibel:
+        // font mengecil mengikuti panjang baris (Anton sempit, faktor
+        // lebar karakter 0,46) dan transisinya ter-clip, jadi lirik
+        // panjang tidak lagi nyelup menimpa "SELANJUTNYA" dan posisi
+        // elemen di bawahnya tidak bergeser antar baris.
         Column(Modifier.weight(1f).fillMaxWidth()) {
-        val active = ui.activeEntry
-        when {
-            ui.showLyrics && active != null -> LockActiveLineTransition(
-                entry = active,
-                modifier = Modifier.fillMaxWidth(),
-            ) { entry ->
-                LockKaraokeLine(
-                    ui = ui,
-                    entry = entry,
-                    fontSizeSp = 33f * ui.lyricScale,
-                    lineHeightRatio = 1.14f,
-                    sungColor = Color.White,
-                    activeColor = pink,
-                    unsungColor = Color.White,
-                    underlineActiveWord = true,
-                    modifier = Modifier.fillMaxWidth(0.76f),
-                )
+            Box(
+                Modifier.fillMaxWidth().height(126.dp).clipToBounds(),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                val active = ui.activeEntry
+                when {
+                    ui.showLyrics && active != null -> LockActiveLineTransition(
+                        entry = active,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { entry ->
+                        LockKaraokeLine(
+                            ui = ui,
+                            entry = entry,
+                            fontSizeSp = lockFittedLyricSize(
+                                text = entry.text,
+                                baseSp = 34f * ui.lyricScale,
+                                widthDp = 316f * 0.94f,
+                                maxLines = 3,
+                                lineHeightRatio = 1.14f,
+                                maxHeightDp = 124f,
+                                charWidthFactor = 0.46f,
+                                minSp = 17f,
+                            ),
+                            lineHeightRatio = 1.14f,
+                            maxLines = 3,
+                            sungColor = Color.White,
+                            activeColor = pink,
+                            unsungColor = Color.White,
+                            underlineActiveWord = true,
+                            modifier = Modifier.fillMaxWidth(0.94f),
+                        )
+                    }
+                    lockPlainActiveText(ui) != null -> {
+                        val plain = lockPlainActiveText(ui)!!
+                        val plainSize = lockFittedLyricSize(
+                            text = plain,
+                            baseSp = 34f * ui.lyricScale,
+                            widthDp = 316f * 0.94f,
+                            maxLines = 3,
+                            lineHeightRatio = 1.14f,
+                            maxHeightDp = 124f,
+                            charWidthFactor = 0.46f,
+                            minSp = 17f,
+                        )
+                        Text(
+                            plain,
+                            fontFamily = lockLyricsFont(ui),
+                            fontSize = plainSize.sp,
+                            lineHeight = (plainSize * 1.14f).sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(0.94f),
+                        )
+                    }
+                }
             }
-            lockPlainActiveText(ui) != null -> Text(
-                lockPlainActiveText(ui)!!,
-                fontFamily = lockLyricsFont(),
-                fontSize = (33f * ui.lyricScale).sp,
-                lineHeight = (38f * ui.lyricScale).sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
-            )
-        }
         }
         val next = ui.nextEntry
         if (ui.showLyrics && ui.options.showNextLyric && next != null) {
@@ -1421,7 +1638,7 @@ private fun LockStylePoster(ui: LockUiState) {
             Spacer(Modifier.height(4.dp))
             Text(
                 next.text,
-                fontFamily = lockLyricsFont(),
+                fontFamily = lockLyricsFont(ui),
                 fontSize = (17f * ui.lyricScale).sp,
                 lineHeight = (22f * ui.lyricScale).sp,
                 fontWeight = FontWeight.Bold,
@@ -1430,7 +1647,7 @@ private fun LockStylePoster(ui: LockUiState) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(64.dp))
+        Spacer(Modifier.height(20.dp))
         if (ui.options.showPlayer) {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
@@ -1470,8 +1687,10 @@ private fun LockStylePoster(ui: LockUiState) {
                     onClick = ui.onTogglePlayPause,
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
         }
+        LockWatermark(ui, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
         LockUnlockHint(
             ui,
             text = if (ui.isPreviewMode) {
@@ -1487,16 +1706,20 @@ private fun LockStylePoster(ui: LockUiState) {
 /** Waveform pill POSTER: batang deterministik, terisi mengikuti progress, menari saat playing. */
 @Composable
 private fun LockWaveform(ui: LockUiState, modifier: Modifier = Modifier, accent: Color) {
-    val transition = rememberInfiniteTransition(label = "lockWaveform")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "lockWaveformPhase",
-    )
+    // Fase tarian dari posisi playback, bukan infinite transition per
+    // composable: pratinjau carousel dan layar utama sefase, pause
+    // membekukannya, seek tidak me-restart polanya. Di-tick halus dari
+    // jam posisi yang sama dengan lirik/vinyl.
+    var phase by remember { mutableFloatStateOf(0f) }
+    val waveformProvider = rememberUpdatedState(ui.positionProvider)
+    LaunchedEffect(ui.isPlaying) {
+        while (isActive) {
+            val posMs = waveformProvider.value().coerceAtLeast(0L)
+            phase = ((posMs % 1400L).toFloat() / 1400f) *
+                (Math.PI * 2).toFloat()
+            delay(if (ui.isPlaying) 32L else 250L)
+        }
+    }
     val bars = 26
     var dragFraction by remember { mutableFloatStateOf(ui.progress) }
     val currentUi by rememberUpdatedState(ui)
@@ -1566,67 +1789,110 @@ private fun LockWaveform(ui: LockUiState, modifier: Modifier = Modifier, accent:
 
 @Composable
 private fun LockStyleRaksasa(ui: LockUiState) {
-    // Struktur RAKSASA (frame 63): baris atas sangat kecil
-    // "21:18 • Jumat, 25 Desember", lirik aktif RAKSASA rata kiri mulai
-    // dekat atas memenuhi layar (karaoke per kata: sudah dinyanyikan
-    // putih, aktif pink muda, belum abu), ruang kosong besar, bawah
-    // judul/artis kecil kiri + kontrol kanan (pause lingkaran gelap),
-    // progress tipis DI BAWAH baris kontrol, handle.
+    // Struktur RAKSASA: jam BESAR rata tengah di atas (dulu cuma teks
+    // 11,5sp — user minta dibesarkan), tanggal kecil di bawahnya, lirik
+    // aktif RAKSASA rata TENGAH (dulu rata kiri — user minta
+    // ditengahkan) di area ter-reserve fleksibel, bawah judul/artis
+    // kecil kiri + kontrol kanan (pause lingkaran gelap), progress
+    // tipis DI BAWAH baris kontrol, handle.
     val pinkSoft = Color(0xFFFFB0AB)
     Column(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(50.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.height(44.dp))
+        Text(
+            lockClockText(ui, separator = lockDotSeparator(ui)),
+            style = TextStyle(
+                fontFamily = lockDisplayFont(),
+                fontSize = 58.sp,
+                lineHeight = 62.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.5).sp,
+                color = Color.White,
+                shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 3f), 10f),
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.lockLongPress(ui),
+        )
+        if (ui.options.showDate) {
             Text(
-                buildString {
-                    append(lockClockText(ui))
-                    if (ui.options.showDate) {
-                        append("  \u2022  ")
-                        append(lockDateText(ui))
-                    }
-                },
+                lockDateText(ui),
                 fontFamily = lockDateFontFamily(ui),
-                fontSize = 11.5.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color.White.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center,
                 maxLines = 1,
-                modifier = Modifier.lockLongPress(ui),
             )
-            Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.height(24.dp))
-        val active = ui.activeEntry
-        when {
-            ui.showLyrics && active != null -> LockActiveLineTransition(
-                entry = active,
-                modifier = Modifier.fillMaxWidth(),
-                crossfade = true,
-            ) { entry ->
-                LockKaraokeLine(
-                    ui = ui,
-                    entry = entry,
-                    fontSizeSp = lockGiantSize(entry.text) * ui.lyricScale,
-                    lineHeightRatio = 1.06f,
-                    sungColor = Color.White,
-                    activeColor = pinkSoft,
-                    unsungColor = Color.White.copy(alpha = 0.42f),
+        Spacer(Modifier.height(18.dp))
+        // Area lirik ter-reserve: mengisi ruang antara jam dan kontrol,
+        // lirik di tengahnya; font raksasa mengecil untuk baris panjang
+        // agar tidak meluber ke jam/kontrol.
+        Box(
+            Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val active = ui.activeEntry
+            when {
+                ui.showLyrics && active != null -> LockActiveLineTransition(
+                    entry = active,
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    crossfade = true,
+                ) { entry ->
+                    LockKaraokeLine(
+                        ui = ui,
+                        entry = entry,
+                        fontSizeSp = lockFittedLyricSize(
+                            text = entry.text,
+                            baseSp = lockGiantSize(entry.text) * ui.lyricScale,
+                            widthDp = 324f,
+                            maxLines = 6,
+                            lineHeightRatio = 1.06f,
+                            maxHeightDp = 430f,
+                            charWidthFactor = 0.54f,
+                            minSp = 30f,
+                        ),
+                        lineHeightRatio = 1.06f,
+                        maxLines = 6,
+                        sungColor = Color.White,
+                        activeColor = pinkSoft,
+                        unsungColor = Color.White.copy(alpha = 0.42f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                lockPlainActiveText(ui) != null -> {
+                    val plain = lockPlainActiveText(ui)!!
+                    val plainSize = lockFittedLyricSize(
+                        text = plain,
+                        baseSp = 48f * ui.lyricScale,
+                        widthDp = 324f,
+                        maxLines = 6,
+                        lineHeightRatio = 1.1f,
+                        maxHeightDp = 430f,
+                        charWidthFactor = 0.54f,
+                        minSp = 26f,
+                    )
+                    Text(
+                        plain,
+                        fontFamily = lockLyricsFont(ui),
+                        fontSize = plainSize.sp,
+                        lineHeight = (plainSize * 1.1f).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                else -> LockCover(ui, Modifier.size(190.dp), RoundedCornerShape(24.dp))
             }
-            lockPlainActiveText(ui) != null -> Text(
-                lockPlainActiveText(ui)!!,
-                fontFamily = lockLyricsFont(),
-                fontSize = (44f * ui.lyricScale).sp,
-                lineHeight = (52f * ui.lyricScale).sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
-            )
-            else -> LockCover(ui, Modifier.size(190.dp), RoundedCornerShape(24.dp))
         }
-        // RAKSASA hanya baris aktif raksasa; ruang kosong besar di
-        // bawahnya (frame referensi), tanpa baris berikutnya.
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(14.dp))
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1658,7 +1924,7 @@ private fun LockStyleRaksasa(ui: LockUiState) {
             }
         }
         if (ui.options.showPlayer) {
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(24.dp))
             LockProgressBar(
                 ui,
                 modifier = Modifier.fillMaxWidth(),
@@ -1667,7 +1933,9 @@ private fun LockStyleRaksasa(ui: LockUiState) {
                 barHeight = 2.5.dp,
             )
         }
-        Spacer(Modifier.height(50.dp))
+        Spacer(Modifier.height(16.dp))
+        LockWatermark(ui)
+        Spacer(Modifier.height(18.dp))
         LockUnlockHint(ui, text = null)
         Spacer(Modifier.height(10.dp))
     }
@@ -1677,16 +1945,20 @@ private fun LockStyleRaksasa(ui: LockUiState) {
 
 @Composable
 private fun LockStyleMinim(ui: LockUiState) {
-    // Struktur MINIM: hitam pekat, semua rata tengah, TANPA cover/kartu —
-    // tanggal kecil, jam raksasa satu baris, satu baris lirik aktif di
-    // tengah layar, bawah hanya pause kecil + progress tipis.
+    // Struktur MINIM: hitam pekat, semua rata tengah — tanggal kecil,
+    // jam raksasa satu baris, satu baris lirik aktif di tengah layar,
+    // dan sekarang pill pemutar di bawah (cover kecil + judul/artis +
+    // prev/play/next + progress tipis di dalam pill). Dulu di bawah
+    // hanya ada ikon pause telanjang + progress, user bertanya kenapa
+    // gaya ini tidak punya pill seperti gaya lain.
     Column(
         Modifier.fillMaxSize().padding(horizontal = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Tanggal+jam di sepertiga atas layar (frame MINIM: tanggal
-        // sekitar 23% tinggi), bukan menempel di atas.
-        Spacer(Modifier.height(175.dp))
+        // sekitar 23% tinggi), bukan menempel di atas. Sedikit lebih
+        // ringkas dari dulu agar pill pemutar muat tanpa menggeser jam.
+        Spacer(Modifier.height(148.dp))
         if (ui.options.showDate) {
             Text(
                 lockDateText(ui),
@@ -1702,8 +1974,8 @@ private fun LockStyleMinim(ui: LockUiState) {
             lockClockText(ui, separator = ":"),
             style = TextStyle(
                 fontFamily = lockDisplayFont(),
-                fontSize = 108.sp,
-                lineHeight = 116.sp,
+                fontSize = 104.sp,
+                lineHeight = 112.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-3).sp,
                 color = Color.White,
@@ -1711,77 +1983,160 @@ private fun LockStyleMinim(ui: LockUiState) {
             textAlign = TextAlign.Center,
             modifier = Modifier.lockLongPress(ui),
         )
-        Spacer(Modifier.height(46.dp))
+        Spacer(Modifier.height(34.dp))
+        // Area lirik ter-reserve (maks 3 baris kecil): baris panjang
+        // mengecil font-nya, tidak mendorong pill ke bawah layar.
         Box(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().height(68.dp).clipToBounds(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val active = ui.activeEntry
-                when {
-                    ui.showLyrics && active != null -> LockActiveLineTransition(
-                        entry = active,
+            val active = ui.activeEntry
+            when {
+                ui.showLyrics && active != null -> LockActiveLineTransition(
+                    entry = active,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { entry ->
+                    LockKaraokeLine(
+                        ui = ui,
+                        entry = entry,
+                        fontSizeSp = lockFittedLyricSize(
+                            text = entry.text,
+                            baseSp = 16f * ui.lyricScale,
+                            widthDp = 308f,
+                            maxLines = 3,
+                            lineHeightRatio = 1.3f,
+                            maxHeightDp = 66f,
+                            charWidthFactor = 0.50f,
+                            minSp = 11f,
+                        ),
+                        lineHeightRatio = 1.3f,
+                        maxLines = 3,
+                        sungColor = Color.White,
+                        activeColor = Color.White,
+                        unsungColor = Color.White.copy(alpha = 0.38f),
+                        textAlign = TextAlign.Center,
+                        fontWeight = FontWeight.Medium,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { entry ->
-                        LockKaraokeLine(
-                            ui = ui,
-                            entry = entry,
-                            fontSizeSp = 15f * ui.lyricScale,
-                            sungColor = Color.White,
-                            activeColor = Color.White,
-                            unsungColor = Color.White.copy(alpha = 0.38f),
-                            textAlign = TextAlign.Center,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    lockPlainActiveText(ui) != null -> Text(
-                        lockPlainActiveText(ui)!!,
-                        fontFamily = lockLyricsFont(),
-                        fontSize = (15f * ui.lyricScale).sp,
-                        lineHeight = (20f * ui.lyricScale).sp,
-                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                lockPlainActiveText(ui) != null -> {
+                    val plain = lockPlainActiveText(ui)!!
+                    val plainSize = lockFittedLyricSize(
+                        text = plain,
+                        baseSp = 16f * ui.lyricScale,
+                        widthDp = 308f,
+                        maxLines = 3,
+                        lineHeightRatio = 1.3f,
+                        maxHeightDp = 66f,
+                        charWidthFactor = 0.50f,
+                        minSp = 11f,
+                    )
+                    Text(
+                        plain,
+                        fontFamily = lockLyricsFont(ui),
+                        fontSize = plainSize.sp,
+                        lineHeight = (plainSize * 1.3f).sp,
+                        fontWeight = FontWeight.Medium,
                         color = Color.White.copy(alpha = 0.92f),
                         textAlign = TextAlign.Center,
-                    )
-                    // Judul hanya sebagai pengganti bila lirik memang
-                    // tidak ada; bila lirik dimatikan (template Kosong)
-                    // area ini kosong.
-                    ui.showLyrics -> Text(
-                        ui.title,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.85f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    else -> Spacer(Modifier.height(1.dp))
                 }
-                // MINIM satu baris lirik saja (frame referensi).
+                // Judul hanya sebagai pengganti bila lirik memang
+                // tidak ada; bila lirik dimatikan (template Kosong)
+                // area ini kosong.
+                ui.showLyrics -> Text(
+                    ui.title,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                else -> Spacer(Modifier.height(1.dp))
             }
         }
         Spacer(Modifier.weight(1f))
         if (ui.options.showPlayer) {
-            LockTransportButton(
-                ui,
-                if (ui.isPlaying) R.drawable.pause else R.drawable.play,
-                if (ui.isPlaying) "Jeda" else "Putar",
-                size = 44.dp,
-                iconSize = 24.dp,
-                tint = Color.White,
-                onClick = ui.onTogglePlayPause,
-            )
-            Spacer(Modifier.height(28.dp))
-            LockProgressBar(
-                ui,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp),
-                trackColor = Color.White.copy(alpha = 0.22f),
-                fillColor = Color.White.copy(alpha = 0.92f),
-                barHeight = 2.5.dp,
-            )
-            Spacer(Modifier.height(38.dp))
+            // Pill pemutar MINIM: kaca gelap tipis di atas hitam pekat,
+            // kontrol yang sama persis dengan gaya lain (prev/play/next
+            // + progress bisa di-scrub), tetap mati sentuhannya di
+            // pratinjau carousel karena semua tombol menghormati
+            // ui.interactive.
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = 0.16f),
+                        RoundedCornerShape(50),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LockCover(ui, Modifier.size(42.dp), RoundedCornerShape(12.dp))
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            ui.title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(),
+                        )
+                        Text(
+                            "${formatLockTime(ui.positionMs)} \u00b7 ${ui.artist}",
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.66f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    LockTransportButton(
+                        ui, R.drawable.skip_previous, "Sebelumnya",
+                        size = 38.dp, iconSize = 22.dp,
+                        tint = Color.White.copy(alpha = 0.88f),
+                        onClick = ui.onPrevious,
+                    )
+                    LockTransportButton(
+                        ui,
+                        if (ui.isPlaying) R.drawable.pause else R.drawable.play,
+                        if (ui.isPlaying) "Jeda" else "Putar",
+                        size = 46.dp, iconSize = 24.dp,
+                        tint = Color.Black,
+                        circleBg = Color.White,
+                        onClick = ui.onTogglePlayPause,
+                    )
+                    LockTransportButton(
+                        ui, R.drawable.skip_next, "Berikutnya",
+                        size = 38.dp, iconSize = 22.dp,
+                        tint = Color.White.copy(alpha = 0.88f),
+                        onClick = ui.onNext,
+                    )
+                }
+                LockProgressBar(
+                    ui,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                    trackColor = Color.White.copy(alpha = 0.20f),
+                    fillColor = Color.White.copy(alpha = 0.92f),
+                    barHeight = 2.5.dp,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
         }
+        LockWatermark(ui)
+        Spacer(Modifier.height(14.dp))
         LockUnlockHint(ui, text = null)
         Spacer(Modifier.height(10.dp))
     }
@@ -1798,6 +2153,14 @@ private fun LockStyleSinema(ui: LockUiState) {
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(36.dp))
         Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+            // Watermark serif miring di pojok band hitam atas, seperti
+            // kredit film; tidak menabrak jam di tengah.
+            LockWatermark(
+                ui,
+                modifier = Modifier.align(Alignment.TopEnd),
+                fontSizeSp = 11f,
+                textAlign = TextAlign.End,
+            )
             Column(
                 Modifier.align(Alignment.Center).lockLongPress(ui),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1895,35 +2258,70 @@ private fun LockStyleSinema(ui: LockUiState) {
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    val active = ui.activeEntry
-                    when {
-                        ui.showLyrics && active != null -> LockActiveLineTransition(
-                            entry = active,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { entry ->
-                            LockKaraokeLine(
-                                ui = ui,
-                                entry = entry,
-                                fontSizeSp = 17f * ui.lyricScale,
-                                sungColor = Color.White,
-                                activeColor = Color.White,
-                                unsungColor = Color.White.copy(alpha = 0.40f),
-                                textAlign = TextAlign.Center,
+                    Spacer(Modifier.height(12.dp))
+                    // Area lirik ter-reserve 2 baris di gradien bawah
+                    // cover: baris panjang mengecil, tidak mendorong
+                    // judul/artis naik menutupi cover atau ke-clip
+                    // band hitam bawah.
+                    Box(
+                        Modifier.fillMaxWidth().height(52.dp).clipToBounds(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        val active = ui.activeEntry
+                        when {
+                            ui.showLyrics && active != null -> LockActiveLineTransition(
+                                entry = active,
                                 modifier = Modifier.fillMaxWidth(),
-                            )
+                            ) { entry ->
+                                LockKaraokeLine(
+                                    ui = ui,
+                                    entry = entry,
+                                    fontSizeSp = lockFittedLyricSize(
+                                        text = entry.text,
+                                        baseSp = 18f * ui.lyricScale,
+                                        widthDp = 316f,
+                                        maxLines = 2,
+                                        lineHeightRatio = 1.25f,
+                                        maxHeightDp = 50f,
+                                        charWidthFactor = 0.50f,
+                                        minSp = 12f,
+                                    ),
+                                    lineHeightRatio = 1.25f,
+                                    maxLines = 2,
+                                    sungColor = Color.White,
+                                    activeColor = Color.White,
+                                    unsungColor = Color.White.copy(alpha = 0.40f),
+                                    textAlign = TextAlign.Center,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            lockPlainActiveText(ui) != null -> {
+                                val plain = lockPlainActiveText(ui)!!
+                                val plainSize = lockFittedLyricSize(
+                                    text = plain,
+                                    baseSp = 16f * ui.lyricScale,
+                                    widthDp = 316f,
+                                    maxLines = 2,
+                                    lineHeightRatio = 1.25f,
+                                    maxHeightDp = 50f,
+                                    charWidthFactor = 0.50f,
+                                    minSp = 12f,
+                                )
+                                Text(
+                                    plain,
+                                    fontFamily = lockLyricsFont(ui),
+                                    fontSize = plainSize.sp,
+                                    lineHeight = (plainSize * 1.25f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        lockPlainActiveText(ui) != null -> Text(
-                            lockPlainActiveText(ui)!!,
-                            fontFamily = lockLyricsFont(),
-                            fontSize = (15f * ui.lyricScale).sp,
-                            lineHeight = (20f * ui.lyricScale).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = 0.92f),
-                            textAlign = TextAlign.Center,
-                        )
                     }
-                    // SINEMA satu baris lirik saja (frame referensi).
                 }
             }
         }
@@ -1955,9 +2353,10 @@ private fun LockStyleSinema(ui: LockUiState) {
 @Composable
 private fun LockStylePiringan(ui: LockUiState) {
     // Struktur PIRINGAN: tanggal+jam atas tengah, vinyl hitam besar
-    // BERPUTAR (cover lingkaran di tengah) + lengan jarum miring dari
-    // kanan atas, baris aktif bold tengah + berikut kecil, judul/artis,
-    // progress, kontrol. Satu-satunya gaya dengan elemen berputar.
+    // BERPUTAR (cover lingkaran di tengah, sudut bersama berbasis
+    // posisi — sinkron dengan piringan kecil POSTER dan pratinjau
+    // carousel) + lengan jarum miring dari kanan atas, baris aktif
+    // bold tengah + berikut kecil, judul/artis, progress, kontrol.
     Column(
         Modifier.fillMaxSize().padding(horizontal = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1986,50 +2385,94 @@ private fun LockStylePiringan(ui: LockUiState) {
             textAlign = TextAlign.Center,
             modifier = Modifier.lockLongPress(ui),
         )
-        // Pusat vinyl sekitar 39% tinggi layar (frame PIRINGAN).
-        Spacer(Modifier.height(57.dp))
-        LockVinyl(ui, Modifier.size(280.dp))
-        Spacer(Modifier.height(20.dp))
+        // Vinyl sedikit lebih ringkas dari frame awal agar area lirik
+        // punya ruang ter-reserve yang cukup untuk baris panjang.
+        Spacer(Modifier.height(34.dp))
+        LockVinyl(ui, Modifier.size(262.dp))
+        Spacer(Modifier.height(16.dp))
         Box(
-            Modifier.weight(1f).fillMaxWidth(),
+            Modifier.weight(1f).fillMaxWidth().clipToBounds(),
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val active = ui.activeEntry
-                when {
-                    ui.showLyrics && active != null -> LockActiveLineTransition(
-                        entry = active,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { entry ->
-                        LockKaraokeLine(
-                            ui = ui,
-                            entry = entry,
-                            fontSizeSp = 20f * ui.lyricScale,
-                            sungColor = Color.White,
-                            activeColor = Color.White,
-                            unsungColor = Color.White.copy(alpha = 0.42f),
-                            textAlign = TextAlign.Center,
+                // Baris aktif ter-reserve maks 3 baris, font mengecil
+                // untuk baris panjang (Patrick Hand agak lebar).
+                Box(
+                    Modifier.fillMaxWidth().height(80.dp).clipToBounds(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    val active = ui.activeEntry
+                    when {
+                        ui.showLyrics && active != null -> LockActiveLineTransition(
+                            entry = active,
                             modifier = Modifier.fillMaxWidth(),
-                        )
+                        ) { entry ->
+                            LockKaraokeLine(
+                                ui = ui,
+                                entry = entry,
+                                fontSizeSp = lockFittedLyricSize(
+                                    text = entry.text,
+                                    baseSp = 21f * ui.lyricScale,
+                                    widthDp = 316f,
+                                    maxLines = 3,
+                                    lineHeightRatio = 1.22f,
+                                    maxHeightDp = 78f,
+                                    charWidthFactor = 0.50f,
+                                    minSp = 13f,
+                                ),
+                                lineHeightRatio = 1.22f,
+                                maxLines = 3,
+                                sungColor = Color.White,
+                                activeColor = Color.White,
+                                unsungColor = Color.White.copy(alpha = 0.42f),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        lockPlainActiveText(ui) != null -> {
+                            val plain = lockPlainActiveText(ui)!!
+                            val plainSize = lockFittedLyricSize(
+                                text = plain,
+                                baseSp = 18f * ui.lyricScale,
+                                widthDp = 316f,
+                                maxLines = 3,
+                                lineHeightRatio = 1.22f,
+                                maxHeightDp = 78f,
+                                charWidthFactor = 0.50f,
+                                minSp = 13f,
+                            )
+                            Text(
+                                plain,
+                                fontFamily = lockLyricsFont(ui),
+                                fontSize = plainSize.sp,
+                                lineHeight = (plainSize * 1.22f).sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    lockPlainActiveText(ui) != null -> Text(
-                        lockPlainActiveText(ui)!!,
-                        fontFamily = lockLyricsFont(),
-                        fontSize = (17f * ui.lyricScale).sp,
-                        lineHeight = (23f * ui.lyricScale).sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                    )
                 }
                 val next = ui.nextEntry
                 if (ui.showLyrics && ui.options.showNextLyric && next != null) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
+                    val nextSize = lockFittedLyricSize(
+                        text = next.text,
+                        baseSp = 13.5f * ui.lyricScale,
+                        widthDp = 316f,
+                        maxLines = 2,
+                        lineHeightRatio = 1.22f,
+                        maxHeightDp = 36f,
+                        charWidthFactor = 0.50f,
+                        minSp = 10f,
+                    )
                     Text(
                         next.text,
-                        fontFamily = lockLyricsFont(),
-                        fontSize = (13f * ui.lyricScale).sp,
-                        lineHeight = (16f * ui.lyricScale).sp,
+                        fontFamily = lockLyricsFont(ui),
+                        fontSize = nextSize.sp,
+                        lineHeight = (nextSize * 1.22f).sp,
                         color = Color.White.copy(alpha = 0.48f),
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -2064,10 +2507,12 @@ private fun LockStylePiringan(ui: LockUiState) {
                 fillColor = Color.White.copy(alpha = 0.92f),
                 barHeight = 2.5.dp,
             )
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(16.dp))
             LockControlsRow(ui, Modifier.fillMaxWidth(), compact = true)
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        LockWatermark(ui, fontSizeSp = 12f)
+        Spacer(Modifier.height(8.dp))
         LockUnlockHint(ui, text = null)
         Spacer(Modifier.height(10.dp))
     }
@@ -2076,23 +2521,12 @@ private fun LockStylePiringan(ui: LockUiState) {
 /** Vinyl hitam berputar + cover lingkaran tengah + lengan jarum miring kanan. */
 @Composable
 private fun LockVinyl(ui: LockUiState, modifier: Modifier = Modifier) {
-    val spinning = when (ui.options.vinylSpin) {
-        1 -> true
-        2 -> false
-        else -> ui.isPlaying
-    }
-    val rotation = remember { Animatable(0f) }
-    LaunchedEffect(spinning) {
-        if (spinning) {
-            while (isActive) {
-                rotation.animateTo(
-                    rotation.value + 360f,
-                    animationSpec = tween(durationMillis = 6000, easing = LinearEasing),
-                )
-                rotation.snapTo(rotation.value % 360f)
-            }
-        }
-    }
+    val spinning = lockVinylSpinning(ui)
+    // Sudut bersama berbasis posisi playback (lihat
+    // rememberLockVinylAngle): tidak restart saat ganti gaya, sefase
+    // dengan piringan kecil POSTER dan pratinjau carousel, membeku
+    // saat pause, dan langsung benar setelah seek.
+    val rotation = rememberLockVinylAngle(ui)
     // Lengan jarum: ujung jarum menempel alur kanan saat berputar,
     // terangkat menjauh saat berhenti (frame PIRINGAN: batang panjang
     // miring sekitar 13 derajat dari poros kanan atas).
@@ -2104,7 +2538,7 @@ private fun LockVinyl(ui: LockUiState, modifier: Modifier = Modifier) {
     Box(modifier.lockLongPress(ui), contentAlignment = Alignment.Center) {
         // Piringan + alur + label cover, berputar sebagai satu kesatuan.
         Box(
-            Modifier.fillMaxSize().graphicsLayer { rotationZ = rotation.value }
+            Modifier.fillMaxSize().graphicsLayer { rotationZ = rotation }
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(

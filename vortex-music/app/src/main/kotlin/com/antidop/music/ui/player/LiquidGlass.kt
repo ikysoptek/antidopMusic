@@ -55,7 +55,7 @@ internal fun Modifier.liquidGlass(
             val ratio = src.height.toFloat() / src.width.coerceAtLeast(1)
             fun scaled(from: Bitmap, w: Int) =
                 Bitmap.createScaledBitmap(from, w, (w * ratio).roundToInt().coerceAtLeast(1), true)
-            scaled(scaled(scaled(scaled(src, 420), 180), 72), 216).asImageBitmap()
+            scaled(scaled(scaled(scaled(src, 420), 160), 56), 216).asImageBitmap()
         }
     }
     return this
@@ -112,6 +112,30 @@ internal fun Modifier.liquidGlass(
                     }
                 }
                 drawRect(Brush.verticalGradient(veil))
+                // Kilau spekular pita atas + naungan lembut bawah:
+                // permukaan kaca cembung menangkap cahaya dari atas,
+                // bukan bidang datar berwarna. Tanpa RenderEffect,
+                // jadi jalan sama di API 24+ (minSdk proyek).
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.30f),
+                        0.18f to Color.White.copy(alpha = 0.10f),
+                        0.42f to Color.Transparent,
+                        0.82f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.12f),
+                    )
+                )
+                // Pantulan diagonal tipis dari kiri-atas.
+                drawRect(
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.16f),
+                        0.35f to Color.Transparent,
+                        0.75f to Color.Transparent,
+                        1f to Color.White.copy(alpha = 0.08f),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                )
                 // Pantulan lembut di dalam tepi.
                 val edge = 2.dp.toPx()
                 for (i in 0 until 5) {
