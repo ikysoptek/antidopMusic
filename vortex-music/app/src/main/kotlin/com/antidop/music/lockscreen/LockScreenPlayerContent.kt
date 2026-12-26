@@ -111,6 +111,7 @@ import com.antidop.music.constants.LockCustomStylesKey
 import com.antidop.music.constants.LockDateCaseKey
 import com.antidop.music.constants.LockDateFormKey
 import com.antidop.music.constants.LockLyricSizeKey
+import com.antidop.music.constants.LockLyricsVisibleKey
 import com.antidop.music.constants.LockScreenShowLyricsKey
 import com.antidop.music.constants.LockScreenStyleKey
 import com.antidop.music.constants.LockScreenThemeKey
@@ -177,6 +178,7 @@ fun LockScreenPlayerContent(
     var optBgTint by rememberPreference(LockBgTintKey, defaultValue = 0)
     var optLyricSize by rememberPreference(LockLyricSizeKey, defaultValue = 1)
     var optShowNext by rememberPreference(LockShowNextLyricKey, defaultValue = true)
+    var optLyricsVisible by rememberPreference(LockLyricsVisibleKey, defaultValue = true)
     var optShowPlayer by rememberPreference(LockShowPlayerKey, defaultValue = true)
     var optVinylSpin by rememberPreference(LockVinylSpinKey, defaultValue = 0)
     var optBgMotion by rememberPreference(LockBgMotionKey, defaultValue = true)
@@ -193,6 +195,7 @@ fun LockScreenPlayerContent(
         bgDim = optBgDim,
         bgTint = optBgTint,
         lyricSize = optLyricSize,
+        lyricsVisible = optLyricsVisible,
         showNextLyric = optShowNext,
         showPlayer = optShowPlayer,
         vinylSpin = optVinylSpin,
@@ -209,6 +212,7 @@ fun LockScreenPlayerContent(
         if (next.bgDim != optBgDim) optBgDim = next.bgDim
         if (next.bgTint != optBgTint) optBgTint = next.bgTint
         if (next.lyricSize != optLyricSize) optLyricSize = next.lyricSize
+        if (next.lyricsVisible != optLyricsVisible) optLyricsVisible = next.lyricsVisible
         if (next.showNextLyric != optShowNext) optShowNext = next.showNextLyric
         if (next.showPlayer != optShowPlayer) optShowPlayer = next.showPlayer
         if (next.vinylSpin != optVinylSpin) optVinylSpin = next.vinylSpin
@@ -256,7 +260,7 @@ fun LockScreenPlayerContent(
                     (mediaMetadata?.duration?.toLong() ?: 0L) * 1000L
                 }
             }
-            delay(if (isPlaying) 250L else 350L)
+            delay(if (isPlaying) 100L else 350L)
         }
     }
 
@@ -368,7 +372,6 @@ fun LockScreenPlayerContent(
     )
 
     var pickerOpen by remember { mutableStateOf(false) }
-    BackHandler(enabled = pickerOpen) { pickerOpen = false }
 
     val swipeOffsetY = remember { Animatable(0f) }
     val unlockThresholdPx = with(density) { 105.dp.toPx() }
@@ -569,6 +572,7 @@ private fun encodeLockCustomStyle(entry: LockCustomStyle): String {
         (o.bgDim * 100).toInt(), o.bgTint, o.lyricSize,
         if (o.showNextLyric) 1 else 0, if (o.showPlayer) 1 else 0,
         o.vinylSpin, if (o.bgMotion) 1 else 0,
+        if (o.lyricsVisible) 1 else 0,
     ).joinToString(",")
     val safeName = entry.name.replace("|", " ").replace(";", " ").trim()
         .ifBlank { "Gaya saya" }
@@ -580,7 +584,7 @@ private fun decodeLockCustomStyle(code: String): LockCustomStyle? {
     if (parts.size != 4 || parts[0] != "ANTIDOP1") return null
     val style = parts[2].toIntOrNull()?.takeIf { it in 0..5 } ?: return null
     val nums = parts[3].split(",").map { it.trim().toIntOrNull() ?: return null }
-    if (nums.size != 14) return null
+    if (nums.size != 14 && nums.size != 15) return null
     return LockCustomStyle(
         name = parts[1].ifBlank { "Gaya saya" },
         style = style,
@@ -599,6 +603,8 @@ private fun decodeLockCustomStyle(code: String): LockCustomStyle? {
             showPlayer = nums[11] != 0,
             vinylSpin = nums[12].coerceIn(0, 2),
             bgMotion = nums[13] != 0,
+            // Kode lama 14 field: lirik terlihat.
+            lyricsVisible = nums.getOrNull(14)?.let { it != 0 } ?: true,
         ),
     )
 }
@@ -623,9 +629,25 @@ private fun LockStylePickerOverlay(
         pageCount = { LockStyleNames.size },
     )
     val scope = rememberCoroutineScope()
-    // Snapshot untuk Batal di carousel & Sesuaikan.
-    val openSnapshot = remember { options }
+    // Snapshot untuk Batal di Sesuaikan.
     var customizeSnapshot by remember { mutableStateOf(options) }
+
+    // Kembali: subhalaman ke Sesuaikan, Sesuaikan batal ke carousel,
+    // Buat gaya ke carousel, carousel tutup (gaya terpilih hanya
+    // diterapkan dengan mengetuk kartu).
+    BackHandler {
+        when (screen) {
+            LockPickerScreen.Carousel -> onClose()
+            LockPickerScreen.Create -> screen = LockPickerScreen.Carousel
+            LockPickerScreen.Customize -> {
+                onOptionsChange(customizeSnapshot)
+                screen = LockPickerScreen.Carousel
+            }
+            LockPickerScreen.DateForm,
+            LockPickerScreen.BgType,
+            -> screen = LockPickerScreen.Customize
+        }
+    }
 
     fun applyAndClose() {
         onApplyStyle(pagerState.currentPage)
@@ -647,27 +669,16 @@ private fun LockStylePickerOverlay(
     ) {
         when (screen) {
             LockPickerScreen.Carousel -> Column(Modifier.fillMaxSize()) {
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LockPillButton("Batal") {
-                        onOptionsChange(openSnapshot)
-                        onClose()
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        LockStyleNames[pagerState.currentPage],
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.sp,
-                        color = Color.White.copy(alpha = 0.92f),
-                    )
-                    Spacer(Modifier.weight(1f))
-                    LockPillButton("Selesai") { applyAndClose() }
-                }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    LockStyleNames[pagerState.currentPage],
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.5.sp,
+                    color = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+                Spacer(Modifier.height(16.dp))
                 HorizontalPager(
                     state = pagerState,
                     contentPadding = PaddingValues(horizontal = 42.dp),
@@ -743,7 +754,7 @@ private fun LockStylePickerOverlay(
                         screen = LockPickerScreen.Create
                     }
                     Box(
-                        Modifier.width(150.dp).height(44.dp)
+                        Modifier.width(148.dp).height(40.dp)
                             .clip(RoundedCornerShape(50))
                             .background(Color.Black.copy(alpha = 0.55f))
                             .clickable {
@@ -775,6 +786,7 @@ private fun LockStylePickerOverlay(
                 onBack = { screen = LockPickerScreen.Carousel },
                 onPickTemplate = { style, nextOptions ->
                     onOptionsChange(nextOptions)
+                    onApplyStyle(style)
                     scope.launch { pagerState.animateScrollToPage(style) }
                     screen = LockPickerScreen.Carousel
                 },
@@ -800,25 +812,52 @@ private fun LockStylePickerOverlay(
             LockPickerScreen.Customize,
             LockPickerScreen.DateForm,
             LockPickerScreen.BgType,
-            -> LockCustomizeScreen(
-                ui = ui,
-                style = pagerState.currentPage,
-                options = options,
-                subPage = when (screen) {
-                    LockPickerScreen.DateForm -> 1
-                    LockPickerScreen.BgType -> 2
-                    else -> 0
-                },
-                onOptionsChange = onOptionsChange,
-                onOpenDateForm = { screen = LockPickerScreen.DateForm },
-                onOpenBgType = { screen = LockPickerScreen.BgType },
-                onBackToCustomize = { screen = LockPickerScreen.Customize },
-                onCancel = {
-                    onOptionsChange(customizeSnapshot)
-                    screen = LockPickerScreen.Carousel
-                },
-                onDone = { screen = LockPickerScreen.Carousel },
-            )
+            -> Column(Modifier.fillMaxSize()) {
+                // Sheet Sesuaikan di atas latar carousel, nama gaya
+                // tetap terlihat di atas sheet (frame referensi).
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    LockStyleNames[pagerState.currentPage],
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.5.sp,
+                    color = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    Modifier.weight(1f).fillMaxWidth()
+                        .clip(
+                            RoundedCornerShape(
+                                topStart = 28.dp,
+                                topEnd = 28.dp,
+                            )
+                        )
+                        .background(Color(0xFF1B1C1F))
+                ) {
+                    LockCustomizeScreen(
+                        ui = ui,
+                        style = pagerState.currentPage,
+                        options = options,
+                        subPage = when (screen) {
+                            LockPickerScreen.DateForm -> 1
+                            LockPickerScreen.BgType -> 2
+                            else -> 0
+                        },
+                        onOptionsChange = onOptionsChange,
+                        onOpenDateForm = { screen = LockPickerScreen.DateForm },
+                        onOpenBgType = { screen = LockPickerScreen.BgType },
+                        onBackToCustomize = {
+                            screen = LockPickerScreen.Customize
+                        },
+                        onCancel = {
+                            onOptionsChange(customizeSnapshot)
+                            screen = LockPickerScreen.Carousel
+                        },
+                        onDone = { screen = LockPickerScreen.Carousel },
+                    )
+                }
+            }
         }
     }
 }
@@ -867,7 +906,7 @@ private fun LockPillButton(text: String, onClick: () -> Unit) {
 @Composable
 private fun LockCircleIconButton(iconRes: Int, description: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(46.dp).clip(CircleShape)
+        Modifier.size(40.dp).clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.55f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -876,7 +915,7 @@ private fun LockCircleIconButton(iconRes: Int, description: String, onClick: () 
             painter = painterResource(iconRes),
             contentDescription = description,
             tint = Color.White,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -899,19 +938,57 @@ private fun LockCreateStyleScreen(
     var pasteError by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
-    // Template frame 63: label -> (gaya, opsi pemutar).
+    // Template Buat gaya (frame referensi): label -> gaya + preset opsi
+    // nyata. Pratinjau grid me-render preset yang sama persis dengan
+    // yang diterapkan saat template dipilih.
     val templates = listOf(
-        Triple("Kosong", 3, false),
-        Triple("Tengah", 0, true),
-        Triple("Poster", 1, true),
-        Triple("Minimal", 3, true),
-        Triple("Sampul besar", 4, true),
-        Triple("Piringan", 5, true),
-        Triple("Teks besar", 2, true),
+        Triple(
+            "Kosong", 3,
+            options.copy(
+                showPlayer = false,
+                showDate = false,
+                lyricsVisible = false,
+                showNextLyric = false,
+            ),
+        ),
+        Triple(
+            "Tengah", 0,
+            options.copy(showPlayer = true, lyricsVisible = true),
+        ),
+        Triple(
+            "Poster", 1,
+            options.copy(showPlayer = true, lyricsVisible = true),
+        ),
+        Triple(
+            "Minimal", 3,
+            options.copy(
+                showPlayer = true,
+                showDate = true,
+                lyricsVisible = true,
+            ),
+        ),
+        Triple(
+            "Sampul besar", 4,
+            options.copy(showPlayer = true, lyricsVisible = true),
+        ),
+        Triple(
+            "Piringan", 5,
+            options.copy(
+                showPlayer = true,
+                lyricsVisible = true,
+                tonearm = true,
+                // Latar ungu seperti kartu Piringan di frame Buat gaya.
+                bgTint = 7,
+            ),
+        ),
+        Triple(
+            "Teks besar", 2,
+            options.copy(showPlayer = true, lyricsVisible = true),
+        ),
     )
 
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF141518)),
+        Modifier.fillMaxSize().background(Color(0xFF1B1C1F)),
     ) {
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -944,7 +1021,7 @@ private fun LockCreateStyleScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     templates.chunked(2).forEach { rowTemplates ->
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            rowTemplates.forEach { (label, style, withPlayer) ->
+                            rowTemplates.forEach { (label, style, preset) ->
                                 Column(
                                     Modifier.weight(1f),
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -958,19 +1035,12 @@ private fun LockCreateStyleScreen(
                                                 RoundedCornerShape(18.dp),
                                             )
                                             .clickable {
-                                                onPickTemplate(
-                                                    style,
-                                                    options.copy(showPlayer = withPlayer),
-                                                )
+                                                onPickTemplate(style, preset)
                                             },
                                     ) {
                                         LockStyleScaledPreview(
                                             style = style,
-                                            ui = ui.copy(
-                                                options = options.copy(
-                                                    showPlayer = withPlayer
-                                                )
-                                            ),
+                                            ui = ui.copy(options = preset),
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
@@ -1193,9 +1263,8 @@ private fun LockCustomizeScreen(
     onCancel: () -> Unit,
     onDone: () -> Unit,
 ) {
-    Column(
-        Modifier.fillMaxSize().background(Color(0xFF141518)),
-    ) {
+    // Latar sheet disediakan pembungkus carousel.
+    Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(10.dp))
         if (subPage != 0) {
             // Subhalaman pilihan (frame "Bentuk tanggal"): kembali + judul.
@@ -1288,7 +1357,7 @@ private fun LockCustomizeScreen(
         // Pratinjau kecil hidup di tengah atas (frame Sesuaikan).
         Box(
             Modifier.align(Alignment.CenterHorizontally)
-                .width(118.dp).aspectRatio(0.46f)
+                .width(74.dp).aspectRatio(0.46f)
                 .clip(RoundedCornerShape(18.dp))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp)),
         ) {
@@ -1349,19 +1418,30 @@ private fun LockCustomizeScreen(
                     selected = options.dateCase,
                 ) { onOptionsChange(options.copy(dateCase = it)) }
             }
-            // ---- Sampul
-            LockOptionSection(title = "Sampul") {
-                LockToggleRow("Lengan jarum", options.tonearm) {
-                    onOptionsChange(options.copy(tonearm = it))
+            // ---- Sampul (hanya PIRINGAN yang punya lengan jarum)
+            if (style == 5) {
+                LockOptionSection(title = "Sampul") {
+                    LockToggleRow("Lengan jarum", options.tonearm) {
+                        onOptionsChange(options.copy(tonearm = it))
+                    }
                 }
             }
-            // ---- Latar
+            // ---- Latar (MINIM hitam pekat: opsi latar tidak berefek,
+            // jadi tidak ditampilkan; SINEMA latarnya cover tajam,
+            // pilihan buram/polos tidak berlaku di sana)
+            if (style != 3) {
             LockOptionSection(title = "Latar") {
-                LockValueRow(
-                    label = "Latar",
-                    value = if (options.bgBlur) "Sampul buram" else "Warna polos",
-                    onClick = onOpenBgType,
-                )
+                if (style != 4) {
+                    LockValueRow(
+                        label = "Latar",
+                        value = if (options.bgBlur) {
+                            "Sampul buram"
+                        } else {
+                            "Warna polos"
+                        },
+                        onClick = onOpenBgType,
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth()) {
                         Text(
@@ -1425,10 +1505,18 @@ private fun LockCustomizeScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (index == 0) {
-                                    // Titik pertama = warna cover (otomatis).
+                                    // Titik pertama = warna cover (otomatis),
+                                    // ditandai garis miring seperti frame.
                                     Box(
                                         Modifier.size(12.dp).clip(CircleShape)
                                             .background(ui.ambient)
+                                    )
+                                    Box(
+                                        Modifier.width(1.5.dp).height(24.dp)
+                                            .graphicsLayer { rotationZ = 45f }
+                                            .background(
+                                                Color.White.copy(alpha = 0.75f)
+                                            )
                                     )
                                 }
                             }
@@ -1436,37 +1524,48 @@ private fun LockCustomizeScreen(
                     }
                 }
             }
+            }
             // ---- Lirik
             LockOptionSection(title = "Lirik") {
+                LockToggleRow("Lirik", options.lyricsVisible) {
+                    onOptionsChange(options.copy(lyricsVisible = it))
+                }
                 LockSegmentedRow(
                     label = "Ukuran lirik",
                     choices = listOf("Kecil", "Sedang", "Besar"),
                     selected = options.lyricSize,
                 ) { onOptionsChange(options.copy(lyricSize = it)) }
-                LockToggleRow("Lirik berikutnya", options.showNextLyric) {
-                    onOptionsChange(options.copy(showNextLyric = it))
+                // Baris berikutnya hanya tampil di KLASIK/POSTER/PIRINGAN.
+                if (style == 0 || style == 1 || style == 5) {
+                    LockToggleRow("Lirik berikutnya", options.showNextLyric) {
+                        onOptionsChange(options.copy(showNextLyric = it))
+                    }
                 }
                 LockToggleRow("Pemutar", options.showPlayer) {
                     onOptionsChange(options.copy(showPlayer = it))
                 }
             }
             // ---- Gerak
-            LockOptionSection(title = "Gerak") {
-                LockSegmentedRow(
-                    label = "Putar piringan",
-                    choices = listOf("Otomatis", "Nyala", "Mati"),
-                    selected = options.vinylSpin,
-                ) { onOptionsChange(options.copy(vinylSpin = it)) }
-                Text(
-                    "Menambah pemakaian baterai",
-                    fontSize = 11.5.sp,
-                    color = Color.White.copy(alpha = 0.50f),
-                )
-                LockSegmentedRow(
-                    label = "Gerak latar dan hiasan",
-                    choices = listOf("Ikuti gaya", "Diam"),
-                    selected = if (options.bgMotion) 0 else 1,
-                ) { onOptionsChange(options.copy(bgMotion = it == 0)) }
+            if (style != 3) {
+                LockOptionSection(title = "Gerak") {
+                    if (style == 5) {
+                        LockSegmentedRow(
+                            label = "Putar piringan",
+                            choices = listOf("Otomatis", "Nyala", "Mati"),
+                            selected = options.vinylSpin,
+                        ) { onOptionsChange(options.copy(vinylSpin = it)) }
+                        Text(
+                            "Menambah pemakaian baterai",
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.50f),
+                        )
+                    }
+                    LockSegmentedRow(
+                        label = "Gerak latar dan hiasan",
+                        choices = listOf("Ikuti gaya", "Diam"),
+                        selected = if (options.bgMotion) 0 else 1,
+                    ) { onOptionsChange(options.copy(bgMotion = it == 0)) }
+                }
             }
             Spacer(Modifier.height(30.dp))
         }

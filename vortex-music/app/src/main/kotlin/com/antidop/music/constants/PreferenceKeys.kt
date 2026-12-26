@@ -143,6 +143,7 @@ val LockBgDimKey = floatPreferencesKey("lockBgDim")
 val LockBgTintKey = intPreferencesKey("lockBgTint") // 0 cover, 1..8 titik warna Nuansa warna latar
 val LockLyricSizeKey = intPreferencesKey("lockLyricSize") // 0 kecil, 1 sedang, 2 besar
 val LockShowNextLyricKey = booleanPreferencesKey("lockShowNextLyric")
+val LockLyricsVisibleKey = booleanPreferencesKey("lockLyricsVisible")
 val LockShowPlayerKey = booleanPreferencesKey("lockShowPlayer")
 val LockVinylSpinKey = intPreferencesKey("lockVinylSpin") // 0 otomatis, 1 nyala, 2 mati
 val LockBgMotionKey = booleanPreferencesKey("lockBgMotion")

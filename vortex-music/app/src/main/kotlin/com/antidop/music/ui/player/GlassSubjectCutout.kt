@@ -75,7 +75,17 @@ object GlassSubjectCutout {
         data class Failed(val modelNotReady: Boolean) : Result
     }
 
-    suspend fun cutout(context: Context, sourceKey: String, source: Bitmap): Result =
+    /**
+     * [onProgress] melaporkan tahap nyata pipeline (0..1): cache,
+     * siapkan input, segmentasi model utama/cadangan, refinement,
+     * potong subjek, latar tanpa subjek, simpan cache. Bukan timer.
+     */
+    suspend fun cutout(
+        context: Context,
+        sourceKey: String,
+        source: Bitmap,
+        onProgress: (Float) -> Unit = {},
+    ): Result =
         withContext(Dispatchers.Default) {
             val cacheFile = cacheFile(context, sourceKey)
             val bgCacheFile = bgCacheFile(context, sourceKey)
@@ -87,6 +97,7 @@ object GlassSubjectCutout {
                 if (cached != null && cachedBg != null &&
                     coverage(cached) in 0.02f..0.95f
                 ) {
+                    onProgress(1f)
                     return@withContext Result.Success(cached, cachedBg, fromCache = true)
                 }
             }
@@ -98,7 +109,9 @@ object GlassSubjectCutout {
             // Input resolusi tinggi: mask + morfologi bekerja di
             // skala halus, kaki/tangan/rambut tipis tidak hilang
             // karena downscale. Sekali per foto lalu ter-cache.
+            onProgress(0.08f)
             val input = downscale(source, maxSide = 1920)
+            onProgress(0.16f)
             var modelNotReady = false
 
             // Jalur utama subject segmentation; bila mask-nya ditolak
@@ -114,7 +127,7 @@ object GlassSubjectCutout {
                         com.google.android.gms.common.ConnectionResult.SUCCESS
                 }.getOrDefault(false)
                 if (playReady) {
-                    subjectConfidence(input)?.let {
+                    subjectConfidence(input)?.also { onProgress(0.46f) }?.let {
                         refineMask(it, input.width, input.height)
                     }
                 } else {
@@ -131,8 +144,9 @@ object GlassSubjectCutout {
                 null
             }
             if (refined == null) {
+                onProgress(0.30f)
                 refined = try {
-                    selfieConfidence(input)?.let {
+                    selfieConfidence(input)?.also { onProgress(0.52f) }?.let {
                         refineMask(it, input.width, input.height)
                     }
                 } catch (e: CancellationException) {
@@ -151,7 +165,9 @@ object GlassSubjectCutout {
                     Result.NoSubject
                 }
 
+            onProgress(0.66f)
             val raw = applyAlpha(input, mask)
+            onProgress(0.74f)
             val finished = trimTransparent(raw)
             if (coverage(finished) !in 0.02f..0.95f) {
                 return@withContext Result.NoSubject
@@ -160,6 +176,7 @@ object GlassSubjectCutout {
             // cutout dipangkas. Gagal buat = fallback blur sangat kuat
             // + gelap; gagal total = null (pemanggil menggelapkan).
             val background = runCatching { subjectRemovedBackground(input, raw) }
+                .also { onProgress(0.90f) }
                 .recoverCatching { strongBlurBackground(input) }
                 .getOrNull()
             runCatching {
@@ -173,6 +190,7 @@ object GlassSubjectCutout {
                     }
                 }
             }
+            onProgress(1f)
             Result.Success(finished, background, fromCache = false)
         }
 
