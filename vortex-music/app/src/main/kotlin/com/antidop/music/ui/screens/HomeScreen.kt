@@ -226,6 +226,7 @@ fun HomeScreen(
     val quickPicks by viewModel.quickPicks.collectAsState()
     val forgottenFavorites by viewModel.forgottenFavorites.collectAsState()
     val keepListening by viewModel.keepListening.collectAsState()
+    val recentlyPlayed by viewModel.recentlyPlayed.collectAsState()
     val similarRecommendations by viewModel.similarRecommendations.collectAsState()
     val accountPlaylists by viewModel.accountPlaylists.collectAsState()
     val homePage by viewModel.homePage.collectAsState()
@@ -1574,7 +1575,7 @@ fun HomeScreen(
                 }
 
                 // 5. "Lanjutkan" (Keep Listening) directly below ChipsRow matching the reference video
-                keepListening?.takeIf { it.isNotEmpty() }?.let { keepListeningList ->
+                recentlyPlayed.takeIf { it.isNotEmpty() }?.let { keepListeningList ->
                     item(key = "keep_listening_top_title") {
                         NavigationTitle(
                             title = stringResource(R.string.keep_listening),
@@ -1583,7 +1584,13 @@ fun HomeScreen(
                     }
 
                     item(key = "keep_listening_top_list") {
+                        // Lagu terbaru masuk di depan: gulir kembali ke awal.
+                        val recentState = rememberLazyListState()
+                        LaunchedEffect(keepListeningList.firstOrNull()?.id) {
+                            recentState.scrollToItem(0)
+                        }
                         LazyRow(
+                            state = recentState,
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.animateItem()

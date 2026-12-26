@@ -96,6 +96,20 @@ class HomeViewModel @Inject constructor(
     val quickPicks = MutableStateFlow<List<Song>?>(null)
     val forgottenFavorites = MutableStateFlow<List<Song>?>(null)
     val keepListening = MutableStateFlow<List<LocalItem>?>(null)
+
+    // "Lanjutkan mendengarkan": riwayat putar terbaru, diperbarui langsung.
+    val recentlyPlayed = MutableStateFlow<List<LocalItem>>(emptyList())
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(
+                database.recentEvents(),
+                context.dataStore.data.map { it[HideVideoSongsKey] ?: false }.distinctUntilChanged(),
+            ) { events, hideVideo ->
+                events.map { it.song }.distinctBy { it.id }.filterVideoSongs(hideVideo).take(20)
+            }.collect { recentlyPlayed.value = it }
+        }
+    }
     val similarRecommendations = MutableStateFlow<List<SimilarRecommendation>?>(null)
     val accountPlaylists = MutableStateFlow<List<PlaylistItem>?>(null)
     val homePage = MutableStateFlow<HomePage?>(null)
