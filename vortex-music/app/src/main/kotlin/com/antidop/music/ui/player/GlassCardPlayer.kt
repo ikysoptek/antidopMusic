@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import com.antidop.music.extensions.toMediaItem
@@ -169,7 +170,15 @@ private fun fmtClock(ms: Long): String {
  * auto-hide ~3,6 detik dan muncul lagi saat layar disentuh.
  */
 @Composable
-fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
+fun GlassCardPlayer(
+    onClose: (() -> Unit)? = null,
+    // Navigasi untuk item menu titik-tiga yang butuh navController
+    // (lihat artis/album, equalizer, alarm, dengarkan bersama).
+    // Pemanggil di Player.kt perlu meneruskannya:
+    //   GlassCardPlayer(onNavigate = { navController.navigate(it) })
+    // Selama null, item-item itu disembunyikan (tidak palsu).
+    onNavigate: ((String) -> Unit)? = null,
+) {
     val connection = LocalPlayerConnection.current ?: return
     val context = LocalContext.current
     val meta by connection.mediaMetadata.collectAsState()
@@ -285,7 +294,53 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
     var showLyricSheet by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     var showAddPlaylist by remember { mutableStateOf(false) }
+    // Dialog item menu titik-tiga portrait (detail/crossfade/gaya
+    // suara/lanjutan/dynamic island) dibuka dari panel landscape.
+    var showDetails by remember { mutableStateOf(false) }
+    var showCrossfade by remember { mutableStateOf(false) }
+    var showAudioStyle by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var showDynamicIsland by remember { mutableStateOf(false) }
+    var showOutputSheet by remember { mutableStateOf(false) }
     val database = com.antidop.music.LocalDatabase.current
+    // Status unduhan lagu aktif untuk item menu titik-tiga, sama
+    // seperti PlayerMenu portrait.
+    val glassDownload by com.antidop.music.LocalDownloadUtil.current
+        .getDownload(meta?.id ?: "")
+        .collectAsState(initial = null)
+    val downloadLabel = when (glassDownload?.state) {
+        androidx.media3.exoplayer.offline.Download.STATE_COMPLETED -> "Hapus unduhan"
+        androidx.media3.exoplayer.offline.Download.STATE_QUEUED,
+        androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING -> "Mengunduh… ketuk untuk batal"
+        else -> "Unduh"
+    }
+    val toggleGlassDownload: (com.antidop.music.models.MediaMetadata) -> Unit = { songMeta ->
+        when (glassDownload?.state) {
+            androidx.media3.exoplayer.offline.Download.STATE_COMPLETED,
+            androidx.media3.exoplayer.offline.Download.STATE_QUEUED,
+            androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING ->
+                androidx.media3.exoplayer.offline.DownloadService.sendRemoveDownload(
+                    context,
+                    com.antidop.music.playback.ExoDownloadService::class.java,
+                    songMeta.id,
+                    false,
+                )
+            else -> {
+                database.transaction { insert(songMeta) }
+                val request = androidx.media3.exoplayer.offline.DownloadRequest
+                    .Builder(songMeta.id, android.net.Uri.parse(songMeta.id))
+                    .setCustomCacheKey(songMeta.id)
+                    .setData(songMeta.title.toByteArray())
+                    .build()
+                androidx.media3.exoplayer.offline.DownloadService.sendAddDownload(
+                    context,
+                    com.antidop.music.playback.ExoDownloadService::class.java,
+                    request,
+                    false,
+                )
+            }
+        }
+    }
     // Layar penuh dari sheet AA: chrome (pill tab, AA, ikon bawah, X)
     // disembunyikan total; ketukan pertama di mana pun memunculkannya
     // lagi (ditangani pointerInput akar di bawah), jadi tidak ada
@@ -379,11 +434,22 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                 .size(160).allowHardware(false).build()
         ).image?.toBitmap() ?: return@LaunchedEffect
         val palette = androidx.palette.graphics.Palette.from(bmp).generate()
-        accent = Color(
-            palette.getVibrantColor(
-                palette.getLightVibrantColor(palette.getDominantColor(0xFF444A55.toInt()))
+        val raw = palette.getVibrantColor(
+            palette.getDominantColor(
+                palette.getLightVibrantColor(0xFF444A55.toInt())
             )
         )
+        // Naikkan saturasi warna palette: swatch vibrant/dominant
+        // sering pucat, dan veil kaca yang diturunkan darinya jadi
+        // putih susu tidak nyambung cover (keluhan user). Cover
+        // yang memang abu/monokrom (saturasi nyaris nol) dibiarkan.
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(raw, hsv)
+        if (hsv[1] > 0.08f) {
+            hsv[1] = (hsv[1] * 1.45f).coerceIn(0.45f, 0.92f)
+            hsv[2] = hsv[2].coerceIn(0.32f, 0.88f)
+        }
+        accent = Color(android.graphics.Color.HSVToColor(hsv))
     }
     // Bitmap latar PRA-BLUR, dibuat sekali per lagu/foto (dan per mode,
     // karena Kaca dan Klasik beda ketajaman) lalu di-cache di state ini
@@ -457,21 +523,30 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
         }
     }
     val tint by animateColorAsState(accent, tween(600), label = "accent")
-    // Pill kaca referensi Auvalys: frosted TERANG bertint warna cover
-    // (pink-krem di video), tinta gelap kontras tinggi. Tint dibuat
-    // selalu terang (dicampur putih) jadi tinta gelap selalu terbaca.
-    // Krem-pink frosted: tint cover dicampur putih cukup banyak supaya
-    // selalu terang (tinta gelap kontras), tapi warna cover tetap
-    // terasa; alpha di bawah 1 supaya blur latar tembus.
-    // Campuran putih dihitung dari luminansi tint supaya hasil akhir
-    // selalu terang krem bertint cover (pink-krem di b0) walau cover
-    // gelap, tanpa jadi putih opak: cover terang dicampur sedikit,
-    // cover gelap dicampur banyak. Tinta gelap selalu kontras.
-    // Frosted terang bertint cover seperti referensi: veil dicampur
-    // putih banyak supaya selalu terang krem berwarna sampul, tinta
-    // gelap selalu kontras di atasnya apa pun warna cover-nya.
-    val glassVeil = lerp(tint, Color.White, 0.72f)
-    val glassInk = Color(0xFF1D1518)
+    // ── Sistem tint liquid glass: NYARUH warna cover asli ──────
+    // Rumus lama mencampur tint dengan putih 72% sehingga kartu
+    // selalu krem/putih susu apa pun cover-nya (keluhan user:
+    // "dominan putih aneh, tidak nyambung cover"). Sekarang warna
+    // dasar = tint cover yang luminansinya dijinakkan ke pita
+    // tengah (cover sangat terang digelapkan, sangat gelap
+    // diterangkan sedikit) TANPA dicuci putih; veil alpha
+    // 0,50–0,62 di atas backdrop frosted berwarna cover, jadi
+    // warna cover dominan tapi latar blur tetap tembus.
+    val tintLum = 0.299f * tint.red + 0.587f * tint.green + 0.114f * tint.blue
+    val glassBase = when {
+        tintLum > 0.60f -> lerp(tint, Color.Black, ((tintLum - 0.60f) * 1.1f).coerceAtMost(0.42f))
+        tintLum < 0.16f -> lerp(tint, Color.White, 0.20f)
+        else -> tint
+    }
+    val glassBaseLum = 0.299f * glassBase.red + 0.587f * glassBase.green +
+        0.114f * glassBase.blue
+    // Tinta otomatis: gelap di kaca terang, terang di kaca gelap.
+    val glassInk = if (glassBaseLum > 0.52f) Color(0xFF1D1518) else Color.White
+    val glassVeilColors = listOf(
+        lerp(glassBase, Color.White, 0.16f).copy(alpha = 0.62f),
+        glassBase.copy(alpha = 0.50f),
+        lerp(glassBase, Color.Black, 0.22f).copy(alpha = 0.58f),
+    )
 
     // ── Gerak 3D ──────────────────────────────────────────────────────────
     // Target tilt dari sensor (gravity lebih stabil, fallback accelerometer),
@@ -824,6 +899,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             )
         }
         if (!glassy) {
+            // Klasik referensi: latar HITAM pekat (bukan blur cover).
+            Box(Modifier.fillMaxSize().background(Color.Black))
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.horizontalGradient(
@@ -953,19 +1030,11 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 rootSize = { rootSize },
                                 backdropScale = 1.04f,
                                 radius = if (usePhoto) 24.dp else 20.dp,
-                                veil = if (usePhoto) {
-                                    listOf(
-                                        tint.copy(alpha = 0.30f),
-                                        tint.copy(alpha = 0.18f),
-                                        Color.Black.copy(alpha = 0.28f),
-                                    )
-                                } else {
-                                    listOf(
-                                        glassVeil.copy(alpha = 0.46f),
-                                        glassVeil.copy(alpha = 0.30f),
-                                        tint.copy(alpha = 0.30f),
-                                    )
-                                },
+                                // Veil bertint cover kuat, sama
+                                // untuk mode foto maupun cover:
+                                // warna cover dominan, backdrop
+                                // frosted tetap tembus.
+                                veil = glassVeilColors,
                                 position = { cardPosition },
                                 shift = {
                                     tiltTick.longValue
@@ -1102,7 +1171,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 }
                             }
                         }
-                        val cardInk = if (usePhoto) Color.White else glassInk
+                        val cardInk = glassInk
                         titleBlock(true, cardInk)
                         seekBlock(cardInk)
                         controls(true, cardInk)
@@ -1429,78 +1498,324 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                     if (usePhoto) Spacer(Modifier.width(16.dp))
                     else Spacer(Modifier.weight(1f))
                 } else {
-                    // ── Klasik: kartu poster kiri, liquid glass bertint
-                    // cover (bukan hitam pekat solid seperti dulu) ──
-                    val shape = RoundedCornerShape(24.dp)
-                    var classicPosition by remember { mutableStateOf(Offset.Zero) }
-                    val classicDensity = LocalDensity.current
+                    // ── Klasik referensi video: latar hitam, cover
+                    // BESAR rounded di kiri (tanpa kartu), lirik
+                    // sampul kecil di bawah cover bila ada lirik.
+                    // Kontrol lengkap ada di kolom kanan (tab 0).
+                    val classicCoverSize = minOf(
+                        maxWidth * 0.34f, areaHeight * 0.70f,
+                    ).coerceAtLeast(120.dp)
                     Column(
-                        Modifier.width(classicPanel)
-                            .onGloballyPositioned { classicPosition = it.positionInRoot() }
-                            .graphicsLayer {
-                                // Kartu Klasik lapisan menengah: tilt
-                                // kecil searah, latar berlawanan besar,
-                                // lirik searah lebih besar — tiga
-                                // kedalaman berbeda, layout tidak berubah.
-                                tiltTick.longValue
-                                cameraDistance = 12f * density
-                                translationX = tilt.curX * 7.dp.toPx() * depthFactor
-                                translationY = tilt.curY * 4.dp.toPx() * depthFactor
-                                rotationY = tilt.curX * 3f * depthFactor
-                                rotationX = -tilt.curY * 2f * depthFactor
-                            }
-                            .liquidGlass(
-                                backdrop = bgBitmap,
-                                rootSize = { rootSize },
-                                backdropScale = 1.12f,
-                                radius = 24.dp,
-                                veil = listOf(
-                                    tint.copy(alpha = 0.34f),
-                                    Color.Black.copy(alpha = 0.30f),
-                                    tint.copy(alpha = 0.22f),
-                                ),
-                                position = { classicPosition },
-                                shift = {
-                                    tiltTick.longValue
-                                    Offset(
-                                        -tilt.curX * (rootSize.width * 0.016f * depthFactor +
-                                            with(classicDensity) { 7.dp.toPx() } * depthFactor),
-                                        -tilt.curY * (rootSize.height * 0.022f * depthFactor +
-                                            with(classicDensity) { 4.dp.toPx() } * depthFactor),
-                                    )
-                                },
-                            )
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        Modifier.width(classicCoverSize)
+                            .fillMaxHeight()
+                            .padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         CoverImage(
                             meta?.thumbnailUrl,
-                            Modifier.size(classicCover),
-                            radius = 16.dp,
-                            bordered = false,
+                            Modifier.size(classicCoverSize),
+                            radius = 20.dp,
+                            bordered = true,
                             tilt = tilt,
                             tiltTick = tiltTick,
                         )
-                        Spacer(Modifier.height(12.dp))
-                        titleBlock(true, Color.White)
-                        Spacer(Modifier.height(8.dp))
-                        seekBlock(Color.White)
-                        Spacer(Modifier.height(6.dp))
-                        TransportControls(
-                            playing = playing,
-                            compact = false,
-                            ink = Color.White,
-                            accent = tint,
-                            onPrev = { connection.seekToPrevious() },
-                            onPlayPause = { connection.togglePlayPause() },
-                            onNext = { connection.seekToNext() },
-                        )
+                        if (lines.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            // Lirik sampul kecil sinkron per kata,
+                            // satu lapis, ter-clip rapi selebar cover.
+                            Box(
+                                Modifier.width(classicCoverSize)
+                                    .clipToBounds(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PlayerActiveLyricLine(
+                                    positionProvider = lyricClock,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(24.dp))
+                    Spacer(Modifier.width(28.dp))
                 }
 
-                // ── Lirik / antrean ──
-                if (tab == 0) {
+                // ── Lirik / antrean / kontrol Klasik ──
+                if (tab == 0 && !glassy) {
+                    // Klasik referensi: kolom kanan = judul besar +
+                    // artis satu lapis, hati + pill gelap
+                    // cast/share/titik-tiga kanan atas, progress
+                    // tipis + waktu + chip kualitas + sisa waktu,
+                    // baris lirik/prev/pause besar/next/atur,
+                    // volume speaker kedua ujung, pill bawah
+                    // full-width "Setelah ini" + shuffle/repeat.
+                    Column(
+                        Modifier.weight(1.25f).fillMaxHeight()
+                            .padding(top = 4.dp, bottom = 4.dp, end = 4.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Spacer(Modifier.weight(1f))
+                            // Lingkaran hati.
+                            Box(
+                                Modifier.size(40.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                                    .clickable { connection.service.toggleLike() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (song?.song?.liked == true) {
+                                        Icons.Rounded.Favorite
+                                    } else {
+                                        Icons.Rounded.FavoriteBorder
+                                    },
+                                    contentDescription = "Suka",
+                                    tint = if (song?.song?.liked == true) {
+                                        Color(0xFFFF5D73)
+                                    } else {
+                                        Color.White
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            // Pill gelap cast / share / titik-tiga.
+                            Row(
+                                Modifier.height(40.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(36.dp).clip(RoundedCornerShape(50))
+                                        .clickable { showOutputSheet = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Cast,
+                                        contentDescription = "Output / cast",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Box(
+                                    Modifier.size(36.dp).clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            val send = Intent(Intent.ACTION_SEND)
+                                                .setType("text/plain")
+                                                .putExtra(
+                                                    Intent.EXTRA_TEXT,
+                                                    "https://music.youtube.com/watch?v=${meta?.id}",
+                                                )
+                                            context.startActivity(
+                                                Intent.createChooser(send, "Bagikan")
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Share,
+                                        contentDescription = "Bagikan",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Box(
+                                    Modifier.size(36.dp).clip(RoundedCornerShape(50))
+                                        .clickable { showMore = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.MoreHoriz,
+                                        contentDescription = "Menu lagu",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Column(Modifier.fillMaxWidth().clipToBounds()) {
+                            // Judul besar satu lapis + artis satu
+                            // lapis ellipsis ter-clip: tidak ada
+                            // marquee ghosting dobel.
+                            Text(
+                                meta?.title.orEmpty(),
+                                color = Color.White,
+                                fontSize = 30.sp,
+                                lineHeight = 34.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.4).sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                meta?.artists?.joinToString { it.name }.orEmpty(),
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Column(Modifier.fillMaxWidth()) {
+                            SeekBar(
+                                position, duration, onSeek, Color.White,
+                                heightDp = 18.dp, trackDp = 3.dp,
+                                showKnob = true,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TimeLabel(fmtClock(position), Color.White)
+                                Spacer(Modifier.weight(1f))
+                                // Chip kualitas tengah, mis.
+                                // "Opus • 141 kbps" (komponen yang
+                                // sama dengan pemutar portrait).
+                                PlayerQualityPill()
+                                Spacer(Modifier.weight(1f))
+                                TimeLabel(
+                                    "-" + fmtClock(
+                                        (duration - position).coerceAtLeast(0L)
+                                    ),
+                                    Color.White,
+                                )
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            Box(
+                                Modifier.size(48.dp).clip(RoundedCornerShape(50))
+                                    .clickable { tab = 1 },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Lyrics,
+                                    contentDescription = "Antrean / berikutnya",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Box(
+                                Modifier.size(52.dp).clip(RoundedCornerShape(50))
+                                    .clickable { connection.seekToPrevious() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Sebelumnya",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                            Box(
+                                Modifier.size(68.dp)
+                                    .shadow(
+                                        16.dp, RoundedCornerShape(50), clip = false,
+                                        ambientColor = tint.copy(alpha = 0.55f),
+                                        spotColor = tint.copy(alpha = 0.55f),
+                                    )
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                lerp(tint, Color.White, 0.30f),
+                                                tint,
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp, Color.White.copy(alpha = 0.55f),
+                                        RoundedCornerShape(50),
+                                    )
+                                    .clickable { connection.togglePlayPause() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (playing) Icons.Rounded.Pause
+                                    else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playing) "Jeda" else "Putar",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                            Box(
+                                Modifier.size(52.dp).clip(RoundedCornerShape(50))
+                                    .clickable { connection.seekToNext() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SkipNext,
+                                    contentDescription = "Berikutnya",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                            Box(
+                                Modifier.size(48.dp).clip(RoundedCornerShape(50))
+                                    .clickable { showLyricSheet = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Tune,
+                                    contentDescription = "Atur tampilan / lirik",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.VolumeDown,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            SlimVolumeSlider(
+                                heightDp = 22.dp,
+                                trackDp = 5.dp,
+                                ink = Color.White,
+                                fraction = volumeLevel.toFloat() / maxVolume,
+                                onFraction = { frac ->
+                                    volumeLevel = (frac * maxVolume)
+                                        .roundToInt().coerceIn(0, maxVolume)
+                                    audioManager.setStreamVolume(
+                                        AudioManager.STREAM_MUSIC, volumeLevel, 0,
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                Icons.Rounded.VolumeUp,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        // Pill bawah full-width "Setelah ini" +
+                        // cover kecil + judul berikut +
+                        // shuffle/repeat (komponen portrait).
+                        PlayerNextUpBar(onOpenQueue = { tab = 1 })
+                    }
+                } else if (tab == 0) {
                     // Carousel fraksional (bukan LazyColumn): posisi tiap
                     // baris diinterpolasi kontinu dari indeks fraksional,
                     // tinggi slot direservasi dari ukuran teks aktif
@@ -1590,7 +1905,12 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             .fillMaxHeight()
                             .padding(
                                 top = if (glassy) 40.dp else 46.dp,
-                                bottom = if (glassy) 46.dp else 62.dp,
+                                // Ruang bawah ter-reserve: baris ikon
+                                // bawah (bottom 52dp + tinggi 28dp di
+                                // Kaca) tidak boleh tertimpa item
+                                // antrean terakhir (screenshot user:
+                                // item ke-6 menabrak ikon).
+                                bottom = if (glassy) 98.dp else 76.dp,
                                 start = if (glassy) 4.dp else 12.dp,
                                 end = 4.dp,
                             ),
@@ -1627,7 +1947,7 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                     .fillMaxHeight(),
                                 contentPadding = PaddingValues(
                                     start = 6.dp, end = 6.dp,
-                                    top = 6.dp, bottom = 18.dp,
+                                    top = 6.dp, bottom = 24.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -1919,7 +2239,11 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
             // polos di kanannya, persis referensi (bukan satu pill
             // putih besar berisi tiga label).
             AnimatedVisibility(
-                visible = chromeVisible.value && !fullScreen.value,
+                // Klasik tab pemutar: kanan atas sudah hati + pill
+                // cast/share/titik-tiga; pill Lirik/Berikutnya + Aa
+                // hanya tampil di Kaca atau tab antrean Klasik.
+                visible = chromeVisible.value && !fullScreen.value &&
+                    (glassy || tab == 1),
                 enter = fadeIn(tween(260)),
                 exit = fadeOut(tween(320)),
                 modifier = Modifier.align(Alignment.TopEnd)
@@ -1941,9 +2265,21 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                             }
                             .shadow(10.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.32f), spotColor = Color.Black.copy(alpha = 0.32f))
                             .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.30f))
-                            .border(1.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(50))
-                            .padding(2.dp),
+                            // Segmented liquid glass bertint cover,
+                            // bukan hitam/abu kusam.
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        lerp(glassBase, Color.White, 0.14f)
+                                            .copy(alpha = 0.62f),
+                                        glassBase.copy(alpha = 0.52f),
+                                        lerp(glassBase, Color.Black, 0.20f)
+                                            .copy(alpha = 0.58f),
+                                    )
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(50))
+                            .padding(3.dp),
                     ) {
                         listOf("Lirik", "Berikutnya").forEachIndexed { i, label ->
                             val selected = tab == i
@@ -1952,13 +2288,13 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                                 fontSize = if (glassy) 12.sp else 10.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.2).sp,
-                                color = if (selected) Color(0xFF14161A) else Color.White.copy(alpha = 0.92f),
+                                color = if (selected) Color(0xFF14161A) else glassInk.copy(alpha = 0.92f),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = (if (glassy) Modifier.width(80.dp) else Modifier)
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (selected) Color.White else Color.Transparent)
+                                    .background(if (selected) lerp(glassBase, Color.White, 0.86f) else Color.Transparent)
                                     .clickable { tab = i }
                                     .padding(
                                         horizontal = if (glassy) 0.dp else 10.dp,
@@ -1968,59 +2304,50 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    // AA: lingkaran kaca 38dp sejajar pill, target
-                    // sentuh cukup, format rapi (bukan teks polos
-                    // baseline berantakan di tepi layar).
-                    Row(
+                    // Aa: lingkaran liquid glass 38dp sejajar pill,
+                    // tint cover yang sama, teks "Aa" satu kesatuan
+                    // (baseline alami, proporsional) — bukan dua huruf
+                    // A beda ukuran di lingkaran abu kusam.
+                    Box(
                         Modifier.size(38.dp)
                             .shadow(10.dp, RoundedCornerShape(50), clip = false, ambientColor = Color.Black.copy(alpha = 0.30f), spotColor = Color.Black.copy(alpha = 0.30f))
                             .clip(RoundedCornerShape(50))
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.32f),
-                                        Color.Black.copy(alpha = 0.22f),
+                                        lerp(glassBase, Color.White, 0.20f)
+                                            .copy(alpha = 0.66f),
+                                        glassBase.copy(alpha = 0.54f),
+                                        lerp(glassBase, Color.Black, 0.18f)
+                                            .copy(alpha = 0.60f),
                                     )
                                 )
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(50))
                             .clickable { showLyricSheet = true },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+                        contentAlignment = Alignment.Center,
                     ) {
-                        val shade = TextStyle(
-                            shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 8f)
-                        )
                         Text(
-                            "A", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold,
-                            color = Color.White, style = shade,
-                            modifier = Modifier.alignByBaseline(),
-                        )
-                        Text(
-                            "A", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
-                            color = Color.White, style = shade,
-                            modifier = Modifier.alignByBaseline(),
+                            "Aa",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp,
+                            color = glassInk,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = TextStyle(
+                                shadow = Shadow(
+                                    if (glassInk == Color.White) {
+                                        Color.Black.copy(alpha = 0.45f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.35f)
+                                    },
+                                    Offset(0f, 1f), 6f,
+                                )
+                            ),
                         )
                     }
                 }
-            }
-
-            // Watermark kecil Antidop Music, font tipis renggang
-            // mengikuti gaya kaca, di bawah tengah yang kosong.
-            if (chromeVisible.value && !fullScreen.value) {
-                Text(
-                    "Antidop Music",
-                    color = Color.White.copy(alpha = 0.42f),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 2.4.sp,
-                    style = TextStyle(
-                        shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 1f), 6f)
-                    ),
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = 8.dp)
-                        .zIndex(5f),
-                )
             }
 
             // Slider volume in-app untuk Klasik (di Kaca slider ada di table).
@@ -2043,7 +2370,8 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
 
             // Baris ikon kecil + pill (kanan bawah, di strip cadangan)
             AnimatedVisibility(
-                visible = chromeVisible.value && !fullScreen.value,
+                visible = chromeVisible.value && !fullScreen.value &&
+                    (glassy || tab == 1),
                 enter = fadeIn(tween(260)),
                 exit = fadeOut(tween(320)),
                 modifier = Modifier.align(Alignment.BottomEnd)
@@ -2175,8 +2503,109 @@ fun GlassCardPlayer(onClose: (() -> Unit)? = null) {
                         ).show()
                     },
                     tint = tint,
+                    onCopyLink = {
+                        com.antidop.music.utils.ShareLinks.copyText(
+                            context, "Tautan Lagu",
+                            com.antidop.music.utils.ShareLinks.playUrl(song1.id),
+                        )
+                        showMore = false
+                    },
+                    onViewArtist = onNavigate?.let { navigate ->
+                        song1.artists.firstOrNull { it.id != null }?.let { artist ->
+                            { showMore = false; onClose?.invoke(); navigate("artist/${artist.id}") }
+                        }
+                    },
+                    onViewAlbum = onNavigate?.let { navigate ->
+                        song1.album?.let { album ->
+                            { showMore = false; onClose?.invoke(); navigate("album/${album.id}") }
+                        }
+                    },
+                    albumTitle = song1.album?.title,
+                    inLibrary = song1.inLibrary != null,
+                    onToggleLibrary = { connection.toggleLibrary(); showMore = false },
+                    downloadLabel = downloadLabel,
+                    onDownload = { toggleGlassDownload(song1); showMore = false },
+                    onDetails = { showMore = false; showDetails = true },
+                    onEqualizer = onNavigate?.let { navigate ->
+                        { showMore = false; onClose?.invoke(); navigate("equalizer") }
+                    },
+                    onCrossfade = { showMore = false; showCrossfade = true },
+                    onAudioStyle = { showMore = false; showAudioStyle = true },
+                    onAdvanced = { showMore = false; showAdvanced = true },
+                    onDynamicIsland = { showMore = false; showDynamicIsland = true },
+                    onListenTogether = onNavigate?.let { navigate ->
+                        { showMore = false; onClose?.invoke(); navigate("listen_together") }
+                    },
+                    onAlarm = onNavigate?.let { navigate ->
+                        { showMore = false; onClose?.invoke(); navigate("settings/alarm") }
+                    },
+                    videoModeEnabled = videoModeEnabled,
+                    onToggleVideoMode = { connection.toggleVideoMode(); showMore = false },
                     onDismiss = { showMore = false },
                     modifier = Modifier.zIndex(20f),
+                )
+            }
+            if (showOutputSheet) {
+                PlayerOutputSheet(
+                    onDismiss = { showOutputSheet = false },
+                    onSwitchDevice = { showOutputSheet = false },
+                    onListenTogether = {
+                        showOutputSheet = false
+                        onNavigate?.invoke("listen_together")
+                    },
+                    onSleepTimer = {
+                        showOutputSheet = false
+                        connection.service.sleepTimer.start(30)
+                        android.widget.Toast.makeText(
+                            context, "Timer tidur 30 menit",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
+            // Dialog-dialog item menu titik-tiga portrait.
+            if (showDetails && song1 != null) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showDetails = false },
+                    properties = androidx.compose.ui.window.DialogProperties(
+                        usePlatformDefaultWidth = false,
+                    ),
+                ) {
+                    Box(
+                        Modifier.width(520.dp).heightIn(max = 340.dp)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        lerp(glassBase, Color.Black, 0.55f)
+                                            .copy(alpha = 0.96f),
+                                        lerp(glassBase, Color.Black, 0.72f)
+                                            .copy(alpha = 0.97f),
+                                    )
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(26.dp)),
+                    ) {
+                        com.antidop.music.ui.utils.ShowMediaInfo(song1.id)
+                    }
+                }
+            }
+            if (showCrossfade) {
+                com.antidop.music.ui.screens.settings.CrossfadeSettingsDialog(
+                    onDismiss = { showCrossfade = false }
+                )
+            }
+            if (showAudioStyle) {
+                AudioStyleDialog(onDismiss = { showAudioStyle = false })
+            }
+            if (showAdvanced) {
+                com.antidop.music.ui.menu.TempoPitchDialog(
+                    onDismiss = { showAdvanced = false }
+                )
+            }
+            if (showDynamicIsland) {
+                com.antidop.music.ui.component.DynamicIslandSettingsDialog(
+                    onDismiss = { showDynamicIsland = false }
                 )
             }
             if (song1 != null) {

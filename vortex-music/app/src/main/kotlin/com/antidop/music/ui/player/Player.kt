@@ -23,7 +23,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -31,10 +30,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -1206,8 +1203,8 @@ fun BottomSheetPlayer(
             // 1. Song Title, Artist & 2 Circular Action Buttons (Hidden when on Lyrics tab so lyrics are spacious)
             AnimatedVisibility(
                 visible = !showInlineLyrics,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150))
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1222,11 +1219,8 @@ fun BottomSheetPlayer(
                                 .weight(1f)
                                 .padding(end = 12.dp)
                         ) {
-                            AnimatedContent(
-                                targetState = meta.title,
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                label = "songTitle",
-                            ) { title ->
+                            run {
+                                val title = meta.title
                                 Text(
                                     text = title,
                                     fontSize = 24.sp,
@@ -1236,6 +1230,8 @@ fun BottomSheetPlayer(
                                     overflow = TextOverflow.Clip,
                                     color = TextBackgroundColor,
                                     modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clipToBounds()
                                         .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500, spacing = MarqueeSpacing(48.dp), velocity = 30.dp)
                                         .combinedClickable(
                                             enabled = true,
@@ -1278,11 +1274,7 @@ fun BottomSheetPlayer(
                                         }
                                     }
 
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500, spacing = MarqueeSpacing(48.dp), velocity = 30.dp)
-                                    ) {
+                                    run {
                                         var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
                                         var clickOffset by remember { mutableStateOf<Offset?>(null) }
                                         Text(
@@ -1296,6 +1288,9 @@ fun BottomSheetPlayer(
                                             overflow = TextOverflow.Clip,
                                             onTextLayout = { layoutResult = it },
                                             modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clipToBounds()
+                                                .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500, spacing = MarqueeSpacing(48.dp), velocity = 30.dp)
                                                 .pointerInput(Unit) {
                                                     awaitPointerEventScope {
                                                         while (true) {
@@ -1462,8 +1457,8 @@ fun BottomSheetPlayer(
             // 3. Audio Volume Slider & Gaya Suara (Slowed / Normal / etc.) — Hidden on Lyrics tab for a clean, spacious view
             AnimatedVisibility(
                 visible = SHOW_INLINE_VOLUME_AND_STYLE_CONTROLS && !showInlineLyrics,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150))
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (useNewPlayerDesign) {
@@ -1858,7 +1853,10 @@ fun BottomSheetPlayer(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500, spacing = MarqueeSpacing(48.dp), velocity = 30.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clipToBounds()
+                                    .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2500, spacing = MarqueeSpacing(48.dp), velocity = 30.dp)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -2010,7 +2008,9 @@ fun BottomSheetPlayer(
             } else {
                 // MODE 1 & 2: NORMAL FULL PLAYER (Cover Mode & Borderless Inline Lyrics Mode)
                 when (LocalConfiguration.current.orientation) {
-                    Configuration.ORIENTATION_LANDSCAPE -> GlassCardPlayer()
+                    Configuration.ORIENTATION_LANDSCAPE -> GlassCardPlayer(
+                        onNavigate = { navController.navigate(it) },
+                    )
 
                     // tata letak landscape lama (tidak dipakai lagi)
                     Int.MIN_VALUE -> {
@@ -2058,7 +2058,6 @@ fun BottomSheetPlayer(
                                     } else {
                                         Thumbnail(
                                             sliderPositionProvider = sliderPositionProvider,
-                                            modifier = Modifier.animateContentSize(),
                                             isPlayerExpanded = isExpandedProvider,
                                             isLandscape = true,
                                             isListenTogetherGuest = isListenTogetherGuest,
@@ -2073,7 +2072,6 @@ fun BottomSheetPlayer(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .weight(if (showInlineLyrics) 0.65f else 1f, false)
-                                    .animateContentSize()
                                     .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
                             ) {
                                 Spacer(Modifier.weight(1f))
@@ -2094,7 +2092,6 @@ fun BottomSheetPlayer(
                                 .fillMaxSize()
                                 .windowInsetsPadding(WindowInsets.systemBars)
                                 .padding(bottom = 16.dp)
-                                .animateContentSize(),
                         ) {
                             // 1. TOP HEADER BAR
                             val subtitleText = remember(mediaMetadata, queueTitle) {
@@ -2344,11 +2341,8 @@ fun BottomSheetPlayer(
                                 val sliderPositionProvider = remember { { currentSliderPosition } }
                                 val isExpandedProvider = remember(state) { { state.isExpanded } }
 
-                                AnimatedContent(
-                                    targetState = isLyricsTabSelected,
-                                    label = "CenterCoverOrLyricsCard",
-                                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) }
-                                ) { showLyricsCard ->
+                                run {
+                                    val showLyricsCard = isLyricsTabSelected
                                     if (showLyricsCard && mediaMetadata != null) {
                                         val meta = mediaMetadata!!
                                         val lyricsFgColor = TextBackgroundColor

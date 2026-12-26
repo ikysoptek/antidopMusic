@@ -111,6 +111,10 @@ internal fun Modifier.liquidGlass(
                         }
                     }
                 }
+                // Veil bertint cover adalah warna dominan kaca;
+                // kilau putih di bawah ini sengaja tipis supaya
+                // kartu tidak berubah jadi putih susu (keluhan
+                // user: pill dominan putih, tidak nyambung cover).
                 drawRect(Brush.verticalGradient(veil))
                 // Kilau spekular pita atas + naungan lembut bawah:
                 // permukaan kaca cembung menangkap cahaya dari atas,
@@ -118,8 +122,8 @@ internal fun Modifier.liquidGlass(
                 // jadi jalan sama di API 24+ (minSdk proyek).
                 drawRect(
                     Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.30f),
-                        0.18f to Color.White.copy(alpha = 0.10f),
+                        0f to Color.White.copy(alpha = 0.16f),
+                        0.18f to Color.White.copy(alpha = 0.05f),
                         0.42f to Color.Transparent,
                         0.82f to Color.Transparent,
                         1f to Color.Black.copy(alpha = 0.12f),
@@ -128,7 +132,7 @@ internal fun Modifier.liquidGlass(
                 // Pantulan diagonal tipis dari kiri-atas.
                 drawRect(
                     Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.16f),
+                        0f to Color.White.copy(alpha = 0.09f),
                         0.35f to Color.Transparent,
                         0.75f to Color.Transparent,
                         1f to Color.White.copy(alpha = 0.08f),
@@ -140,7 +144,7 @@ internal fun Modifier.liquidGlass(
                 val edge = 2.dp.toPx()
                 for (i in 0 until 5) {
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.16f * (1f - i / 5f)),
+                        color = Color.White.copy(alpha = 0.10f * (1f - i / 5f)),
                         topLeft = Offset(i * edge, i * edge),
                         size = Size(size.width - 2 * i * edge, size.height - 2 * i * edge),
                         cornerRadius = CornerRadius((r - i * edge).coerceAtLeast(1f)),

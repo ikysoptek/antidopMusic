@@ -48,6 +48,7 @@ import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -337,21 +338,15 @@ fun Thumbnail(
         }
     }
 
-    // Update position when song changes
-    LaunchedEffect(mediaMetadata, canSkipPrevious, canSkipNext) {
-        val index = maxOf(0, currentMediaIndex)
-        if (index >= 0 && index < mediaItems.size) {
-            try {
-                thumbnailLazyGridState.animateScrollToItem(index)
-            } catch (e: Exception) {
-                thumbnailLazyGridState.scrollToItem(index)
-            }
-        }
-    }
-
-    LaunchedEffect(playerConnection.player.currentMediaItemIndex) {
+    // Ganti lagu: lompat langsung ke item aktif satu kali. Dulu dua efek
+    // (animateScrollToItem + scrollToItem) berebut sehingga cover lama dan
+    // baru terlihat bertumpuk/ghosting kotak-dalam-kotak saat transisi.
+    LaunchedEffect(mediaMetadata?.id, mediaItemsData.currentIndex) {
         val index = mediaItemsData.currentIndex
-        if (index >= 0 && index != currentItem) {
+        if (index >= 0 && index < mediaItems.size &&
+            !thumbnailLazyGridState.isScrollInProgress &&
+            thumbnailLazyGridState.firstVisibleItemIndex != index
+        ) {
             thumbnailLazyGridState.scrollToItem(index)
         }
     }
@@ -435,11 +430,11 @@ fun Thumbnail(
                         rows = GridCells.Fixed(1),
                         flingBehavior = rememberSnapFlingBehavior(thumbnailSnapLayoutInfoProvider),
                         userScrollEnabled = isScrollEnabled,
-                        modifier = when {
+                        modifier = (when {
                             videoModeEnabled -> Modifier.fillMaxSize()
                             isLandscape -> Modifier.size(dimensions.thumbnailSize + (PlayerHorizontalPadding * 2))
                             else -> Modifier.fillMaxSize()
-                        }
+                        }).clipToBounds()
                     ) {
                         items(
                             items = mediaItems,
@@ -524,7 +519,12 @@ private fun ThumbnailHeader(
                     style = MaterialTheme.typography.titleMedium,
                     color = textColor.copy(alpha = 0.8f),
                     maxLines = 1,
-                    modifier = Modifier.basicMarquee()
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clipToBounds()
+                        .basicMarquee()
                 )
             }
         }
@@ -633,12 +633,8 @@ private fun ThumbnailItem(
                     } else Modifier
                 )
         ) {
-            AnimatedVisibility(
-                visible = !hideForCanvas,
-                enter = fadeIn(tween(240)),
-                exit = fadeOut(tween(220)),
-                modifier = Modifier.fillMaxSize()
-            ) {
+            if (!hideForCanvas) {
+              Box(modifier = Modifier.fillMaxSize()) {
                 if (hidePlayerThumbnail && !isCurrentVideoMode) {
                     HiddenThumbnailPlaceholder(textBackgroundColor = textBackgroundColor)
                 } else {
@@ -674,6 +670,7 @@ private fun ThumbnailItem(
                         isPlayerExpanded = isPlayerExpanded,
                     )
                 }
+              }
             }
 
             // Cast button at top corner of thumbnail
@@ -981,7 +978,7 @@ private fun ThumbnailImage(
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .networkCachePolicy(CachePolicy.ENABLED)
                         .size(CoilSize.ORIGINAL)
-                        .crossfade(300)
+                        .crossfade(160)
                         .build(),
                     contentDescription = null,
                     contentScale = if (cropArtwork) ContentScale.Crop else ContentScale.Fit,

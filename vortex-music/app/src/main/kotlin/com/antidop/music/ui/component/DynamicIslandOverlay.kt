@@ -5,6 +5,8 @@
 package com.antidop.music.ui.component
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,11 +14,11 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -42,6 +44,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -69,18 +72,34 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,6 +109,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,7 +131,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -122,6 +145,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -156,6 +181,10 @@ import com.antidop.music.constants.DynamicIslandEnabledKey
 import com.antidop.music.constants.DynamicIslandMode
 import com.antidop.music.constants.DynamicIslandModeKey
 import com.antidop.music.constants.DynamicIslandPermissionConfirmedKey
+import com.antidop.music.constants.DynamicIslandOffsetXKey
+import com.antidop.music.constants.DynamicIslandPresetKey
+import com.antidop.music.constants.DynamicIslandScaleKey
+import com.antidop.music.constants.DynamicIslandTopOffsetKey
 import com.antidop.music.constants.DynamicIslandTheme
 import com.antidop.music.constants.DynamicIslandThemeKey
 import com.antidop.music.constants.DynamicIslandUseDynamicAccentKey
@@ -2202,6 +2231,23 @@ fun DynamicIslandSettingsDialog(
         DynamicIslandPermissionConfirmedKey,
         defaultValue = false
     )
+    val (presetName, onPresetNameChange) = rememberPreference(
+        DynamicIslandPresetKey,
+        defaultValue = ""
+    )
+    val (islandScale, onIslandScaleChange) = rememberPreference(
+        DynamicIslandScaleKey,
+        defaultValue = 1f
+    )
+    val (islandTopOffset, onIslandTopOffsetChange) = rememberPreference(
+        DynamicIslandTopOffsetKey,
+        defaultValue = 0
+    )
+    val (islandOffsetX, onIslandOffsetXChange) = rememberPreference(
+        DynamicIslandOffsetXKey,
+        defaultValue = 0
+    )
+    val dlgScope = rememberCoroutineScope()
 
     var canDrawOverlays by remember {
         mutableStateOf(
@@ -2320,7 +2366,6 @@ fun DynamicIslandSettingsDialog(
 
     val previewAccent = Color(accentColorInt)
     val previewBg = Color(bgColorInt)
-    val dlgAccentText = if (com.antidop.music.ui.theme.LocalSoftTheme.current) androidx.compose.ui.graphics.lerp(previewAccent, com.antidop.music.ui.theme.SoftPalette.Ink, 0.55f) else previewAccent
 
     if (showPermissionPromptDialog) {
         Dialog(
@@ -2521,6 +2566,73 @@ fun DynamicIslandSettingsDialog(
         }
     }
 
+    // ---- Sheet pengaturan: compact berkelompok seperti referensi ----
+    // (preview kapsul di atas, grup kartu kecil, baris ramping, pilihan gaya
+    // mini-kapsul, sub-halaman Atur). Hanya bentuk/penempatan sheet yang
+    // berubah; kapsul overlay dan semua preferensi yang sama tidak diubah.
+    var dlgPage by remember { mutableStateOf("main") }
+    BackHandler(enabled = dlgPage != "main") { dlgPage = "main" }
+
+    val toggleManual: (Boolean) -> Unit = { wantEnable ->
+        if (wantEnable) {
+            pendingManualActivation = true
+            onDismissedChange(false)
+            if (!canDrawOverlays || !permissionConfirmed || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission)) {
+                showPermissionPromptDialog = true
+            } else {
+                onEnabledChange(true)
+            }
+        } else {
+            onEnabledChange(false)
+        }
+    }
+    val toggleAuto: (Boolean) -> Unit = { nextAuto ->
+        onAutoEnableOnStartChange(nextAuto)
+        if (nextAuto) {
+            pendingManualActivation = false
+            onDismissedChange(false)
+            if (!canDrawOverlays || !permissionConfirmed || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission)) {
+                showPermissionPromptDialog = true
+            } else {
+                onEnabledChange(isMusicPlayingNow)
+            }
+        } else {
+            onEnabledChange(false)
+        }
+    }
+
+    val dlgSizes = listOf("Kecil" to 0.8f, "Sedang" to 1.0f, "Besar" to 1.2f, "Jumbo" to 1.4f)
+    val dlgSizeValue = dlgSizes.minByOrNull { abs(it.second - islandScale) }!!.second
+    val dlgSizeName = dlgSizes.first { it.second == dlgSizeValue }.first
+    val dlgModeName = when (mode) {
+        DynamicIslandMode.KECIL -> "Kapsul"
+        DynamicIslandMode.SEDANG -> "Kartu"
+        DynamicIslandMode.BOLA -> "Sampul"
+    }
+    val dlgPresets = listOf(
+        DlgIslandPreset("Malam", 0xFF0B0E16, 0xFF7FE3FF, 24, true),
+        DlgIslandPreset("Siang", 0xFFF2F4F8, 0xFF2563EB, 12, false),
+        DlgIslandPreset("Embun", 0xFF1B2A2F, 0xFF8EE3D0, 28, true),
+        DlgIslandPreset("Kristal", 0xFF121826, 0xFFB4C6FF, 32, true),
+        DlgIslandPreset("Senja", 0xFF2A1620, 0xFFFF9E6B, 22, true),
+    )
+    fun applyDlgPreset(p: DlgIslandPreset) {
+        onPresetNameChange(p.name)
+        onBgColorChange(p.bg.toInt()); onAccentColorChange(p.accent.toInt())
+        onBlurRadiusChange(p.blur); onBorderGlowChange(p.glow)
+        onUseDynamicBgChange(false); onUseDynamicAccentChange(false)
+    }
+    val dlgGayaTerpilih: String = when {
+        presetName.isNotEmpty() -> presetName
+        islandTheme == DynamicIslandTheme.NORMAL && useDynamicBg -> "Otomatis"
+        islandTheme == DynamicIslandTheme.NORMAL && previewBg.luminance() < 0.5f -> "Hitam"
+        islandTheme == DynamicIslandTheme.NORMAL -> "Putih"
+        islandTheme == DynamicIslandTheme.LIQUID_GLASS && blurRadius >= 20 -> "Buram"
+        islandTheme == DynamicIslandTheme.LIQUID_GLASS -> "Bening"
+        islandTheme == DynamicIslandTheme.SOFT && useDynamicBg -> "Sampul"
+        else -> "Gradasi"
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -2539,7 +2651,7 @@ fun DynamicIslandSettingsDialog(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(mainDialogShape)
-.then(if (com.antidop.music.ui.theme.LocalSoftTheme.current) Modifier.alpha(0f) else Modifier)
+                    .then(if (com.antidop.music.ui.theme.LocalSoftTheme.current) Modifier.alpha(0f) else Modifier)
                     .then(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             Modifier.blur(blurRadius.dp.coerceIn(16.dp, 36.dp))
@@ -2559,215 +2671,124 @@ fun DynamicIslandSettingsDialog(
                     )
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pengaturan Dynamic Island",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = dlgFg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Kapsul musik interaktif • Liquid Glass Vivid",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = dlgFg.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
+            // Preview kapsul di panel atas (bersih satu lapis, tanpa ghosting).
+            val dlgPreview: @Composable (Boolean) -> Unit = { forceCard ->
+                Column {
+                    val stageShape = RoundedCornerShape(22.dp)
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .liquidGlassPill(
-                                shape = CircleShape,
-                                isSelected = true,
-                                accentColor = previewAccent
-                            )
-                            .clickable(onClick = onDismiss),
+                            .fillMaxWidth()
+                            .clip(stageShape)
+                            .background(Color(0xFF101014), stageShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), stageShape)
+                            .padding(vertical = 16.dp, horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.close),
-                            contentDescription = "Tutup",
-                            tint = dlgFg,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Live Preview Stage
-                val previewStageShape = RoundedCornerShape(22.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(previewStageShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    dlgFg.copy(alpha = 0.18f),
-                                    previewAccent.copy(alpha = 0.22f),
-                                    Color.White.copy(alpha = 0.08f)
-                                )
-                            )
-                        )
-                        .background(Color(0xFF101014), previewStageShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), previewStageShape)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 18.dp, horizontal = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        val effectivePreviewMode = if (mode == DynamicIslandMode.BOLA) DynamicIslandMode.KECIL else mode
-                        val previewModeLabel = when (effectivePreviewMode) {
-                            DynamicIslandMode.SEDANG -> "EXPANDED • LANDSCAPE SPLIT"
-                            else -> "COMPACT • KAPSUL KACA"
+                        val effectiveMode = when {
+                            forceCard -> DynamicIslandMode.SEDANG
+                            mode == DynamicIslandMode.BOLA -> DynamicIslandMode.KECIL
+                            else -> mode
                         }
-                        val previewThemeLabel = when (islandTheme) {
-                            DynamicIslandTheme.NORMAL -> "TEMA NORMAL"
-                            DynamicIslandTheme.LIQUID_GLASS -> "TEMA LIQUID GLASS"
-                            DynamicIslandTheme.SOFT -> "TEMA PASTEL NOTEBOOK"
-                        }
-                        Text(
-                            text = "PRATINJAU LANGSUNG • $previewModeLabel • $previewThemeLabel",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = 0.85f),
-                            letterSpacing = 0.8.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
                         val previewShape = RoundedCornerShape(
-                            if (effectivePreviewMode == DynamicIslandMode.SEDANG) 24.dp else 50.dp
+                            if (effectiveMode == DynamicIslandMode.SEDANG) 24.dp else 50.dp
                         )
                         val isPreviewGlass = islandTheme == DynamicIslandTheme.LIQUID_GLASS
-                        val previewCyan = previewAccent
                         Surface(
                             shape = previewShape,
                             color = if (isPreviewGlass) lerp(Color(0xFF0A0A0E), previewBg, 0.82f).copy(alpha = 0.86f) else previewBg,
                             shadowElevation = 12.dp,
-                            modifier = Modifier.then(
-                                if (isPreviewGlass) {
-                                    Modifier
-                                        .background(
-                                            Brush.linearGradient(
-                                                colors = listOf(
-                                                    Color(0xFFE8E8EC).copy(alpha = 0.16f),
-                                                    previewCyan.copy(alpha = 0.16f),
-                                                    Color.Transparent
-                                                )
-                                            ),
-                                            shape = previewShape
-                                        )
-                                        .border(
-                                            width = 1.25.dp,
-                                            brush = Brush.linearGradient(
-                                                colors = listOf(
-                                                    Color(0xFFE8E8EC).copy(alpha = 0.82f),
-                                                    previewCyan.copy(alpha = 0.72f),
-                                                    Color.White.copy(alpha = 0.30f)
-                                                )
-                                            ),
-                                            shape = previewShape
-                                        )
-                                } else {
-                                    Modifier.border(
-                                        1.1.dp,
-                                        previewCyan.copy(alpha = 0.65f),
-                                        previewShape
-                                    )
+                            modifier = Modifier
+                                .offset(x = (islandOffsetX / 3).dp, y = (islandTopOffset / 6).dp)
+                                .graphicsLayer {
+                                    scaleX = islandScale; scaleY = islandScale
+                                    transformOrigin = TransformOrigin(0.5f, 0.5f)
                                 }
-                            )
-                        ) {
-                            if (effectivePreviewMode != DynamicIslandMode.SEDANG) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(60.dp)
-                                        .clickable { onModeChange(DynamicIslandMode.SEDANG) }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 11.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(11.dp))
-                                                .background(previewCyan.copy(alpha = 0.26f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.music_note),
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Passionfruit",
-                                                color = Color.White,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            KaraokeLine(
-                                                text = "Passionate from miles away",
-                                                fill = 0.62f,
-                                                style = TextStyle(
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                .then(
+                                    if (isPreviewGlass) {
+                                        Modifier
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color(0xFFE8E8EC).copy(alpha = 0.16f),
+                                                        previewAccent.copy(alpha = 0.16f),
+                                                        Color.Transparent
+                                                    )
                                                 ),
-                                                dimAlpha = 0.44f,
-                                                brightColor = Color.White,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Clip
+                                                shape = previewShape
                                             )
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        DynamicIslandWaveform(
-                                            isPlaying = true,
-                                            accentColor = previewCyan,
-                                            barCount = 4,
-                                            modifier = Modifier.size(width = 22.dp, height = 18.dp)
+                                            .border(
+                                                width = 1.25.dp,
+                                                brush = Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color(0xFFE8E8EC).copy(alpha = 0.82f),
+                                                        previewAccent.copy(alpha = 0.72f),
+                                                        Color.White.copy(alpha = 0.30f)
+                                                    )
+                                                ),
+                                                shape = previewShape
+                                            )
+                                    } else {
+                                        Modifier.border(
+                                            if (borderGlow) 1.1.dp else 0.6.dp,
+                                            previewAccent.copy(alpha = if (borderGlow) 0.65f else 0.3f),
+                                            previewShape
                                         )
                                     }
+                                )
+                        ) {
+                            if (effectiveMode != DynamicIslandMode.SEDANG) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(56.dp)
+                                        .clickable { onDismissedChange(false); onModeChange(DynamicIslandMode.SEDANG) }
+                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(previewAccent.copy(alpha = 0.26f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.music_note),
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Passionfruit",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        DlgPreviewLyric(
+                                            text = "Passionate from miles away",
+                                            sungChars = 17,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    DynamicIslandWaveform(
+                                        isPlaying = true,
+                                        accentColor = previewAccent,
+                                        barCount = 4,
+                                        modifier = Modifier.size(width = 22.dp, height = 18.dp)
+                                    )
                                 }
                             } else {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(118.dp)
-                                        .clickable { onModeChange(DynamicIslandMode.KECIL) }
+                                        .height(112.dp)
+                                        .clickable { onDismissedChange(false); onModeChange(DynamicIslandMode.KECIL) }
                                         .padding(horizontal = 13.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -2780,16 +2801,16 @@ fun DynamicIslandSettingsDialog(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(42.dp)
+                                                    .size(40.dp)
                                                     .clip(RoundedCornerShape(11.dp))
-                                                    .background(previewCyan.copy(alpha = 0.28f)),
+                                                    .background(previewAccent.copy(alpha = 0.28f)),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
                                                     painter = painterResource(R.drawable.music_note),
                                                     contentDescription = null,
                                                     tint = Color.White,
-                                                    modifier = Modifier.size(23.dp)
+                                                    modifier = Modifier.size(22.dp)
                                                 )
                                             }
                                             Spacer(modifier = Modifier.width(8.dp))
@@ -2824,17 +2845,17 @@ fun DynamicIslandSettingsDialog(
                                             )
                                             Box(
                                                 modifier = Modifier
-                                                    .size(36.dp)
+                                                    .size(34.dp)
                                                     .clip(CircleShape)
                                                     .background(Color.White.copy(alpha = 0.24f))
-                                                    .border(1.dp, previewCyan.copy(alpha = 0.75f), CircleShape),
+                                                    .border(1.dp, previewAccent.copy(alpha = 0.75f), CircleShape),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
                                                     painter = painterResource(R.drawable.pause),
                                                     contentDescription = null,
                                                     tint = Color.White,
-                                                    modifier = Modifier.size(19.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                             Icon(
@@ -2845,7 +2866,6 @@ fun DynamicIslandSettingsDialog(
                                             )
                                         }
                                     }
-
                                     Box(
                                         modifier = Modifier
                                             .padding(horizontal = 9.dp)
@@ -2853,7 +2873,6 @@ fun DynamicIslandSettingsDialog(
                                             .fillMaxHeight(0.82f)
                                             .background(Color.White.copy(alpha = 0.22f))
                                     )
-
                                     Column(
                                         modifier = Modifier
                                             .weight(0.60f)
@@ -2867,20 +2886,11 @@ fun DynamicIslandSettingsDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        KaraokeLine(
+                                        DlgPreviewLyric(
                                             text = "Passionate from miles away",
-                                            fill = 0.65f,
-                                            style = TextStyle(
-                                                fontSize = 13.5.sp,
-                                                lineHeight = 16.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                            ),
-                                            dimAlpha = 0.50f,
-                                            brightColor = Color.White,
-                                            maxLines = 2,
-                                            softWrap = true,
-                                            overflow = TextOverflow.Clip
+                                            sungChars = 17,
+                                            fontSize = 13.5.sp,
+                                            maxLines = 2
                                         )
                                         Text(
                                             text = "Passive with the things you say",
@@ -2894,563 +2904,597 @@ fun DynamicIslandSettingsDialog(
                             }
                         }
                     }
+                    Text(
+                        text = "Ketuk kapsul untuk membuka kartu",
+                        color = dlgFg.copy(alpha = 0.55f),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+                    )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                if (enabled && isDismissed) {
-                    val restoreShape = RoundedCornerShape(16.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                            .clip(restoreShape)
-                            .background(dlgFg.copy(alpha = 0.06f))
-                            .islandDlgSurface(
-                                shape = restoreShape,
-                                isHighlighted = true,
-                                baseTint = previewAccent.copy(alpha = 0.2f)
-                            )
-                            .clickable { onDismissedChange(false) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Dynamic Island Disembunyikan",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = dlgFg
-                                )
-                                Text(
-                                    text = "Ketuk untuk menampilkan kembali kapsul di atas layar",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = dlgFg.copy(alpha = 0.72f)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Box(
-                                modifier = Modifier
-                                    .liquidGlassPill(
-                                        shape = RoundedCornerShape(50),
-                                        isSelected = true,
-                                        accentColor = previewAccent
-                                    )
-                                    .clickable { onDismissedChange(false) }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Munculkan",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = dlgFg,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Toggles
-                val toggleCardShape = RoundedCornerShape(18.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(toggleCardShape)
-                        .background(dlgFg.copy(alpha = 0.10f))
-                        .islandDlgSurface(
-                            shape = toggleCardShape,
-                            isHighlighted = true,
-                            baseTint = if (enabled || autoEnableOnStart || lockscreenLyricsEnabled) {
-                                previewAccent.copy(alpha = 0.16f)
-                            } else {
-                                dlgFg.copy(alpha = 0.08f)
-                            }
-                        )
+            key(dlgPage) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Row(
+                    if (dlgPage != "main") {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (!enabled) {
-                                        pendingManualActivation = true
-                                        onDismissedChange(false)
-                                        if (!canDrawOverlays || !permissionConfirmed || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission)) {
-                                            showPermissionPromptDialog = true
-                                        } else {
-                                            onEnabledChange(true)
-                                        }
-                                    } else {
-                                        onEnabledChange(false)
-                                    }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(dlgFg.copy(alpha = 0.10f))
+                                .clickable { dlgPage = "main" },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Aktifkan Manual",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = dlgFg
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (enabled) {
-                                        "Aktif • Tetap tampil saat musik di-pause"
-                                    } else {
-                                        "Nonaktif • Nyalakan manual atau gunakan Otomatis"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = dlgFg.copy(alpha = 0.72f)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = enabled,
-                                onCheckedChange = { wantEnable ->
-                                    if (wantEnable) {
-                                        pendingManualActivation = true
-                                        onDismissedChange(false)
-                                        if (!canDrawOverlays || !permissionConfirmed || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission)) {
-                                            showPermissionPromptDialog = true
-                                        } else {
-                                            onEnabledChange(true)
-                                        }
-                                    } else {
-                                        onEnabledChange(false)
-                                    }
-                                }
-                            )
+                            Text("‹", color = dlgFg, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = dlgFg.copy(alpha = 0.14f)
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    val nextAuto = !autoEnableOnStart
-                                    onAutoEnableOnStartChange(nextAuto)
-                                    if (nextAuto) {
-                                        pendingManualActivation = false
-                                        onDismissedChange(false)
-                                        if (!canDrawOverlays || !permissionConfirmed || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission)) {
-                                            showPermissionPromptDialog = true
-                                        } else {
-                                            onEnabledChange(isMusicPlayingNow)
-                                        }
-                                    } else {
-                                        onEnabledChange(false)
-                                    }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Otomatis Saat Memutar Musik",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = dlgFg
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (autoEnableOnStart) {
-                                        "Aktif • Muncul otomatis saat musik diputar"
-                                    } else {
-                                        "Nonaktif • Hanya muncul jika diaktifkan manual"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = dlgFg.copy(alpha = 0.72f)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = autoEnableOnStart,
-                                onCheckedChange = { nextAuto ->
-                                    onAutoEnableOnStartChange(nextAuto)
-                                    if (nextAuto) {
-                                        pendingManualActivation = false
-                                        onDismissedChange(false)
-                                        if (!canDrawOverlays || !permissionConfirmed || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission)) {
-                                            showPermissionPromptDialog = true
-                                        } else {
-                                            onEnabledChange(isMusicPlayingNow)
-                                        }
-                                    } else {
-                                        onEnabledChange(false)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Overlay permission card
-                val overlayPermShape = RoundedCornerShape(16.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(overlayPermShape)
-                        .background(dlgFg.copy(alpha = 0.06f))
-                        .islandDlgSurface(
-                            shape = overlayPermShape,
-                            isHighlighted = true,
-                            baseTint = if (canDrawOverlays) {
-                                Color(0xFF1DB954).copy(alpha = 0.12f)
-                            } else {
-                                Color(0xFFF59E0B).copy(alpha = 0.16f)
-                            }
-                        )
-                        .clickable {
-                            if (!canDrawOverlays) {
-                                launchOverlaySettings()
-                            } else {
-                                showPermissionPromptDialog = true
-                            }
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (canDrawOverlays) R.drawable.check else R.drawable.info
-                            ),
-                            contentDescription = null,
-                            tint = if (canDrawOverlays) Color(0xFF1DB954) else Color(0xFFF59E0B),
-                            modifier = Modifier.size(18.dp)
-                        )
                         Spacer(modifier = Modifier.width(10.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (canDrawOverlays) "Izin Overlay Luar Aplikasi" else "Izin Tampil di Atas Aplikasi",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = when (dlgPage) {
+                                "color" -> "Warna dan cahaya"
+                                "capsule" -> "Kapsul"
+                                "card" -> "Kartu"
+                                "cover" -> "Sampul"
+                                "place" -> "Letak dan ukuran"
+                                "touch" -> "Sentuhan"
+                                "widget" -> "Widget"
+                                else -> "Dynamic Island dan widget"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = dlgFg,
-                            modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (canDrawOverlays) "Aktif" else "Berikan Izin",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (canDrawOverlays) Color(0xFF4ADE80) else Color(0xFFFDE68A)
+                        if (dlgPage == "main") {
+                            Text(
+                                text = "Kapsul musik interaktif • Liquid Glass Vivid",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = dlgFg.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .liquidGlassPill(
+                                shape = CircleShape,
+                                isSelected = true,
+                                accentColor = previewAccent
+                            )
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.close),
+                            contentDescription = "Tutup",
+                            tint = dlgFg,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Mode Selection
-                Text(
-                    text = "Ukuran & Mode Dynamic Island",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = dlgAccentText
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val modeCardShape = RoundedCornerShape(16.dp)
-                    listOf(
-                        Triple(DynamicIslandMode.KECIL, "Compact", "Kapsul kaca + lirik"),
-                        Triple(DynamicIslandMode.SEDANG, "Expanded", "Landscape split lirik")
-                    ).forEach { (itemMode, label, sub) ->
-                        val isSel = if (itemMode == DynamicIslandMode.KECIL) {
-                            mode == DynamicIslandMode.KECIL || mode == DynamicIslandMode.BOLA
-                        } else {
-                            mode == itemMode
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(modeCardShape)
-                                .background(dlgFg.copy(alpha = if (isSel) 0.12f else 0.05f))
-                                .islandDlgSurface(
-                                    shape = modeCardShape,
-                                    isHighlighted = isSel,
-                                    baseTint = if (isSel) previewAccent.copy(alpha = 0.24f) else null
-                                )
-                                .clickable {
-                                    onDismissedChange(false)
-                                    onModeChange(itemMode)
-                                }
-                                .padding(vertical = 12.dp, horizontal = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = dlgFg
-                                )
-                                Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontSize = 11.sp,
-                                    color = dlgFg.copy(alpha = 0.72f),
-                                    maxLines = 1
-                                )
+                when (dlgPage) {
+                    "main" -> {
+                        dlgPreview(false)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgToggleRow(
+                                Icons.Rounded.MusicNote, "Aktifkan manual",
+                                if (enabled) "Aktif • Tetap tampil saat musik di-pause"
+                                else "Nonaktif • Nyalakan manual atau gunakan Otomatis",
+                                enabled, dlgFg, toggleManual
+                            )
+                            DlgDivider(dlgFg)
+                            DlgToggleRow(
+                                null, "Otomatis saat memutar musik",
+                                if (autoEnableOnStart) "Aktif • Muncul otomatis saat musik diputar"
+                                else "Nonaktif • Hanya muncul jika diaktifkan manual",
+                                autoEnableOnStart, dlgFg, toggleAuto
+                            )
+                            DlgDivider(dlgFg)
+                            DlgNavRow(
+                                Icons.Rounded.Visibility,
+                                if (canDrawOverlays) "Izin Overlay Luar Aplikasi" else "Izin Tampil di Atas Aplikasi",
+                                if (canDrawOverlays) "Aktif" else "Berikan Izin",
+                                dlgFg
+                            ) {
+                                if (!canDrawOverlays) launchOverlaySettings()
+                                else showPermissionPromptDialog = true
+                            }
+                            if (enabled && isDismissed) {
+                                DlgDivider(dlgFg)
+                                DlgNavRow(
+                                    Icons.Rounded.VisibilityOff,
+                                    "Dynamic Island disembunyikan",
+                                    "Munculkan", dlgFg, chevron = false
+                                ) { onDismissedChange(false) }
                             }
                         }
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Theme Selection
-                Text(
-                    text = "Tema Dynamic Island",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = dlgAccentText
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val themeCardShape = RoundedCornerShape(16.dp)
-                    listOf(
-                        Triple(DynamicIslandTheme.NORMAL, "Normal", "Kapsul gelap solid"),
-                        Triple(DynamicIslandTheme.LIQUID_GLASS, "Liquid Glass", "Kaca transparan 3D")
-                    ).forEach { (tItem, tLabel, tSub) ->
-                        val isSel = islandTheme == tItem
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(themeCardShape)
-                                .background(dlgFg.copy(alpha = if (isSel) 0.12f else 0.05f))
-                                .islandDlgSurface(
-                                    shape = themeCardShape,
-                                    isHighlighted = isSel,
-                                    baseTint = if (isSel) previewAccent.copy(alpha = 0.24f) else null
-                                )
-                                .clickable { onIslandThemeChange(tItem) }
-                                .padding(vertical = 12.dp, horizontal = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = tLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = dlgFg
-                                )
-                                Text(
-                                    text = tSub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontSize = 11.sp,
-                                    color = dlgFg.copy(alpha = 0.72f),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = islandTheme == DynamicIslandTheme.LIQUID_GLASS) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        val blurOptions = listOf(
-                            "Halus" to 12,
-                            "Sedang" to 20,
-                            "Kuat" to 32
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            blurOptions.forEach { (label, radiusVal) ->
-                                val selected = abs(blurRadius - radiusVal) <= 4
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .liquidGlassPill(
-                                            shape = RoundedCornerShape(12.dp),
-                                            isSelected = selected,
-                                            accentColor = previewAccent
-                                        )
-                                        .clickable { onBlurRadiusChange(radiusVal) }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Blur $label",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = dlgFg,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Color Customization Panel
-                val colorPanelShape = RoundedCornerShape(18.dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(colorPanelShape)
-                        .background(dlgFg.copy(alpha = 0.10f))
-                        .islandDlgSurface(
-                            shape = colorPanelShape,
-                            isHighlighted = true,
-                            baseTint = previewAccent.copy(alpha = 0.12f)
-                        )
-                        .padding(14.dp)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Warna Aksen & Latar Sampul",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = dlgAccentText
-                        )
-
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Gaya", dlgFg)
                         Spacer(modifier = Modifier.height(6.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onUseDynamicAccentChange(!useDynamicAccent) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Aksen otomatis ikuti sampul lagu",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = dlgFg.copy(alpha = 0.9f),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = useDynamicAccent,
-                                onCheckedChange = onUseDynamicAccentChange
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onUseDynamicBgChange(!useDynamicBg) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Latar kaca ikuti warna sampul lagu",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = dlgFg.copy(alpha = 0.9f),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = useDynamicBg,
-                                onCheckedChange = onUseDynamicBgChange
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            DynamicIslandAccentPresets.forEach { preset ->
-                                val isSelected = !useDynamicAccent && accentColorInt == preset.colorInt
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.clickable {
-                                        onUseDynamicAccentChange(false)
-                                        onAccentColorChange(preset.colorInt)
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgMiniLabel("Polos", dlgFg)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                DlgMiniCapsule("Hitam", Color(0xFF0B0B0F), Color(0xFF7FE3FF), dlgGayaTerpilih == "Hitam", dlgFg, Modifier.weight(1f)) {
+                                    onPresetNameChange(""); onIslandThemeChange(DynamicIslandTheme.NORMAL)
+                                    onBgColorChange(0xFF0B0B0F.toInt()); onAccentColorChange(0xFFEDEDF2.toInt())
+                                    onUseDynamicBgChange(false); onUseDynamicAccentChange(false)
+                                }
+                                DlgMiniCapsule("Putih", Color(0xFFF2F4F8), Color(0xFF2563EB), dlgGayaTerpilih == "Putih", dlgFg, Modifier.weight(1f)) {
+                                    onPresetNameChange(""); onIslandThemeChange(DynamicIslandTheme.NORMAL)
+                                    onBgColorChange(0xFFF2F4F8.toInt()); onAccentColorChange(0xFF2563EB.toInt())
+                                    onUseDynamicBgChange(false); onUseDynamicAccentChange(false)
+                                }
+                                DlgMiniCapsule("Otomatis", Color(0xFF23232B), Color(0xFFEDEDF2), dlgGayaTerpilih == "Otomatis", dlgFg, Modifier.weight(1f)) {
+                                    onPresetNameChange(""); onIslandThemeChange(DynamicIslandTheme.NORMAL)
+                                    onUseDynamicBgChange(true); onUseDynamicAccentChange(true)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            DlgMiniLabel("Kaca", dlgFg)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                DlgMiniCapsule("Buram", Color(0xFF1B2A2F), Color(0xFF8EE3D0), dlgGayaTerpilih == "Buram", dlgFg, Modifier.weight(1f)) {
+                                    onPresetNameChange(""); onIslandThemeChange(DynamicIslandTheme.LIQUID_GLASS); onBlurRadiusChange(32)
+                                }
+                                DlgMiniCapsule("Bening", Color(0xFF2A3440), Color(0xFFB4C6FF), dlgGayaTerpilih == "Bening", dlgFg, Modifier.weight(1f)) {
+                                    onPresetNameChange(""); onIslandThemeChange(DynamicIslandTheme.LIQUID_GLASS); onBlurRadiusChange(8)
+                                }
+                                Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            DlgMiniLabel("Warna", dlgFg)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                DlgMiniCapsule("Sampul", Color(0xFF3A2430), Color(0xFFFF9E6B), dlgGayaTerpilih == "Sampul", dlgFg, Modifier.weight(1f)) {
+                                    onPresetNameChange(""); onIslandThemeChange(DynamicIslandTheme.SOFT)
+                                    onUseDynamicBgChange(true); onUseDynamicAccentChange(true)
+                                }
+                                DlgMiniCapsule("Gradasi", Color(0xFF2A1620), Color(0xFF7FE3FF), dlgGayaTerpilih == "Gradasi", dlgFg, Modifier.weight(1f), gradient = true) {
+                                    onPresetNameChange(""); onIslandThemeChange(DynamicIslandTheme.SOFT)
+                                    onBgColorChange(0xFF2A1620.toInt()); onAccentColorChange(0xFF7FE3FF.toInt())
+                                    onUseDynamicBgChange(false); onUseDynamicAccentChange(false); onBorderGlowChange(true)
+                                }
+                                Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            DlgMiniLabel("Siap pakai", dlgFg)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                dlgPresets.forEach { p ->
+                                    DlgMiniCapsule(p.name, Color(p.bg), Color(p.accent), dlgGayaTerpilih == p.name, dlgFg, Modifier.weight(1f)) {
+                                        applyDlgPreset(p)
                                     }
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(preset.colorInt))
-                                            .border(
-                                                width = if (isSelected) 3.dp else 1.dp,
-                                                color = if (isSelected) dlgFg else dlgFg.copy(alpha = 0.25f),
-                                                shape = CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.check),
-                                                contentDescription = null,
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = preset.name.substringBefore(" "),
-                                        fontSize = 10.sp,
-                                        color = dlgFg.copy(alpha = 0.72f),
-                                        maxLines = 1
-                                    )
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = dlgFg.copy(alpha = 0.12f))
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Atur", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgNavRow(Icons.Rounded.Palette, "Warna dan cahaya", null, dlgFg) { dlgPage = "color" }
+                            DlgDivider(dlgFg)
+                            DlgNavRow(Icons.Rounded.Style, "Kapsul", dlgModeName, dlgFg) { dlgPage = "capsule" }
+                            DlgDivider(dlgFg)
+                            DlgNavRow(Icons.Rounded.ViewAgenda, "Kartu", "Kartu", dlgFg) { dlgPage = "card" }
+                            DlgDivider(dlgFg)
+                            DlgNavRow(Icons.Rounded.Album, "Sampul", "Berputar", dlgFg) { dlgPage = "cover" }
+                            DlgDivider(dlgFg)
+                            DlgNavRow(Icons.Rounded.OpenWith, "Letak dan ukuran", dlgSizeName, dlgFg) { dlgPage = "place" }
+                            DlgDivider(dlgFg)
+                            DlgNavRow(Icons.Rounded.TouchApp, "Sentuhan", "Buka kartu", dlgFg) { dlgPage = "touch" }
+                        }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onBorderGlowChange(!borderGlow) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgNavRow(Icons.Rounded.RestartAlt, "Atur ulang Dynamic Island", null, dlgFg, chevron = false) {
+                                dlgScope.launch {
+                                    context.dataStore.edit { p ->
+                                        listOf(
+                                            DynamicIslandThemeKey, DynamicIslandModeKey, DynamicIslandPresetKey,
+                                            DynamicIslandBgColorKey, DynamicIslandAccentColorKey,
+                                            DynamicIslandUseDynamicAccentKey, DynamicIslandUseDynamicBgKey,
+                                            DynamicIslandBorderGlowKey, DynamicIslandBlurRadiusKey,
+                                            DynamicIslandTopOffsetKey, DynamicIslandOffsetXKey,
+                                            DynamicIslandScaleKey, DynamicIslandAutoEnableOnStartKey,
+                                        ).forEach { k -> p.remove(k) }
+                                    }
+                                }
+                                Toast.makeText(context, "Pengaturan Dynamic Island diatur ulang", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Widget", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgNavRow(Icons.Rounded.Widgets, "Tambah widget", null, dlgFg) { dlgPage = "widget" }
+                        }
+                    }
+
+                    "color" -> {
+                        dlgPreview(false)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupLabel("Warna dan cahaya", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgToggleRow(null, "Aksen otomatis ikuti sampul lagu", null, useDynamicAccent, dlgFg, onUseDynamicAccentChange)
+                            DlgDivider(dlgFg)
+                            DlgToggleRow(null, "Latar kaca ikuti warna sampul lagu", null, useDynamicBg, dlgFg, onUseDynamicBgChange)
+                            DlgDivider(dlgFg)
+                            DlgToggleRow(null, "Garis tepi berkilau (border glow)", null, borderGlow, dlgFg, onBorderGlowChange)
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Warna aksen", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                DynamicIslandAccentPresets.forEach { preset ->
+                                    val isSelected = !useDynamicAccent && accentColorInt == preset.colorInt
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.clickable {
+                                            onPresetNameChange("")
+                                            onUseDynamicAccentChange(false)
+                                            onAccentColorChange(preset.colorInt)
+                                        }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(preset.colorInt))
+                                                .border(
+                                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                                    color = if (isSelected) dlgFg else dlgFg.copy(alpha = 0.25f),
+                                                    shape = CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.check),
+                                                    contentDescription = null,
+                                                    tint = Color.Black,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = preset.name.substringBefore(" "),
+                                            fontSize = 9.5.sp,
+                                            color = dlgFg.copy(alpha = 0.72f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            DlgMiniLabel("Warna latar", dlgFg)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                DynamicIslandBgPresets.forEach { preset ->
+                                    val isSelected = !useDynamicBg && bgColorInt == preset.colorInt
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.clickable {
+                                            onPresetNameChange("")
+                                            onUseDynamicBgChange(false)
+                                            onBgColorChange(preset.colorInt)
+                                        }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(preset.colorInt))
+                                                .border(
+                                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                                    color = if (isSelected) dlgFg else dlgFg.copy(alpha = 0.25f),
+                                                    shape = CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.check),
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = preset.name.substringBefore(" "),
+                                            fontSize = 9.5.sp,
+                                            color = dlgFg.copy(alpha = 0.72f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Blur kaca", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgChipRow(
+                                options = listOf("Blur Halus" to 12, "Blur Sedang" to 20, "Blur Kuat" to 32),
+                                selected = listOf(12, 20, 32).minByOrNull { abs(it - blurRadius) }!!,
+                                fg = dlgFg,
+                                onSelect = { onBlurRadiusChange(it) }
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            DlgSliderRow("Blur", "$blurRadius", blurRadius.toFloat(), 0f..48f, dlgFg, previewAccent) {
+                                onBlurRadiusChange(it.toInt())
+                            }
+                            if (islandTheme != DynamicIslandTheme.LIQUID_GLASS) {
                                 Text(
-                                    text = "Garis Tepi Berkilau (Border Glow)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = dlgFg
+                                    text = "Blur berlaku pada gaya Kaca (Liquid Glass).",
+                                    color = dlgFg.copy(alpha = 0.55f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = borderGlow,
-                                onCheckedChange = onBorderGlowChange
+                        }
+                    }
+
+                    "capsule" -> {
+                        dlgPreview(false)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupLabel("Bentuk", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgSegmented(
+                                options = listOf(
+                                    "Kapsul" to DynamicIslandMode.KECIL,
+                                    "Kartu" to DynamicIslandMode.SEDANG,
+                                    "Sampul" to DynamicIslandMode.BOLA,
+                                ),
+                                selected = mode, fg = dlgFg,
+                                onSelect = { onDismissedChange(false); onModeChange(it) }
                             )
+                            Text(
+                                text = "Kapsul: ringkas. Kartu: judul, lirik, dan kontrol. Sampul: bola dengan cover.",
+                                color = dlgFg.copy(alpha = 0.55f),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Tema", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgSegmented(
+                                options = listOf(
+                                    "Normal" to DynamicIslandTheme.NORMAL,
+                                    "Liquid Glass" to DynamicIslandTheme.LIQUID_GLASS,
+                                    "Pastel" to DynamicIslandTheme.SOFT,
+                                ),
+                                selected = islandTheme, fg = dlgFg,
+                                onSelect = { onPresetNameChange(""); onIslandThemeChange(it) }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Ukuran", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgChipRow(dlgSizes, dlgSizeValue, dlgFg) { onIslandScaleChange(it) }
+                        }
+                    }
+
+                    "card" -> {
+                        dlgPreview(true)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupLabel("Bentuk", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgMiniLabel("Susunan", dlgFg)
+                            DlgSegmented(
+                                options = listOf(
+                                    "Kartu" to DynamicIslandMode.SEDANG,
+                                    "Baris" to DynamicIslandMode.KECIL,
+                                ),
+                                selected = if (mode == DynamicIslandMode.BOLA) DynamicIslandMode.SEDANG else mode,
+                                fg = dlgFg,
+                                onSelect = { onDismissedChange(false); onModeChange(it) }
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            DlgSliderRow(
+                                "Lebar", "${(250f * islandScale).roundToInt()} dp",
+                                250f * islandScale, 200f..350f, dlgFg, previewAccent
+                            ) { onIslandScaleChange((it / 250f).coerceIn(0.8f, 1.4f)) }
+                            DlgMiniLabel("Sudut / ukuran", dlgFg)
+                            DlgChipRow(dlgSizes, dlgSizeValue, dlgFg) { onIslandScaleChange(it) }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Yang tampil", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgToggleRow(null, "Aksen dari sampul", "Warna aksen mengikuti cover lagu", useDynamicAccent, dlgFg, onUseDynamicAccentChange)
+                            DlgDivider(dlgFg)
+                            DlgToggleRow(null, "Latar dari sampul", "Warna latar mengikuti cover lagu", useDynamicBg, dlgFg, onUseDynamicBgChange)
+                            DlgDivider(dlgFg)
+                            DlgToggleRow(null, "Tepi bercahaya", null, borderGlow, dlgFg, onBorderGlowChange)
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        DlgGroupLabel("Ukuran", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgSliderRow(
+                                "Sampul", "${(40f * islandScale).roundToInt()} dp",
+                                40f * islandScale, 32f..56f, dlgFg, previewAccent
+                            ) { onIslandScaleChange((it / 40f).coerceIn(0.8f, 1.4f)) }
+                            DlgSliderRow(
+                                "Teks", "${(islandScale * 100).roundToInt()}%",
+                                islandScale * 100f, 80f..140f, dlgFg, previewAccent
+                            ) { onIslandScaleChange((it / 100f).coerceIn(0.8f, 1.4f)) }
+                        }
+                    }
+
+                    "cover" -> {
+                        dlgPreview(false)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupLabel("Sampul", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgSegmented(
+                                options = listOf(
+                                    "Kapsul" to DynamicIslandMode.KECIL,
+                                    "Kartu" to DynamicIslandMode.SEDANG,
+                                    "Sampul" to DynamicIslandMode.BOLA,
+                                ),
+                                selected = mode, fg = dlgFg,
+                                onSelect = { onDismissedChange(false); onModeChange(it) }
+                            )
+                            Text(
+                                text = "Mode Sampul menampilkan bola cover yang berputar mengikuti lagu.",
+                                color = dlgFg.copy(alpha = 0.55f),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            DlgToggleRow(null, "Aksen otomatis ikuti sampul lagu", null, useDynamicAccent, dlgFg, onUseDynamicAccentChange)
+                            DlgDivider(dlgFg)
+                            DlgToggleRow(null, "Latar kaca ikuti warna sampul lagu", null, useDynamicBg, dlgFg, onUseDynamicBgChange)
+                        }
+                    }
+
+                    "place" -> {
+                        Text(
+                            text = "Seret kapsul ke tempatnya",
+                            color = dlgFg.copy(alpha = 0.6f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        DlgPlacementBoard(
+                            offsetX = islandOffsetX,
+                            topOffset = islandTopOffset,
+                            scale = islandScale,
+                            fg = dlgFg,
+                            onMove = { x, y -> onIslandOffsetXChange(x); onIslandTopOffsetChange(y) }
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)
+                        ) {
+                            DlgNudgeButton("‹", dlgFg) { onIslandOffsetXChange((islandOffsetX - 4).coerceIn(-160, 160)) }
+                            DlgNudgeButton("∧", dlgFg) { onIslandTopOffsetChange((islandTopOffset - 4).coerceIn(0, 120)) }
+                            DlgNudgeButton("∨", dlgFg) { onIslandTopOffsetChange((islandTopOffset + 4).coerceIn(0, 120)) }
+                            DlgNudgeButton("›", dlgFg) { onIslandOffsetXChange((islandOffsetX + 4).coerceIn(-160, 160)) }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgSliderRow(
+                                "Jarak dari atas", "$islandTopOffset dp",
+                                islandTopOffset.toFloat(), 0f..120f, dlgFg, previewAccent
+                            ) { onIslandTopOffsetChange(it.toInt()) }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            DlgMiniLabel("Ukuran", dlgFg)
+                            DlgChipRow(dlgSizes, dlgSizeValue, dlgFg) { onIslandScaleChange(it) }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            DlgNavRow(Icons.Rounded.PhoneAndroid, "Taruh di kamera depan", null, dlgFg, chevron = false) {
+                                onIslandOffsetXChange(0); onIslandTopOffsetChange(0)
+                                Toast.makeText(context, "Kapsul ditaruh di dekat kamera depan", Toast.LENGTH_SHORT).show()
+                            }
+                            DlgDivider(dlgFg)
+                            DlgNavRow(Icons.Rounded.MyLocation, "Kembali ke tengah", null, dlgFg, chevron = false) {
+                                onIslandOffsetXChange(0)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Posisi mendatar disimpan terpisah. Kapsul berhenti tepat di bawah bilah status, supaya bisa disentuh.",
+                            color = dlgFg.copy(alpha = 0.5f),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                    }
+
+                    "touch" -> {
+                        dlgPreview(false)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DlgGroupLabel("Sentuhan", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            DlgNavRow(Icons.Rounded.TouchApp, "Ketuk kapsul", "Buka kartu", dlgFg, chevron = false) {
+                                Toast.makeText(context, "Ketuk kapsul untuk membuka kartu", Toast.LENGTH_SHORT).show()
+                            }
+                            DlgDivider(dlgFg)
+                            DlgNavRow(Icons.Rounded.OpenWith, "Seret kapsul", "Pindah posisi", dlgFg) { dlgPage = "place" }
+                            DlgDivider(dlgFg)
+                            if (isDismissed) {
+                                DlgNavRow(Icons.Rounded.Visibility, "Dynamic Island disembunyikan", "Munculkan", dlgFg, chevron = false) {
+                                    onDismissedChange(false)
+                                }
+                            } else {
+                                DlgNavRow(Icons.Rounded.VisibilityOff, "Sembunyikan kapsul", null, dlgFg, chevron = false) {
+                                    onDismissedChange(true)
+                                }
+                            }
+                        }
+                    }
+
+                    "widget" -> {
+                        DlgGroupLabel("Widget", dlgFg)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DlgGroupCard(dlgFg, previewAccent) {
+                            val dlgWidgets = listOf(
+                                Triple("4x2", "Pemutar kaca", "LiquidGlassWidgetReceiver"),
+                                Triple("2x2", "Kotak blur", "AuralysBlurSquareWidgetReceiver"),
+                                Triple("4x1", "Pil lebar", "LiquidGlassWideWidgetReceiver"),
+                                Triple("2x3", "Foto", "PhotoWidget2x3Receiver"),
+                                Triple("4x4", "Foto besar", "PhotoWidget4x4Receiver"),
+                            )
+                            dlgWidgets.forEachIndexed { index, (size, label, cls) ->
+                                if (index > 0) DlgDivider(dlgFg)
+                                DlgNavRow(
+                                    Icons.Rounded.Widgets,
+                                    "$size  •  $label",
+                                    "Tambah",
+                                    dlgFg
+                                ) {
+                                    val mgr = AppWidgetManager.getInstance(context)
+                                    val comp = ComponentName(context.packageName, "com.antidop.music.widget.$cls")
+                                    if (Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported) {
+                                        runCatching { mgr.requestPinAppWidget(comp, null, null) }
+                                            .onFailure {
+                                                Toast.makeText(context, "Tidak bisa menambah widget otomatis", Toast.LENGTH_SHORT).show()
+                                            }
+                                    } else {
+                                        Toast.makeText(context, "Tahan layar utama lalu pilih Widget > Antidop Musik", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -3474,9 +3518,458 @@ fun DynamicIslandSettingsDialog(
                         maxLines = 1
                     )
                 }
+
+                Text(
+                    text = "Antidop Music",
+                    color = dlgFg.copy(alpha = 0.35f),
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.2.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                )
+            }
             }
         }
         }
+    }
+}
+
+// ---- Komponen compact sheet Dynamic Island (bentuk referensi) ----
+
+private data class DlgIslandPreset(
+    val name: String,
+    val bg: Long,
+    val accent: Long,
+    val blur: Int,
+    val glow: Boolean,
+)
+
+private val DlgSwitchGreen = Color(0xFF2FD35F)
+
+@Composable
+private fun DlgGroupCard(fg: Color, accent: Color, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(fg.copy(alpha = 0.08f))
+            .islandDlgSurface(shape = shape, isHighlighted = true, baseTint = accent.copy(alpha = 0.12f))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) { content() }
+    }
+}
+
+@Composable
+private fun DlgGroupLabel(text: String, fg: Color) {
+    Text(
+        text = text,
+        color = fg.copy(alpha = 0.75f),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+    )
+}
+
+@Composable
+private fun DlgMiniLabel(text: String, fg: Color) {
+    Text(
+        text = text,
+        color = fg.copy(alpha = 0.55f),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun DlgDivider(fg: Color) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 38.dp)
+            .height(0.8.dp)
+            .background(fg.copy(alpha = 0.10f))
+    )
+}
+
+@Composable
+private fun DlgRowIcon(icon: ImageVector, fg: Color) {
+    Box(
+        Modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(fg.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+    }
+}
+
+/** Switch hijau compact seperti referensi. */
+@Composable
+private fun DlgSwitch(checked: Boolean, fg: Color, onChange: (Boolean) -> Unit) {
+    Box(
+        Modifier
+            .size(width = 48.dp, height = 28.dp)
+            .clip(CircleShape)
+            .background(if (checked) DlgSwitchGreen else fg.copy(alpha = 0.18f))
+            .clickable { onChange(!checked) }
+            .padding(2.dp),
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
+    ) {
+        Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
+@Composable
+private fun DlgToggleRow(
+    icon: ImageVector?,
+    title: String,
+    desc: String?,
+    checked: Boolean,
+    fg: Color,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            DlgRowIcon(icon, fg)
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (desc != null) {
+                Text(desc, color = fg.copy(alpha = 0.55f), fontSize = 12.sp, lineHeight = 15.sp)
+            }
+        }
+        DlgSwitch(checked, fg, onChange)
+    }
+}
+
+@Composable
+private fun DlgNavRow(
+    icon: ImageVector,
+    title: String,
+    value: String?,
+    fg: Color,
+    chevron: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DlgRowIcon(icon, fg)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            title, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        if (value != null) {
+            Text(value, color = fg.copy(alpha = 0.55f), fontSize = 13.sp, maxLines = 1)
+        }
+        if (chevron) {
+            Text("  ›", color = fg.copy(alpha = 0.55f), fontSize = 20.sp)
+        }
+    }
+}
+
+/** Pilihan gaya berbentuk mini-kapsul dengan tanda centang, seperti referensi. */
+@Composable
+private fun DlgMiniCapsule(
+    label: String,
+    bg: Color,
+    accent: Color,
+    selected: Boolean,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    gradient: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (gradient) Brush.horizontalGradient(listOf(bg, accent.copy(alpha = 0.65f)))
+                        else Brush.horizontalGradient(listOf(bg, bg))
+                    )
+                    .border(
+                        if (selected) 1.6.dp else 0.8.dp,
+                        if (selected) fg else fg.copy(alpha = 0.25f),
+                        CircleShape
+                    )
+                    .padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(accent.copy(alpha = 0.9f)))
+                Spacer(Modifier.weight(1f))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(7, 12, 9).forEach { h ->
+                        Box(
+                            Modifier
+                                .size(width = 2.5.dp, height = h.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (bg.luminance() < 0.5f) Color.White.copy(alpha = 0.85f)
+                                    else Color(0xFF333333)
+                                )
+                        )
+                    }
+                }
+            }
+            if (selected) {
+                Box(
+                    Modifier
+                        .offset(x = 4.dp, y = (-5).dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Check, contentDescription = "Terpilih",
+                        tint = Color.Black, modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            label,
+            color = fg.copy(alpha = if (selected) 1f else 0.75f),
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+/** Baris chip pill untuk pilihan ukuran/blur. */
+@Composable
+private fun <T> DlgChipRow(options: List<Pair<String, T>>, selected: T, fg: Color, onSelect: (T) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(fg.copy(alpha = 0.08f))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEach { (label, value) ->
+            val sel = value == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(if (sel) fg.copy(alpha = 0.24f) else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 8.dp, horizontal = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    color = fg.copy(alpha = if (sel) 1f else 0.68f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** Segmented pill compact (Kapsul/Kartu/Sampul, tema, susunan). */
+@Composable
+private fun <T> DlgSegmented(
+    options: List<Pair<String, T>>,
+    selected: T,
+    fg: Color,
+    onSelect: (T) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(fg.copy(alpha = 0.08f))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEach { (label, value) ->
+            val sel = value == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(if (sel) fg.copy(alpha = 0.26f) else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 9.dp, horizontal = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    color = fg.copy(alpha = if (sel) 1f else 0.68f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DlgSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    fg: Color,
+    accent: Color,
+    onChange: (Float) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(valueText, color = fg.copy(alpha = 0.6f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = fg.copy(alpha = 0.20f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+/**
+ * Lirik contoh preview: SATU lapis teks (bagian dinyanyikan terang, sisanya
+ * redup lewat span) — tidak ada lapisan ganda KaraokeLine yang ghosting /
+ * tumpang tindih di preview, dan ellipsis-nya rapi.
+ */
+@Composable
+private fun DlgPreviewLyric(
+    text: String,
+    sungChars: Int,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    maxLines: Int = 1,
+) {
+    val sung = sungChars.coerceIn(0, text.length)
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = Color.White)) { append(text.substring(0, sung)) }
+            withStyle(SpanStyle(color = Color.White.copy(alpha = 0.44f))) { append(text.substring(sung)) }
+        },
+        fontSize = fontSize,
+        fontWeight = FontWeight.Bold,
+        maxLines = maxLines,
+        softWrap = maxLines > 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+/** Layar ponsel mini tempat kapsul diseret (halaman Letak dan ukuran). */
+@Composable
+private fun DlgPlacementBoard(
+    offsetX: Int,
+    topOffset: Int,
+    scale: Float,
+    fg: Color,
+    onMove: (Int, Int) -> Unit,
+) {
+    val currentX by rememberUpdatedState(offsetX)
+    val currentY by rememberUpdatedState(topOffset)
+    val move by rememberUpdatedState(onMove)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .width(230.dp)
+                .height(360.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF15212B))
+                .border(1.dp, fg.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+                .pointerInput(Unit) {
+                    var x = 0f
+                    var y = 0f
+                    detectDragGestures(
+                        onDragStart = { x = currentX.toFloat(); y = currentY.toFloat() }
+                    ) { change, drag ->
+                        change.consume()
+                        x = (x + drag.x / density * 2f).coerceIn(-160f, 160f)
+                        y = (y + drag.y / density).coerceIn(0f, 120f)
+                        move(x.toInt(), y.toInt())
+                    }
+                },
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Box(Modifier.width(1.dp).height(360.dp).background(Color.White.copy(alpha = 0.10f)))
+            Box(
+                Modifier
+                    .padding(top = 8.dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black)
+            )
+            Box(
+                Modifier
+                    .padding(top = (26 + topOffset).dp)
+                    .offset(x = (offsetX / 2).dp)
+                    .size(width = (80f * scale).dp, height = (22f * scale).dp)
+                    .clip(CircleShape)
+                    .background(Color.Black)
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DlgNudgeButton(label: String, fg: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(fg.copy(alpha = 0.10f))
+            .border(0.8.dp, fg.copy(alpha = 0.22f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = fg, fontSize = 20.sp)
     }
 }
 

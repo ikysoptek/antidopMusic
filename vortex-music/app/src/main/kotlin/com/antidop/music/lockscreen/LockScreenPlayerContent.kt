@@ -11,6 +11,7 @@
 
 package com.antidop.music.lockscreen
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
@@ -65,6 +66,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -183,6 +185,24 @@ fun LockScreenPlayerContent(
     var optVinylSpin by rememberPreference(LockVinylSpinKey, defaultValue = 0)
     var optBgMotion by rememberPreference(LockBgMotionKey, defaultValue = true)
     var customStylesRaw by rememberPreference(LockCustomStylesKey, defaultValue = "")
+    // Ukuran & penempatan custom Sesuaikan. Disimpan di
+    // SharedPreferences khusus layout (persisten antar sesi), dibaca
+    // sekali saat komposisi pertama.
+    val layoutPrefs = remember {
+        context.getSharedPreferences("lock_custom_layout", Context.MODE_PRIVATE)
+    }
+    var optClockSize by remember {
+        mutableIntStateOf(layoutPrefs.getInt("clockSize", 1).coerceIn(0, 2))
+    }
+    var optCoverSize by remember {
+        mutableIntStateOf(layoutPrefs.getInt("coverSize", 1).coerceIn(0, 2))
+    }
+    var optOffsetX by remember {
+        mutableIntStateOf(layoutPrefs.getInt("contentOffsetX", 0).coerceIn(-24, 24))
+    }
+    var optOffsetY by remember {
+        mutableIntStateOf(layoutPrefs.getInt("contentOffsetY", 0).coerceIn(-36, 36))
+    }
 
     val options = LockStyleOptions(
         clockFormat = optClockFormat,
@@ -200,6 +220,10 @@ fun LockScreenPlayerContent(
         showPlayer = optShowPlayer,
         vinylSpin = optVinylSpin,
         bgMotion = optBgMotion,
+        clockSize = optClockSize,
+        coverSize = optCoverSize,
+        contentOffsetX = optOffsetX,
+        contentOffsetY = optOffsetY,
     )
     fun applyOptions(next: LockStyleOptions) {
         if (next.clockFormat != optClockFormat) optClockFormat = next.clockFormat
@@ -217,6 +241,22 @@ fun LockScreenPlayerContent(
         if (next.showPlayer != optShowPlayer) optShowPlayer = next.showPlayer
         if (next.vinylSpin != optVinylSpin) optVinylSpin = next.vinylSpin
         if (next.bgMotion != optBgMotion) optBgMotion = next.bgMotion
+        if (next.clockSize != optClockSize) {
+            optClockSize = next.clockSize.coerceIn(0, 2)
+            layoutPrefs.edit().putInt("clockSize", optClockSize).apply()
+        }
+        if (next.coverSize != optCoverSize) {
+            optCoverSize = next.coverSize.coerceIn(0, 2)
+            layoutPrefs.edit().putInt("coverSize", optCoverSize).apply()
+        }
+        if (next.contentOffsetX != optOffsetX) {
+            optOffsetX = next.contentOffsetX.coerceIn(-24, 24)
+            layoutPrefs.edit().putInt("contentOffsetX", optOffsetX).apply()
+        }
+        if (next.contentOffsetY != optOffsetY) {
+            optOffsetY = next.contentOffsetY.coerceIn(-36, 36)
+            layoutPrefs.edit().putInt("contentOffsetY", optOffsetY).apply()
+        }
     }
 
     // SATU SUMBER LIRIK (build-114): LiveLyricsRepository yang sama dengan
@@ -573,6 +613,7 @@ private fun encodeLockCustomStyle(entry: LockCustomStyle): String {
         if (o.showNextLyric) 1 else 0, if (o.showPlayer) 1 else 0,
         o.vinylSpin, if (o.bgMotion) 1 else 0,
         if (o.lyricsVisible) 1 else 0,
+        o.clockSize, o.coverSize, o.contentOffsetX, o.contentOffsetY,
     ).joinToString(",")
     val safeName = entry.name.replace("|", " ").replace(";", " ").trim()
         .ifBlank { "Gaya saya" }
@@ -584,7 +625,7 @@ private fun decodeLockCustomStyle(code: String): LockCustomStyle? {
     if (parts.size != 4 || parts[0] != "ANTIDOP1") return null
     val style = parts[2].toIntOrNull()?.takeIf { it in 0..5 } ?: return null
     val nums = parts[3].split(",").map { it.trim().toIntOrNull() ?: return null }
-    if (nums.size != 14 && nums.size != 15) return null
+    if (nums.size != 14 && nums.size != 15 && nums.size != 19) return null
     return LockCustomStyle(
         name = parts[1].ifBlank { "Gaya saya" },
         style = style,
@@ -605,6 +646,11 @@ private fun decodeLockCustomStyle(code: String): LockCustomStyle? {
             bgMotion = nums[13] != 0,
             // Kode lama 14 field: lirik terlihat.
             lyricsVisible = nums.getOrNull(14)?.let { it != 0 } ?: true,
+            // Kode lama tanpa field layout: ukuran sedang, tanpa geser.
+            clockSize = (nums.getOrNull(15) ?: 1).coerceIn(0, 2),
+            coverSize = (nums.getOrNull(16) ?: 1).coerceIn(0, 2),
+            contentOffsetX = (nums.getOrNull(17) ?: 0).coerceIn(-24, 24),
+            contentOffsetY = (nums.getOrNull(18) ?: 0).coerceIn(-36, 36),
         ),
     )
 }
@@ -1415,6 +1461,36 @@ private fun LockCustomizeScreen(
                     selected = options.leadingZero,
                 ) { onOptionsChange(options.copy(leadingZero = it)) }
             }
+            // ---- Ukuran & penempatan custom (chip + slider, semua
+            // nyata: pratinjau kecil di atas langsung berubah, dan
+            // diterapkan di semua gaya layar kunci).
+            LockOptionSection(title = "Ukuran & penempatan") {
+                LockSegmentedRow(
+                    label = "Ukuran jam",
+                    choices = listOf("Kecil", "Sedang", "Besar"),
+                    selected = options.clockSize,
+                ) { onOptionsChange(options.copy(clockSize = it)) }
+                LockSegmentedRow(
+                    label = if (style == 5) "Ukuran piringan" else "Ukuran sampul",
+                    choices = listOf("Kecil", "Sedang", "Besar"),
+                    selected = options.coverSize,
+                ) { onOptionsChange(options.copy(coverSize = it)) }
+                LockOffsetSliderRow(
+                    label = "Geser kiri-kanan",
+                    valueDp = options.contentOffsetX,
+                    range = -24..24,
+                ) { onOptionsChange(options.copy(contentOffsetX = it)) }
+                LockOffsetSliderRow(
+                    label = "Geser atas-bawah",
+                    valueDp = options.contentOffsetY,
+                    range = -36..36,
+                ) { onOptionsChange(options.copy(contentOffsetY = it)) }
+                Text(
+                    "Geser penempatan mengubah posisi seluruh konten gaya; latar tetap diam.",
+                    fontSize = 11.5.sp,
+                    color = Color.White.copy(alpha = 0.50f),
+                )
+            }
             // ---- Tanggal
             LockOptionSection(title = "Tanggal") {
                 LockToggleRow("Tanggal", options.showDate) {
@@ -1717,6 +1793,43 @@ private fun LockValueRow(label: String, value: String, onClick: () -> Unit) {
             ">",
             fontSize = 14.sp,
             color = Color.White.copy(alpha = 0.45f),
+        )
+    }
+}
+
+/** Slider geser penempatan (dp desain) dengan nilai + tombol tengah. */
+@Composable
+private fun LockOffsetSliderRow(
+    label: String,
+    valueDp: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                fontSize = 13.5.sp,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (valueDp == 0) "Tengah" else "$valueDp dp",
+                fontSize = 12.5.sp,
+                color = Color.White.copy(alpha = 0.60f),
+                modifier = Modifier.clickable { onChange(0) },
+            )
+        }
+        var draft by remember(valueDp) { mutableFloatStateOf(valueDp.toFloat()) }
+        Slider(
+            value = draft,
+            onValueChange = {
+                draft = it
+                // Live: pratinjau Sesuaikan langsung bergeser.
+                onChange(it.toInt().coerceIn(range.first, range.last))
+            },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            steps = (range.last - range.first) / 4 - 1,
         )
     }
 }
