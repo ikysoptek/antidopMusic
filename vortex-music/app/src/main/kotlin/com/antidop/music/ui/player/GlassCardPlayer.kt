@@ -2269,7 +2269,7 @@ private fun LyricCarousel(
         }
     }
 
-    val glassDensity = LocalDensity.current
+    val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     // Kaca b0: aktif ±16,5sp pada landscape umum (21 × skala 0,78),
     // tetangga 0,90× ≈ 14,8sp — aktif hanya sedikit lebih besar dan
